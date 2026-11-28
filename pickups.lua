@@ -15,6 +15,12 @@ Pickups.DOLLAR_CLUSTER_MIN, Pickups.DOLLAR_CLUSTER_MAX = 2, 3
 -- Room-clear Dollars per floor. The minimum is reached by forcing Dollar drops in
 -- the last few uncleared combat rooms, so it needs the whole floor to be cleared.
 Pickups.FLOOR_DOLLAR_MIN, Pickups.FLOOR_DOLLAR_MAX = 6, 10
+-- Floor 1 has only 4-5 combat rooms: a lower minimum leaves room for other drops.
+Pickups.FIRST_FLOOR_DOLLAR_MIN = 3
+
+function Pickups.floorDollarMin(floorIndex)
+  return floorIndex == 1 and Pickups.FIRST_FLOOR_DOLLAR_MIN or Pickups.FLOOR_DOLLAR_MIN
+end
 Pickups.SHOP_STOCK = {
   { kind = 'flame', price = 3 },
   { kind = 'screwdriver', price = 3 },
@@ -70,7 +76,7 @@ end
 -- The reward for clearing `room` (already marked cleared): returns kind, count, or nil
 -- for no drop. `rooms` is the whole floor; each room remembers the Dollars it dropped
 -- in `rewardDollars`, which is saved with the run. `random` defaults to math.random.
-function Pickups.planRoomReward(rooms, room, random)
+function Pickups.planRoomReward(rooms, room, random, floorIndex)
   random = random or math.random
   local dropped, roomsLeft = 0, 0
   for _, other in ipairs(rooms) do
@@ -91,7 +97,7 @@ function Pickups.planRoomReward(rooms, room, random)
   -- Dollars this room must give so the rooms still left (counted at $2 each) can
   -- cover the rest of the floor minimum.
   local owed = math.min(Pickups.DOLLAR_CLUSTER_MAX,
-    Pickups.FLOOR_DOLLAR_MIN - dropped - roomsLeft * 2)
+    Pickups.floorDollarMin(floorIndex) - dropped - roomsLeft * 2)
   if owed > 0 and (kind ~= 'dollar' or count < owed) then
     kind, count = 'dollar', owed
   end

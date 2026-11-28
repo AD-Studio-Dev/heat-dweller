@@ -68,12 +68,12 @@ surreal rather than explained as ordinary physical geography.
 
 The reference above is the canonical narrative brief supplied for this guide.
 The current gameplay progression covers seven floors (basement, living room,
-kitchen, bedroom, attic, roof, and sky) with four bosses: The Crawler, Lil'
-Snake, The Stuffing, and The Geometric. Heaven and Fireland (Kagu) are not
-implemented as floors, and Kagutsuchi is not implemented as a boss. The full
-Arsonist/Mark backstory is not encoded in gameplay dialogue. Treat those
-elements as official narrative direction, not as proof that those scenes or
-encounters are already present in code.
+kitchen, bedroom, attic, roof, and sky) with six bosses: The Crawler, Lil'
+Snake, The Stuffing, Sogface (and his sewer champion counterpart), and Big
+Broach. Heaven and Fireland (Kagu) are not implemented as floors, and Kagutsuchi
+is not implemented as a boss. The full Arsonist/Mark backstory is not encoded
+in gameplay dialogue. Treat those elements as official narrative direction,
+not as proof that those scenes or encounters are already present in code.
 
 ## 2. Technical Architecture and Code Summary
 

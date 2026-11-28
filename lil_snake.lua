@@ -53,7 +53,10 @@ LilSnake.sfx = {
   }),
 }
 
-local HURT_SOUND_COOLDOWN = 0.1 -- seconds; fast shots should not machine-gun the clip
+-- Rapid sweat shots would play the hurt clip constantly, so it is rationed: at least
+-- 0.9 s between clips, and even then only about 30% of hits make a sound.
+local HURT_SOUND_COOLDOWN = 0.9
+local HURT_SOUND_CHANCE = 0.3
 
 -- Every loaded source, so main.lua can register them with the SFX volume setting.
 function LilSnake.getSfxSources()
@@ -82,6 +85,9 @@ function LilSnake:playHurtSound()
   local now = love.timer.getTime()
   if self.lastHurtSoundTime and now - self.lastHurtSoundTime < HURT_SOUND_COOLDOWN then
     return
+  end
+  if math.random() >= HURT_SOUND_CHANCE then
+    return -- skipped hit: the cooldown clock only restarts when a clip actually plays
   end
   self.lastHurtSoundTime = now
   playRandomSfx(LilSnake.sfx.hurt, true)

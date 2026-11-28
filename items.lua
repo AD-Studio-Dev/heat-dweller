@@ -204,12 +204,25 @@ function Items:spawn(itemId, x, y)
   return true
 end
 
+-- self.lockedNames (set by main.lua) holds the lower-case names of items that
+-- haven't been unlocked yet.
+function Items:isLocked(definition)
+  return self.lockedNames ~= nil and self.lockedNames[definition.name:lower()] == true
+end
+
 function Items:getPoolItem(pool)
   local poolItems = self.pools[pool] or {}
   local availableItems = {}
   for _, itemId in ipairs(poolItems) do
-    if self.definitions[itemId].image then
+    if self.definitions[itemId].image and not self:isLocked(self.definitions[itemId]) then
       availableItems[#availableItems + 1] = itemId
+    end
+  end
+  if #availableItems == 0 then -- everything here is still locked: don't leave it empty
+    for _, itemId in ipairs(poolItems) do
+      if self.definitions[itemId].image then
+        availableItems[#availableItems + 1] = itemId
+      end
     end
   end
   if #availableItems == 0 then
@@ -303,7 +316,7 @@ function Items:rerollPassiveInventory(player, x, y)
   end
 
   for _, definition in pairs(self.definitions) do
-    if definition.type == 'passive' and definition.image then
+    if definition.type == 'passive' and definition.image and not self:isLocked(definition) then
       candidates[#candidates + 1] = definition
     end
   end

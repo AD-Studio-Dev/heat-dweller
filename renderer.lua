@@ -195,7 +195,7 @@ function Renderer.new(atlas)
   renderer.stuffingProjectileImage = love.graphics.newImage('resources/gfx/effects/the_stuffing_attack.png')
   renderer.sweatImage = love.graphics.newImage('resources/gfx/effects/sweat_attack.png')
   renderer.sweatSplashImage = love.graphics.newImage('resources/gfx/effects/sweat_splash.png')
-  renderer.missingUnknownImage = love.graphics.newImage('resources/gfx/effects/characters/missing_character.png')
+  renderer.missingUnknownImage = love.graphics.newImage('resources/gfx/ui/mainmenu/characterselect_missing.png')
   renderer.missingUnknownImage:setFilter('nearest', 'nearest')
   renderer.fireFoamImage = love.graphics.newImage('resources/gfx/effects/fire_extinguisher_foam.png')
   renderer.sweatImage:setFilter('nearest', 'nearest')
@@ -273,10 +273,22 @@ function Renderer.new(atlas)
   renderer.vsImage:setFilter('nearest', 'nearest')
   renderer.lilSnakeNameImage:setFilter('nearest', 'nearest')
   renderer.enemyQuads = {}
-  renderer.spiderQuads = {
-    [1] = love.graphics.newQuad(0, 0, 64, 64, renderer.spiderImage:getDimensions()),
-    [2] = love.graphics.newQuad(64, 0, 64, 64, renderer.spiderImage:getDimensions()),
-  }
+  -- spider.png: 4 frames of 16 x 16 in a row. Frame 1 is the idle pose; 1 -> 4 loops to walk.
+  renderer.spiderQuads = {}
+  for frame = 1, 4 do
+    renderer.spiderQuads[frame] = love.graphics.newQuad(
+      (frame - 1) * 16, 0, 16, 16, renderer.spiderImage:getDimensions())
+  end
+  -- Victory Chest (40 x 32), optional: a missing file falls back to victory.lua's drawing.
+  if love.filesystem.getInfo('resources/gfx/grid/victory_chest.png') then
+    renderer.victoryChestImage = love.graphics.newImage('resources/gfx/grid/victory_chest.png')
+    renderer.victoryChestImage:setFilter('nearest', 'nearest')
+  end
+  -- Optional name banner for non-Matthew characters on the boss splash (text if absent).
+  if love.filesystem.getInfo('resources/gfx/ui/boss/playername_002_stella.png') then
+    renderer.stellaNameImage = love.graphics.newImage('resources/gfx/ui/boss/playername_002_stella.png')
+    renderer.stellaNameImage:setFilter('nearest', 'nearest')
+  end
   renderer.crawlerQuads = {}
   for frame = 0, 3 do
     renderer.crawlerQuads[frame + 1] = love.graphics.newQuad(frame * 96, 0, 96, 96, renderer.crawlerImage:getDimensions())
@@ -441,201 +453,153 @@ function Renderer:setCharacter(imagePath)
   self.atlas:load()
 end
 
-function Renderer:drawCharacterCarousel(characters, carouselPosition)
-  local width, height = love.graphics.getDimensions()
-  local centerX = width / 2
-  local cardWidth = math.min(440, width * 0.52)
-  local cardHeight = math.min(450, height * 0.62)
-  local slotWidth = math.min(330, width * 0.28)
-  local visibleCards = {}
-  local characterCount = #characters
+-- Character Select: every character stands directly on the pinned notebook sheet
+-- (no card boxes). Portrait, then name, title, quote and stats, in crisp dark ink.
+-- The selection arrow slides between columns with carouselPosition.
+-- `bounds` ({x, y, w, h}) is the paper's usable area from mainmenu.lua.
+local CHARACTER_INK = { 0.122, 0.098, 0.086 } -- #1f1916
+local CHARACTER_INK_SOFT = { 0.31, 0.26, 0.23 }
+local CHARACTER_HOT = { 0.82, 0.14, 0.12 } -- #d1241f, the menu's selection colour
+local CHARACTER_PORTRAIT_SCALE = 0.43 -- 256 px art -> about 110 px on screen
+local CHARACTER_COLUMN_WIDTH = 360
 
-  if characterCount == 0 then
+function Renderer:drawCharacterCarousel(characters, carouselPosition, bounds)
+  local width, height = love.graphics.getDimensions()
+  bounds = bounds or { x = 0, y = height * 0.2, w = width, h = height * 0.62 }
+  local count = #characters
+  if count == 0 then
     return
   end
 
-  for characterIndex, character in ipairs(characters) do
-    local offset = characterIndex - carouselPosition
-    while offset > characterCount / 2 do
-      offset = offset - characterCount
-    end
-    while offset < -characterCount / 2 do
-      offset = offset + characterCount
-    end
-
-    if math.abs(offset) <= 2.1 then
-      visibleCards[#visibleCards + 1] = {
-        character = character,
-        offset = offset,
-        index = characterIndex,
-        focused = math.abs(offset) < 0.5,
-      }
-    end
+  local columnWidth = math.min(CHARACTER_COLUMN_WIDTH, bounds.w / count)
+  local centerX = bounds.x + bounds.w / 2
+  local function columnCenter(position)
+    return centerX + (position - (count + 1) / 2) * columnWidth
   end
+  local selectedIndex = math.max(1, math.min(count, math.floor((carouselPosition or 1) + 0.5)))
 
-  table.sort(visibleCards, function(left, right)
-    return left.offset < right.offset
-  end)
+  -- Stack height: arrow, portrait, name, title, quote, divider gap, 2 rows of stats.
+  local portraitSize = math.floor(256 * CHARACTER_PORTRAIT_SCALE + 0.5)
+  local statRowHeight = STAT_ICON_SIZE + 6
+  local stackHeight = 22 + portraitSize + 10 + self.bigFont:getHeight() + 6
+    + self.smallFont:getHeight() * 2 + 18 + statRowHeight * 2
+  local top = snap(bounds.y + math.max(0, (bounds.h - stackHeight) / 2))
 
-  for _, card in ipairs(visibleCards) do
-    local character = card.character
-    local focused = card.focused
-    local offset = card.offset
-    local distance = math.abs(offset)
-    local scale = 1 - math.min(0.7, distance * 0.24)
-    local alpha = 1 - math.min(0.72, distance * 0.22)
-    local currentCardWidth = cardWidth * scale
-    local currentCardHeight = cardHeight * scale
-    local cardCenterX = centerX + offset * slotWidth
-    local cardX = snap(cardCenterX - currentCardWidth / 2)
-    local cardY = snap((height - currentCardHeight) / 2 + 12)
+  for index, character in ipairs(characters) do
+    local focused = index == selectedIndex
+    local cx = columnCenter(index)
+    local alpha = focused and 1 or 0.6
     local isLocked = character.isUnlocked == false
     local displayName = isLocked and '???' or (character.name or '?')
     local displaySubtitle = isLocked and '???' or (character.title or character.subtitle or '???')
-    local portraitImage = isLocked and self.missingUnknownImage or (character.image or self.missingUnknownImage)
+    local portrait = isLocked and self.missingUnknownImage or (character.image or self.missingUnknownImage)
 
-    love.graphics.setColor(0.025, 0.018, 0.016, 0.88 * alpha)
-    love.graphics.rectangle('fill', cardX, cardY, currentCardWidth, currentCardHeight, 6, 6)
-    love.graphics.setColor(
-      focused and 0.98 or 0.44,
-      focused and 0.43 or 0.29,
-      focused and 0.14 or 0.19,
-      (focused and 0.92 or 0.46) * alpha
-    )
-    love.graphics.setLineWidth(focused and 3 or 1)
-    love.graphics.rectangle('line', cardX, cardY, currentCardWidth, currentCardHeight, 6, 6)
-
-    love.graphics.setColor(0.96, 0.84, 0.63, alpha)
-    love.graphics.setFont(focused and self.bigFont or self.smallFont)
-    love.graphics.printf(
-      displayName,
-      cardX + 12,
-      cardY + 18,
-      currentCardWidth - 24,
-      'center'
-    )
-
-    local image = portraitImage
-    if image then
-      image:setFilter('nearest', 'nearest')
-      local imageWidth, imageHeight = image:getDimensions()
-      local imageScale = snapScale(focused and math.min(
-        4,
-        currentCardWidth * 0.34 / imageWidth,
-        currentCardHeight * 0.36 / imageHeight
-      ) or math.min(
-        2.8,
-        currentCardWidth * 0.32 / imageWidth,
-        currentCardHeight * 0.3 / imageHeight
-      ))
-      local imageCenterY = focused and cardY + currentCardHeight * 0.31
-        or cardY + currentCardHeight * 0.44
-      love.graphics.setColor(focused and 1 or 0.52, focused and 1 or 0.52, focused and 1 or 0.52, alpha)
-      love.graphics.draw(
-        image,
-        math.floor(cardCenterX),
-        math.floor(imageCenterY),
-        0,
-        imageScale,
-        imageScale,
-        imageWidth / 2,
-        imageHeight / 2
-      )
+    -- Portrait (the locked "?" tile is 32 px, so it is sized to fit the same slot).
+    if portrait then
+      portrait:setFilter('nearest', 'nearest')
+      local imageWidth, imageHeight = portrait:getDimensions()
+      local portraitScale = imageWidth >= 128 and CHARACTER_PORTRAIT_SCALE
+        or math.max(1, math.floor(portraitSize / imageWidth))
+      love.graphics.setColor(1, 1, 1, alpha)
+      love.graphics.draw(portrait, math.floor(cx - imageWidth * portraitScale / 2),
+        top + 22 + math.floor((portraitSize - imageHeight * portraitScale) / 2),
+        0, portraitScale, portraitScale)
     end
 
-    if focused then
-      local titleY = cardY + currentCardHeight * 0.49
-      local quoteY = cardY + currentCardHeight * 0.56
+    local y = top + 22 + portraitSize + 10
+    love.graphics.setFont(self.bigFont)
+    local nameColor = CHARACTER_INK
+    love.graphics.setColor(nameColor[1], nameColor[2], nameColor[3], alpha)
+    love.graphics.printf(displayName, math.floor(cx - columnWidth / 2), y, math.floor(columnWidth), 'center')
+    y = y + self.bigFont:getHeight() + 6
 
-      love.graphics.setColor(0.82, 0.78, 0.68, 1)
-      love.graphics.setFont(self.smallFont)
-      love.graphics.printf(displaySubtitle, cardX + 12, titleY, currentCardWidth - 24, 'center')
+    love.graphics.setFont(self.smallFont)
+    love.graphics.setColor(CHARACTER_INK_SOFT[1], CHARACTER_INK_SOFT[2], CHARACTER_INK_SOFT[3], alpha)
+    love.graphics.printf(displaySubtitle, math.floor(cx - columnWidth / 2 + 12), y, math.floor(columnWidth - 24), 'center')
+    y = y + self.smallFont:getHeight()
+    love.graphics.printf(isLocked and '???' or (character.quote or ''), math.floor(cx - columnWidth / 2 + 12), y,
+      math.floor(columnWidth - 24), 'center')
+    y = y + self.smallFont:getHeight() + 18
 
-      love.graphics.setColor(0.72, 0.56, 0.39, 1)
-      love.graphics.setFont(self.smallFont)
-      love.graphics.printf(isLocked and '???' or (character.quote or displaySubtitle), cardX + 12, quoteY,
-        currentCardWidth - 24, 'center')
-
-      love.graphics.setColor(0.98, 0.49, 0.16, 0.75)
-      love.graphics.rectangle(
-        'fill',
-        cardX + currentCardWidth * 0.12,
-        cardY + currentCardHeight * 0.61,
-        currentCardWidth * 0.76,
-        2
-      )
-
-      local stats = {
-        { key = 'health', value = isLocked and '?' or tostring(math.max(1, math.ceil(60 / 20))), image = self.heartsImage, quad = self.heartQuads.full },
-        { key = 'speed', value = isLocked and '?' or tostring(350), image = self.statImages.speed },
-        { key = 'damage', value = isLocked and '?' or tostring(20), image = self.statImages.damage },
-        { key = 'range', value = isLocked and '?' or tostring(540), image = self.statImages.range },
-        { key = 'attackSpeed', value = isLocked and '?' or '2.9', image = self.statImages.attackSpeed },
-      }
-      -- Icons stay native 32 x 32 (never shrunk). The stats wrap into up to 3 columns so
-      -- they fit the card however far it is scaled down.
-      local statIconSize = STAT_ICON_SIZE
-      local statGap = 10
-      local statTextGap = 8
-      local statsX = cardX + currentCardWidth * 0.12
-      local statsWidth = currentCardWidth * 0.76
-      local statsY = cardY + currentCardHeight * 0.61 + 8
-      local rowEntries = {}
-      local widestEntry = 0
-
-      for _, stat in ipairs(stats) do
-        local valueText = tostring(stat.value)
-        local entryWidth = statIconSize + statTextGap + self.smallFont:getWidth(valueText)
-        widestEntry = math.max(widestEntry, entryWidth)
-        rowEntries[#rowEntries + 1] = {
-          image = stat.image,
-          value = valueText,
-          quad = stat.quad,
-          width = entryWidth,
-        }
+    -- Stats: character.stats overrides the defaults, so every character shows its own.
+    local info = character.stats or {}
+    local function value(key, fallback)
+      if isLocked then return '?' end
+      local v = info[key]
+      if v == nil then v = fallback end
+      return tostring(v)
+    end
+    local entries = {
+      { value = value('hearts', 3), image = self.heartsImage, quad = self.heartQuads.full },
+      { value = value('speed', 350), image = self.statImages.speed },
+      { value = value('damage', 3), image = self.statImages.damage },
+      { value = value('range', 540), image = self.statImages.range },
+      { value = value('attackSpeed', '2.9'), image = self.statImages.attackSpeed },
+      { value = value('luck', 0), label = 'LUCK' }, -- no luck icon exists yet
+    }
+    local statGap, textGap = 14, 8
+    local widest = 0
+    for _, entry in ipairs(entries) do
+      entry.iconWidth = entry.label and self.smallFont:getWidth(entry.label) or STAT_ICON_SIZE
+      entry.width = entry.iconWidth + textGap + self.smallFont:getWidth(entry.value)
+      widest = math.max(widest, entry.width)
+    end
+    local columns = math.max(1, math.min(3, math.floor((columnWidth - 20 + statGap) / (widest + statGap))))
+    local gridWidth = columns * widest + (columns - 1) * statGap
+    for entryIndex, entry in ipairs(entries) do
+      local column = (entryIndex - 1) % columns
+      local row = math.floor((entryIndex - 1) / columns)
+      local x = math.floor(cx - gridWidth / 2 + column * (widest + statGap))
+      local sy = math.floor(y + row * statRowHeight)
+      if entry.label then
+        love.graphics.setColor(CHARACTER_INK_SOFT[1], CHARACTER_INK_SOFT[2], CHARACTER_INK_SOFT[3], alpha)
+        love.graphics.setFont(self.smallFont)
+        love.graphics.print(entry.label, x, sy + math.floor((STAT_ICON_SIZE - self.smallFont:getHeight()) / 2))
+      elseif entry.quad then
+        love.graphics.setColor(1, 1, 1, alpha)
+        love.graphics.draw(entry.image, entry.quad, x, sy, 0, STAT_ICON_SCALE * 2, STAT_ICON_SCALE * 2)
+      else
+        love.graphics.setColor(1, 1, 1, alpha)
+        love.graphics.draw(entry.image, x, sy, 0, STAT_ICON_SCALE, STAT_ICON_SCALE)
       end
-      local statColumns = math.max(1, math.min(3,
-        math.floor((statsWidth + statGap) / (widestEntry + statGap))))
-
-      local dividerY = cardY + currentCardHeight * 0.57
-      love.graphics.setColor(0.95, 0.58, 0.18, 0.5)
-      love.graphics.rectangle(
-        'fill',
-        cardX + currentCardWidth * 0.1,
-        dividerY,
-        currentCardWidth * 0.8,
-        1.5
-      )
-
-      local statRowHeight = statIconSize + 6
-      local statColumnWidth = widestEntry + statGap
-      for index, stat in ipairs(rowEntries) do
-        local column = (index - 1) % statColumns
-        local row = math.floor((index - 1) / statColumns)
-        local x = math.floor(statsX + column * statColumnWidth)
-        local y = math.floor(statsY + row * statRowHeight)
-        love.graphics.setColor(1, 1, 1, 1)
-        if stat.quad then
-          love.graphics.draw(stat.image, stat.quad, x, y, 0, STAT_ICON_SCALE * 2, STAT_ICON_SCALE * 2) -- 16x16 heart cell at 2x
-        else
-          love.graphics.draw(stat.image, x, y, 0, STAT_ICON_SCALE, STAT_ICON_SCALE)
-        end
-        love.graphics.setColor(1, 0.79, 0.42, 1)
-        love.graphics.print(stat.value, x + statIconSize + statTextGap,
-          y + math.floor((statIconSize - self.smallFont:getHeight()) / 2))
-      end
+      love.graphics.setFont(self.smallFont)
+      love.graphics.setColor(CHARACTER_INK[1], CHARACTER_INK[2], CHARACTER_INK[3], alpha)
+      love.graphics.print(entry.value, x + entry.iconWidth + textGap,
+        sy + math.floor((STAT_ICON_SIZE - self.smallFont:getHeight()) / 2))
     end
   end
 
-  love.graphics.setLineWidth(1)
-  love.graphics.setFont(self.smallFont)
-  love.graphics.setColor(0.68, 0.55, 0.39, 0.9)
-  love.graphics.printf(
-    self.debugKeysEnabled and 'LEFT / RIGHT - CHOOSE     ENTER - BEGIN     F7 - BOSS DEBUG'
-      or 'LEFT / RIGHT - CHOOSE     ENTER - BEGIN',
-    0, height - 44, width, 'center'
-  )
+  -- Selection: a crimson arrow over the chosen portrait and a crimson underline under
+  -- the name. Both follow carouselPosition, so they glide while the carousel turns.
+  local position = math.max(1, math.min(count, carouselPosition or 1))
+  local arrowX = math.floor(columnCenter(position))
+  local bob = math.floor(math.sin(love.timer.getTime() * 6) * 2 + 0.5)
+  local arrowY = top + 2 + bob
+  love.graphics.setColor(CHARACTER_INK)
+  love.graphics.polygon('fill', arrowX - 12, arrowY - 1, arrowX + 12, arrowY - 1, arrowX, arrowY + 17)
+  love.graphics.setColor(CHARACTER_HOT)
+  love.graphics.polygon('fill', arrowX - 8, arrowY + 2, arrowX + 8, arrowY + 2, arrowX, arrowY + 13)
+  local nameWidth = self.bigFont:getWidth(
+    characters[selectedIndex].isUnlocked == false and '???' or (characters[selectedIndex].name or '?'))
+  local underlineY = top + 22 + portraitSize + 10 + self.bigFont:getHeight() + 1
+  love.graphics.setColor(CHARACTER_HOT)
+  love.graphics.rectangle('fill', math.floor(columnCenter(position) - nameWidth / 2), underlineY, nameWidth, 3)
+
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Victory Chest sprite, centred on the exit's position (room coordinates minus camera).
+-- Returns false when the sprite file is missing so the caller can use the old drawing.
+function Renderer:drawVictoryChest(exit, camera)
+  local image = self.victoryChestImage
+  if not (image and exit and exit.x and exit.y) then
+    return false
+  end
+  local width, height = image:getDimensions()
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(image, math.floor(exit.x - camera.x), math.floor(exit.y - camera.y), 0, 2, 2,
+    width / 2, height / 2)
+  return true
 end
 
 function Renderer:drawBossDebugMenu(bosses, selection)
@@ -691,9 +655,11 @@ function Renderer:drawEnemy(enemy, camera)
   end
 
   if enemy.kind == 'spider' then
-    local spiderFrame = math.floor(enemy.animationTime / 0.1) % 2 + 1
+    -- Frame 1 when stationary; 1 -> 2 -> 3 -> 4 every 0.1 s while walking (spider.lua).
+    local spiderFrame = enemy.moving and (math.floor((enemy.walkTime or 0) / 0.1) % 4 + 1) or 1
     love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.draw(self.spiderImage, self.spiderQuads[spiderFrame], math.floor(enemy.x - camera.x), math.floor(enemy.y - camera.y), 0, 2, 2, 32, 32)
+    -- 16 px art at 4x = 64 px, the spider's hitbox size.
+    love.graphics.draw(self.spiderImage, self.spiderQuads[spiderFrame], math.floor(enemy.x - camera.x), math.floor(enemy.y - camera.y), 0, 4, 4, 8, 8)
     return
   end
 
@@ -1059,17 +1025,25 @@ function Renderer:drawGeometric(boss, camera)
 end
 
 -- Boss intro splash, laid out like Isaac's "versus" screen:
---   top row     MATTHEW name | VS | boss name
---   bottom row  Matthew portrait on a small ground shadow | boss portrait on a larger one
--- progress runs 0..1: slide in (0 - 0.28), hold (0.28 - 0.82), fade to black (0.82 - 1).
--- Every sprite is drawn at a whole-number scale so the pixel art stays sharp.
-local INTRO_SLIDE_END, INTRO_FADE_START = 0.28, 0.82
+--   top row     player name | VS | boss name
+--   bottom row  player portrait on a small ground shadow | boss portrait on a larger one
+-- Timeline (seconds, `duration` total, 4.0 from main.lua):
+--   0 - 0.7          each side slides in from its own screen edge (player left, boss right)
+--   0.7 - D-0.6      hold
+--   D-0.6 - D        the view zooms in on the boss side; the last 0.3 s also fades to black
+-- Sprites keep whole-number scales; the zoom is a transform on the whole scene.
+local INTRO_SLIDE_TIME, INTRO_ZOOM_TIME, INTRO_FADE_TIME = 0.7, 0.6, 0.3
+local INTRO_ZOOM_MAX = 1.3
 local INTRO_NAME_SCALE = 2
 local INTRO_PLAYER_HEIGHT, INTRO_BOSS_HEIGHT = 192, 256 -- target on-screen portrait heights
 
 local function easeOutCubic(t)
   local u = 1 - t
   return 1 - u * u * u
+end
+
+local function clamp01(value)
+  return math.max(0, math.min(1, value))
 end
 
 -- Whole-number scale that brings an image closest to the target height.
@@ -1098,19 +1072,17 @@ function Renderer:getBossIntroVignette(width, height)
   return mesh
 end
 
-function Renderer:drawBossIntro(bossType, progress, bossVariant)
+-- elapsed / duration are in seconds. character is the selected character (nil = Matthew).
+function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, character)
   local width = love.graphics.getWidth()
   local height = love.graphics.getHeight()
-  progress = math.max(0, math.min(1, progress or 1))
-  local slide = easeOutCubic(math.min(1, progress / INTRO_SLIDE_END))
-  local alpha = math.min(1, progress / (INTRO_SLIDE_END * 0.6))
-  local fade = progress > INTRO_FADE_START and (progress - INTRO_FADE_START) / (1 - INTRO_FADE_START) or 0
-
-  -- Backdrop: dark warm floor with a heavy vignette.
-  love.graphics.setColor(0.17, 0.09, 0.09, 1)
-  love.graphics.rectangle('fill', 0, 0, width, height)
-  love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.draw(self:getBossIntroVignette(width, height), 0, 0)
+  duration = duration or 4
+  elapsed = math.max(0, math.min(duration, elapsed or duration))
+  local slide = easeOutCubic(clamp01(elapsed / INTRO_SLIDE_TIME))
+  local zoomProgress = clamp01((elapsed - (duration - INTRO_ZOOM_TIME)) / INTRO_ZOOM_TIME)
+  local zoom = 1 + (INTRO_ZOOM_MAX - 1) * zoomProgress * zoomProgress * (3 - 2 * zoomProgress)
+  local fade = clamp01((elapsed - (duration - INTRO_FADE_TIME)) / INTRO_FADE_TIME)
+  local vsAlpha = clamp01(elapsed / (INTRO_SLIDE_TIME * 0.6))
 
   -- Resolve the boss art. Name images exist for every boss except Big Broach.
   local portrait, portraitQuad, nameImage, nameText, subtitle
@@ -1129,20 +1101,67 @@ function Renderer:drawBossIntro(bossType, progress, bossVariant)
     portrait, nameImage, nameText = self.crawlerPortrait, self.crawlerNameImage, 'THE CRAWLER'
   end
 
+  -- Resolve the player side: Matthew uses the intro icon and name banner; anyone else
+  -- (Stella) uses the Character Select portrait and her own banner, or her name as text.
+  local playerImage, playerScale = self.playerIconImage, nil
+  local playerNameImage, playerNameText = self.playerNameImage, nil
+  if character and character.name ~= 'Matthew' then
+    playerImage = character.image or self.playerIconImage
+    playerNameImage = self.stellaNameImage
+    playerNameText = string.upper(character.name or '')
+    if not playerNameImage and playerNameText == '' then
+      playerNameImage = self.playerNameImage
+    end
+  end
+  playerScale = playerImage:getWidth() >= 128 and (INTRO_PLAYER_HEIGHT / playerImage:getHeight())
+    or introScale(playerImage, nil, INTRO_PLAYER_HEIGHT)
+  local bossScale = portrait and introScale(portrait, portraitQuad, INTRO_BOSS_HEIGHT) or 1
+
   local playerCenterX, bossCenterX = width * 0.22, width * 0.78
   local nameTop = math.floor(height * 0.08)
   local groundY = math.floor(height * 0.82)
-  local slideDistance = width * 0.55 * (1 - slide)
+  local textScale = 3
+  local function textWidth(text)
+    return self.bigFont:getWidth(text) * textScale
+  end
 
-  -- Ground shadows: flat two-tone ellipses (small for Matthew, larger for the boss).
+  -- How far each side must travel to start fully off its own screen edge.
+  local function portraitWidth(image, quad, scale)
+    if not image then return 0 end
+    if quad then return select(3, quad:getViewport()) * scale end
+    return image:getWidth() * scale
+  end
+  local playerHalf = math.max(112, portraitWidth(playerImage, nil, playerScale) / 2,
+    (playerNameImage and playerNameImage:getWidth() * INTRO_NAME_SCALE or textWidth(playerNameText or '')) / 2)
+  local bossHalf = math.max(200, portraitWidth(portrait, portraitQuad, bossScale) / 2,
+    (nameImage and nameImage:getWidth() * INTRO_NAME_SCALE or textWidth(nameText)) / 2)
+  local playerX = playerCenterX - (playerCenterX + playerHalf) * (1 - slide)
+  local bossX = bossCenterX + (width - bossCenterX + bossHalf) * (1 - slide)
+
+  -- The zoom pushes in on the boss's side of the screen.
+  love.graphics.push()
+  if zoom > 1 then
+    local focusX, focusY = bossCenterX, groundY - INTRO_BOSS_HEIGHT * 0.45
+    love.graphics.translate(focusX, focusY)
+    love.graphics.scale(zoom, zoom)
+    love.graphics.translate(-focusX, -focusY)
+  end
+
+  -- Backdrop: dark warm floor with a heavy vignette.
+  love.graphics.setColor(0.17, 0.09, 0.09, 1)
+  love.graphics.rectangle('fill', 0, 0, width, height)
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(self:getBossIntroVignette(width, height), 0, 0)
+
+  -- Ground shadows: flat two-tone ellipses (small for the player, larger for the boss).
   local function shadow(centerX, radiusX, radiusY)
-    love.graphics.setColor(0, 0, 0, 0.28 * alpha)
+    love.graphics.setColor(0, 0, 0, 0.28)
     love.graphics.ellipse('fill', math.floor(centerX), groundY, radiusX, radiusY, 64)
-    love.graphics.setColor(0, 0, 0, 0.32 * alpha)
+    love.graphics.setColor(0, 0, 0, 0.32)
     love.graphics.ellipse('fill', math.floor(centerX), groundY, radiusX * 0.72, radiusY * 0.72, 64)
   end
-  shadow(playerCenterX - slideDistance, 112, 26)
-  shadow(bossCenterX + slideDistance, 200, 44)
+  shadow(playerX, 112, 26)
+  shadow(bossX, 200, 44)
 
   -- Draws an image (or quad) centered on centerX with its bottom edge at bottomY.
   local function drawPortrait(image, quad, centerX, bottomY, scale)
@@ -1155,7 +1174,7 @@ function Renderer:drawBossIntro(bossType, progress, bossVariant)
     end
     local x = math.floor(centerX - w * scale / 2)
     local y = math.floor(bottomY - h * scale)
-    love.graphics.setColor(1, 1, 1, alpha)
+    love.graphics.setColor(1, 1, 1, 1)
     if quad then
       love.graphics.draw(image, quad, x, y, 0, scale, scale)
     else
@@ -1164,42 +1183,46 @@ function Renderer:drawBossIntro(bossType, progress, bossVariant)
   end
 
   -- Portraits, standing slightly above the shadow centre.
-  drawPortrait(self.playerIconImage, nil, playerCenterX - slideDistance, groundY + 14,
-    introScale(self.playerIconImage, nil, INTRO_PLAYER_HEIGHT))
+  drawPortrait(playerImage, nil, playerX, groundY + 14, playerScale)
   if portrait then
-    drawPortrait(portrait, portraitQuad, bossCenterX + slideDistance, groundY + 20,
-      introScale(portrait, portraitQuad, INTRO_BOSS_HEIGHT))
+    drawPortrait(portrait, portraitQuad, bossX, groundY + 20, bossScale)
   end
 
-  -- Top row: MATTHEW | VS | boss name. Names slide in from their own side, VS drops in.
-  local function drawBanner(image, centerX, top, scale)
-    love.graphics.setColor(1, 1, 1, alpha)
+  -- Top row: player name | VS | boss name. Names ride in with their own side.
+  local function drawBanner(image, centerX, top, scale, alpha)
+    love.graphics.setColor(1, 1, 1, alpha or 1)
     love.graphics.draw(image, math.floor(centerX - image:getWidth() * scale / 2), math.floor(top), 0, scale, scale)
   end
-  drawBanner(self.playerNameImage, playerCenterX - slideDistance, nameTop, INTRO_NAME_SCALE)
-  drawBanner(self.vsImage, width / 2, nameTop - 40 * (1 - slide), INTRO_NAME_SCALE)
-  local bossNameX = bossCenterX + slideDistance
+  local function drawNameText(text, centerX, color)
+    local font = self.bigFont
+    local textX = math.floor(centerX - textWidth(text) / 2)
+    local textY = math.floor(nameTop + (64 * INTRO_NAME_SCALE - font:getHeight() * textScale) / 2)
+    love.graphics.setFont(font)
+    love.graphics.setColor(0, 0, 0, 0.7)
+    love.graphics.print(text, textX + textScale, textY + textScale, 0, textScale, textScale)
+    love.graphics.setColor(color[1], color[2], color[3], 1)
+    love.graphics.print(text, textX, textY, 0, textScale, textScale)
+  end
+  if playerNameImage then
+    drawBanner(playerNameImage, playerX, nameTop, INTRO_NAME_SCALE)
+  else
+    drawNameText(playerNameText, playerX, { 0.95, 0.78, 0.6 })
+  end
+  drawBanner(self.vsImage, width / 2, nameTop - 40 * (1 - slide), INTRO_NAME_SCALE, vsAlpha)
   if nameImage then
-    drawBanner(nameImage, bossNameX, nameTop, INTRO_NAME_SCALE)
+    drawBanner(nameImage, bossX, nameTop, INTRO_NAME_SCALE)
   else
     -- No name banner exists for this boss yet: same slot, same colours as the art.
-    local font = self.bigFont
-    local scale = 3
-    local textX = math.floor(bossNameX - font:getWidth(nameText) * scale / 2)
-    local textY = math.floor(nameTop + (64 * INTRO_NAME_SCALE - font:getHeight() * scale) / 2)
-    love.graphics.setFont(font)
-    love.graphics.setColor(0, 0, 0, 0.7 * alpha)
-    love.graphics.print(nameText, textX + scale, textY + scale, 0, scale, scale)
-    love.graphics.setColor(0.52, 0.58, 0.28, alpha)
-    love.graphics.print(nameText, textX, textY, 0, scale, scale)
+    drawNameText(nameText, bossX, { 0.52, 0.58, 0.28 })
   end
   if subtitle then
     love.graphics.setFont(self.smallFont)
-    love.graphics.setColor(0.62, 0.7, 0.5, alpha)
-    love.graphics.printf(subtitle, math.floor(bossNameX - 160), nameTop + 64 * INTRO_NAME_SCALE + 4, 320, 'center')
+    love.graphics.setColor(0.62, 0.7, 0.5, 1)
+    love.graphics.printf(subtitle, math.floor(bossX - 160), nameTop + 64 * INTRO_NAME_SCALE + 4, 320, 'center')
   end
+  love.graphics.pop()
 
-  -- Fade out into the fight.
+  -- Fade out into the fight (outside the zoom, so it always covers the whole screen).
   if fade > 0 then
     love.graphics.setColor(0, 0, 0, fade)
     love.graphics.rectangle('fill', 0, 0, width, height)

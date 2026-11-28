@@ -21,6 +21,8 @@ function Spider.new(config)
     attackInterval = 0.75,
     aggravated = false,
     animationTime = 0,
+    moving = false, -- true on frames where it walked; the renderer idles on frame 1 otherwise
+    walkTime = 0, -- advances only while moving, drives the 4-frame walk loop
     alive = true,
   }, Spider)
 end
@@ -30,6 +32,7 @@ function Spider:update(dt, player)
     return
   end
   local speedScale = Wet.update(self, dt)
+  self.moving = false
 
   local distanceX = player.x - self.x
   local distanceY = player.y - self.y
@@ -45,6 +48,8 @@ function Spider:update(dt, player)
     if distance > self.contactRadius and distance > 0 then
       self.x = self.x + distanceX / distance * self.speed * speedScale * dt
       self.y = self.y + distanceY / distance * self.speed * speedScale * dt
+      self.moving = true
+      self.walkTime = self.walkTime + dt
     end
 
     self.attackCooldown = math.max(0, self.attackCooldown - dt)
@@ -56,7 +61,10 @@ function Spider:update(dt, player)
 end
 
 function Spider:getFrame()
-  return math.floor(self.animationTime / 0.1) % 2 + 1
+  if not self.moving then
+    return 1 -- idle pose
+  end
+  return math.floor(self.walkTime / 0.1) % 4 + 1
 end
 
 return Spider

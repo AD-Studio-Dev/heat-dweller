@@ -11,6 +11,14 @@ local drawLogo
 local LOGO_PATH = 'resources/gfx/ui/mainmenu/menu_logo.png'
 local PAPER_PATH = 'resources/gfx/ui/mainmenu/menu_paper.png'
 local OPTIONS_PATH = 'resources/gfx/ui/mainmenu/menu_options.png'
+local CHARACTER_PAPER_PATH = 'resources/gfx/ui/mainmenu/characterselect_paper.png'
+
+-- characterselect_paper.png is 600x360. Where the lit paper sits inside it (sheet
+-- pixels): below the pushpin, left of the right-hand shading, above the bottom shading.
+local CHARACTER_PAPER_WIDTH, CHARACTER_PAPER_HEIGHT = 600, 360
+local PAPER_TITLE_TOP = 70 -- "CHOOSE YOUR DWELLER" baseline area, below the pin
+local PAPER_CONTENT_TOP, PAPER_CONTENT_BOTTOM = 100, 300
+local PAPER_CONTENT_HALF_WIDTH = 264 -- around the sheet centre
 
 -- menu_options.png: seven 128x32 cells stacked vertically.
 local CELL_WIDTH, CELL_HEIGHT = 128, 32
@@ -42,6 +50,7 @@ end
 
 local HOT = rgb(209, 36, 31) -- #d1241f crimson: selection and highlights
 local WARM = rgb(8, 0, 0) -- #080000 ink: headings and body text
+local INK = rgb(31, 25, 22) -- #1f1916 crisp ink for the character select sheet
 local DIM = rgb(59, 50, 44) -- #3b322c soft ink: unselected entries and hints
 local DISABLED = rgb(138, 127, 120) -- faded ink
 local PAGE = rgb(209, 198, 194) -- #d1c6c2, the menu_bg.png paper colour
@@ -191,6 +200,8 @@ function MainMenu.new(renderer, switchSound, selectSound, cancelSound)
     hoveredSelection = nil,
     paper = loadSprite(PAPER_PATH),
     optionSheet = loadSprite(OPTIONS_PATH),
+    characterPaper = loadSprite(CHARACTER_PAPER_PATH), -- nearest filter via loadSprite
+    characterSelectBounds = nil,
     optionQuads = {},
   }, MainMenu)
 
@@ -1087,15 +1098,41 @@ function MainMenu:setExtrasData(data)
   self.extrasPage = math.min(self.extrasPage, self.extrasPageCount)
 end
 
+-- Wide pinned notebook sheet, centred on the canvas at a whole-number scale. Sets
+-- self.characterSelectBounds (the area the character columns may use), which main.lua
+-- hands to renderer:drawCharacterCarousel.
+function MainMenu:drawCharacterSelectPaper(width, height)
+  local scale = math.max(1, math.floor(math.min(
+    width / CHARACTER_PAPER_WIDTH, height / CHARACTER_PAPER_HEIGHT)))
+  local paperX = math.floor((width - CHARACTER_PAPER_WIDTH * scale) / 2)
+  local paperY = math.floor((height - CHARACTER_PAPER_HEIGHT * scale) / 2)
+
+  if self.characterPaper then
+    for _, offset in ipairs({ { 3, 4 }, { 6, 7 }, { 9, 10 } }) do
+      love.graphics.setColor(0, 0, 0, 0.07)
+      love.graphics.draw(self.characterPaper, paperX + offset[1], paperY + offset[2], 0, scale, scale)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(self.characterPaper, paperX, paperY, 0, scale, scale)
+  else
+    drawPanel(paperX + 15 * scale, paperY + 60 * scale,
+      CHARACTER_PAPER_WIDTH * scale - 30 * scale, 250 * scale)
+  end
+
+  local centerX = math.floor(width / 2)
+  drawScribble('CHOOSE YOUR DWELLER', centerX, paperY + PAPER_TITLE_TOP * scale,
+    self.renderer.bigFont, INK)
+  self.characterSelectBounds = {
+    x = centerX - PAPER_CONTENT_HALF_WIDTH * scale,
+    y = paperY + PAPER_CONTENT_TOP * scale,
+    w = PAPER_CONTENT_HALF_WIDTH * 2 * scale,
+    h = (PAPER_CONTENT_BOTTOM - PAPER_CONTENT_TOP) * scale,
+  }
+end
+
 function MainMenu:drawCharacterSelectBackground(width, height)
   drawBackground(width, height, self.stageBackground)
-  drawScribble(
-    'CHOOSE YOUR DWELLER',
-    width / 2,
-    height * 0.075,
-    self.renderer.bigFont,
-    WARM
-  )
+  self:drawCharacterSelectPaper(width, height)
 end
 
 ----------------------------------------------------------------------
@@ -1245,12 +1282,6 @@ function MainMenu:drawMainPaper(width, height)
       drawCursor(self, inkLeft - CURSOR_GAP, rowCenter, PAPER_SCALE)
     end
   end
-
-  -- Hints sit in the bottom-left corner so they stay clear of the paper.
-  love.graphics.setColor(DIM)
-  love.graphics.setFont(self.renderer.smallFont)
-  love.graphics.printf('UP / DOWN / D-PAD - CHOOSE\nENTER / A - SELECT\nESC / B - BACK',
-    24, height - 96, paperX - 48, 'left')
 end
 
 function MainMenu:draw(input)
@@ -1275,6 +1306,8 @@ function MainMenu:draw(input)
     if not drewLogo then
       drawScribble('HEAT DWELLER', centerX, MAIN_LOGO_CENTER_Y - 16, self.renderer.bigFont, WARM)
     end
+  elseif self.screen == 'character_select' then
+    self:drawCharacterSelectPaper(width, height) -- the sheet replaces the logo banner
   else
     -- TBoI-style clean fixed logo banner at top, leaving room for the menu below
     local headerY = height * 0.16

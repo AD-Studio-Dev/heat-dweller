@@ -172,16 +172,22 @@ local characters = {
     subtitle = 'Son of Mark',
     quote = "I'm going, one step at a time.",
     isUnlocked = true,
-    imagePath = 'resources/gfx/effects/characters/character_001_matthew.png',
+    imagePath = 'resources/gfx/ui/mainmenu/characterselect_matthew.png',
     spriteSheetPath = 'resources/gfx/characters/characters_001_matthew.png',
+    -- Shown on Character Select (hearts, not HP). Gameplay values live on the player.
+    stats = { hearts = 3, speed = 350, damage = 3, range = 540, attackSpeed = '2.9', luck = 0 },
   },
   {
     name = 'Stella',
-    title = 'The Unstable Spark',
-    subtitle = 'The Unstable Spark',
-    quote = 'Touch me and see what happens.',
+    title = 'Anger Issues',
+    subtitle = 'Anger Issues',
+    quote = 'Leave me alone!',
     isUnlocked = false,
-    imagePath = 'resources/gfx/effects/characters/character_002_stella.png',
+    imagePath = 'resources/gfx/ui/mainmenu/characterselect_stella.png',
+    spriteSheetPath = 'resources/gfx/characters/characters_002_stella.png',
+    -- Glass cannon: 2 red hearts (20 HP each), +1.5 damage, faster, +1 luck.
+    startMaxHealth = 40, speed = 390, damageBonus = 1.5, luckBonus = 1,
+    stats = { hearts = 2, speed = 390, damage = 4.5, range = 540, attackSpeed = '2.9', luck = 1 },
   },
 }
 
@@ -224,6 +230,10 @@ View.remote = require('remote').new()
 
 View.Pickups = require('pickups') -- Dollars / Flames / Screwdrivers and Flame bombs
 View.flames = View.Pickups.newBombs()
+View.Progression = require('progression') -- win counters, floor unlocks, achievements
+View.BOSS_INTRO_DURATION = 4.0 -- seconds on the "versus" splash; Enter skips it
+View.Victory = require('victory')         -- Victory Chest and "You escaped!" screen
+View.achievements = {}
 
 -- x, y, width, height of a door, always centered on its wall.
 function View.doorRect(direction)
@@ -244,6 +254,12 @@ function View.atDoor(direction)
   if direction == 'up' then return player.y <= View.DOOR_EDGE and dx <= half end
   if direction == 'down' then return player.y >= world.height - View.DOOR_EDGE and dx <= half end
   return false
+end
+
+-- Shops after Floor 1 stay locked until Matthew walks up to the door holding a
+-- Screwdriver (tryRoomTransition spends it and sets room.shopUnlocked, which is saved).
+function View.shopDoorLocked(room)
+  return not not (room and room.shop and (world.floorIndex or 1) >= 2 and not room.shopUnlocked)
 end
 
 -- Tile floor ("Base + Decal"): each floor type can have a base tile at
@@ -482,13 +498,17 @@ local function unlockBossRoom()
     end
   end
 
-  if currentRoom.boss and not ladder and world.floorIndex < #FLOOR_TYPES then
-    ladder = { x = 104, y = 104 }
+  if currentRoom.boss then
+    View.placeBossExit() -- stairs, or the Victory Chest on the final floor
   end
 
   if currentRoom.boss and not roomRewardSpawned then
-    items:spawnFloorReward(world.width / 2, world.height / 2)
+    items:spawnFloorReward(world.width / 2, View.bossRewardY())
     roomRewardSpawned = true
+  end
+
+  if currentRoom.boss and not View.onFinalFloor() then
+    View.creditFloorWin()
   end
 end
 
@@ -531,6 +551,7 @@ local function loadProfile()
       }
     end
   end
+  View.Progression.restore(profile, savedProfile)
   audioMusicVolume = math.max(0, math.min(1, tonumber(savedProfile.musicVolume) or audioMusicVolume))
   audioSfxVolume = math.max(0, math.min(1, tonumber(savedProfile.sfxVolume) or audioSfxVolume))
   screenShakeEnabled = savedProfile.screenShakeEnabled ~= false
@@ -610,6 +631,7 @@ end
 
 local function initializeItems()
   items = Items.new()
+  items.lockedNames = View.Progression.lockedItemNames(profile, View.achievements)
   items.pickupSound = registerSfxSource(items.pickupSound)
   items.onAcquired = function(definition)
     local entry
@@ -942,6 +964,11 @@ local function resetPlayer()
       end
     end,
   })
+  -- Character damage bonus (Stella +1.5). Read lazily, so it also holds after Continue.
+  local baseGetDamage = player.getDamage
+  player.getDamage = function(self, ...)
+    return baseGetDamage(self, ...) + (selectedCharacter and selectedCharacter.damageBonus or 0)
+  end
   player.onDamaged = function()
     if matthewHurtSounds and #matthewHurtSounds > 0 then
       local hurtSound = matthewHurtSounds[math.random(#matthewHurtSounds)]
@@ -993,6 +1020,10 @@ local function resetPlayerRunState()
   exploredRooms = {}
   seenRooms = {}
   ladder = nil
+  View.victoryExit = nil
+  View.victoryScreen = nil
+  View.runStats = { time = 0, bosses = 0 }
+  View.runUnlocks = View.Progression.newUnlocks()
   bossDeathParticles = {}
   doorsLocked = true
   roomRewardSpawned = false
@@ -1031,6 +1062,134 @@ local function clearSavedRun()
   return true
 end
 
+-- True when this floor's boss ends the run: the Attic, then the Roof once it is
+-- unlocked, then the Sky.
+function View.onFinalFloor()
+  return world.floorIndex >= View.Progression.finalFloor(profile)
+end
+
+-- The way out of a beaten boss room: stairs up, or the Victory Chest on the final floor.
+function View.placeBossExit()
+  if View.onFinalFloor() then
+    ladder = nil
+    View.victoryExit = View.victoryExit
+      or View.Victory.newExit(world.width / 2, world.height / 2)
+  elseif not ladder then
+    ladder = { x = 104, y = 104 }
+  end
+end
+
+-- On the final floor the chest takes the middle, so the boss reward sits below it.
+function View.bossRewardY()
+  return world.height / 2 + (View.onFinalFloor() and 144 or 0)
+end
+
+local function itemTotal()
+  local total = 0
+  for _, count in pairs(items.inventory) do
+    total = total + count
+  end
+  return total
+end
+
+-- Counts an Attic / Roof / Sky win and applies everything it unlocks.
+local function recordWin(finished)
+  local awarded = View.Progression.recordWin(profile, {
+    floorIndex = world.floorIndex,
+    characterName = selectedCharacter and selectedCharacter.name,
+    itemCount = itemTotal(),
+    finished = finished,
+  }, View.runUnlocks)
+  View.Progression.applyCharacters(profile, View.achievements, characters)
+  items.lockedNames = View.Progression.lockedItemNames(profile, View.achievements)
+  return awarded, saveProfile()
+end
+
+-- A boss that has stairs above it (the Attic once the Roof is open, the Roof once
+-- the Sky is) still counts as a win, once, so the later Attic goals stay reachable.
+function View.creditFloorWin()
+  if currentRoom.winCredited or (world.floorIndex ~= View.Progression.ATTIC
+      and world.floorIndex ~= View.Progression.ROOF) then
+    return
+  end
+  currentRoom.winCredited = true
+  local awarded = recordWin(false)
+  saveRun() -- so reloading can't count the same boss twice
+  for _, id in ipairs(awarded) do
+    local entry = View.achievements[id]
+    if entry then
+      items.statNotifications[#items.statNotifications + 1] = {
+        x = player.x, y = player.y - 64, text = entry.text,
+        positive = true, timer = 1.1, delay = 0,
+      }
+    end
+  end
+end
+
+local function victorySummary()
+  local stats = player.stats
+  local seconds = math.floor(View.runStats.time)
+  local collected = {}
+  for _, definition in ipairs(items:getInventoryItems()) do
+    collected[#collected + 1] = {
+      name = definition.name, image = definition.image,
+      count = items.inventory[definition.id],
+    }
+  end
+  return {
+    floorName = currentFloorDisplayName or getFloorDisplayName(world.floorType),
+    stats = {
+      { 'Character', selectedCharacter and selectedCharacter.name or 'Matthew' },
+      { 'Time', string.format('%d:%02d', math.floor(seconds / 60), seconds % 60) },
+      { 'Bosses beaten', tostring(View.runStats.bosses) },
+      { 'Items', tostring(itemTotal()) },
+      { 'Health', string.format('%g / %g', stats.health, stats.maxHealth) },
+      { 'Damage', string.format('%.1f', player:getDamage()) },
+      { 'Speed', string.format('%g', player.speed) },
+      { 'Dollars', tostring(stats.dollars) },
+      { 'Flames', tostring(stats.flames) },
+      { 'Screwdrivers', tostring(stats.screwdrivers) },
+    },
+    items = collected,
+  }
+end
+
+-- Matthew touched the Victory Chest.
+function View.completeRun()
+  local summary = victorySummary() -- taken before anything is cleared
+  local _, profileSaved = recordWin(true)
+  summary.unlocks = View.Progression.describe(
+    View.runUnlocks, View.achievements, items.definitions, characters)
+
+  hardStopMusicSources()
+  bossIntroMusic:stop()
+  bossActiveStartMusic:stop()
+  bossLoopMusic:stop()
+  bossMusicPhase = nil
+  stopBasementMusic(false)
+  stopKitchenMusic(false)
+  stopSkyMusic(false)
+  View.stopFloorTrackMusic(false)
+  if backgroundMusic then
+    backgroundMusic:stop()
+  end
+
+  local cleared, clearError = clearSavedRun()
+  if not cleared then
+    summary.warning = clearError
+  elseif not profileSaved then
+    summary.warning = 'Your progress could not be saved.'
+  end
+  -- No run is left: with no current room, nothing can write a run save again.
+  currentRoom = nil
+  rooms = {}
+  View.victoryExit = nil
+  View.flames:clear()
+  View.playPickupSound()
+  View.victoryScreen = View.Victory.new(summary)
+  gameState = 'victory'
+end
+
 local function beginNewRunSelection()
   local cleared, clearError = clearSavedRun()
   if not cleared then
@@ -1042,6 +1201,21 @@ local function beginNewRunSelection()
   mainMenu:setScreen('character_select')
   gameState = 'character_select'
   return true
+end
+
+function View.leaveVictory(action)
+  if action ~= 'new_run' and action ~= 'main_menu' then
+    return
+  end
+  View.victoryScreen = nil
+  mainMenu:resetNavigation('main')
+  mainMenu.selection = 1
+  mainMenu.cursorY = 0
+  mainMenu.message = nil
+  gameState = 'title'
+  if action == 'new_run' then
+    beginNewRunSelection()
+  end
 end
 
 local function restartRunAfterDeath()
@@ -1079,6 +1253,8 @@ end
 
 local function initializeProfileAndItems()
   loadProfile()
+  View.achievements = View.Progression.load(love.filesystem)
+  View.Progression.applyCharacters(profile, View.achievements, characters)
   initializeItems()
 end
 
@@ -1137,15 +1313,15 @@ local function initializeAudio()
   menuMusic:setVolume(0)
   menuMusic:stop()
   menuMusicActive = false
-  basementOscMusic = love.audio.newSource('resources/music/basement/basementsong.ogg', 'stream')
+  basementOscMusic = love.audio.newSource('resources/music/basement.ogg', 'stream')
   basementOscMusic:setLooping(true)
   basementOscMusic:setVolume(0)
   basementOscMusic:stop()
-  kitchenMusic = love.audio.newSource('resources/music/kitchen/kitchensong.ogg', 'stream')
+  kitchenMusic = love.audio.newSource('resources/music/kitchen.ogg', 'stream')
   kitchenMusic:setLooping(true)
   kitchenMusic:setVolume(0)
   kitchenMusic:stop()
-  skyMusic = love.audio.newSource('resources/music/thesky/theskysong.ogg', 'stream')
+  skyMusic = love.audio.newSource('resources/music/the_sky.ogg', 'stream')
   skyMusic:setLooping(true)
   skyMusic:setVolume(0)
   skyMusic:stop()
@@ -1191,8 +1367,8 @@ local function initializeAudio()
   -- to the shared background track.
   View.floorTrackMusic = {}
   local floorTrackPaths = {
-    bedroom = 'resources/music/bedroom/bedroomsong.ogg',
-    attic = 'resources/music/theattic/theatticsong.ogg',
+    bedroom = 'resources/music/bedroom/bedroom.ogg',
+    attic = 'resources/music/theattic/attic.ogg',
   }
   for floorType, trackPath in pairs(floorTrackPaths) do
     if love.filesystem.getInfo(trackPath) then
@@ -1527,6 +1703,8 @@ saveRun = function()
     roomRewardSpawned = roomRewardSpawned,
     bossDefeated = bossDefeated,
     ladder = copySaveData(ladder),
+    runStats = copySaveData(View.runStats),
+    runUnlocks = copySaveData(View.runUnlocks),
     player = {
       x = player.x,
       y = player.y,
@@ -1747,6 +1925,16 @@ continueRun = function()
   roomRewardSpawned = snapshot.roomRewardSpawned
   bossDefeated = snapshot.bossDefeated
   ladder = snapshot.ladder
+  View.victoryExit = nil
+  if currentRoom.boss and currentRoom.cleared then
+    View.placeBossExit() -- a saved ladder gives way to the chest on the final floor
+  end
+  local savedStats = type(snapshot.runStats) == 'table' and snapshot.runStats or {}
+  View.runStats = { time = tonumber(savedStats.time) or 0, bosses = tonumber(savedStats.bosses) or 0 }
+  local savedUnlocks = type(snapshot.runUnlocks) == 'table' and snapshot.runUnlocks or {}
+  View.runUnlocks = {
+    floors = savedUnlocks.floors or {}, achievements = savedUnlocks.achievements or {},
+  }
   if currentRoom.shop then
     shopOffers = {}
     for index, offer in ipairs(snapshot.shopOffers or {}) do
@@ -1952,7 +2140,7 @@ end
 
 -- Called once, at the moment a combat room is cleared.
 function View.rollRoomReward()
-  local kind, count = View.Pickups.planRoomReward(rooms, currentRoom)
+  local kind, count = View.Pickups.planRoomReward(rooms, currentRoom, nil, world.floorIndex)
   if not kind then
     return
   end
@@ -2321,6 +2509,10 @@ function love.update(dt)
       mainMenu:updateTransition(dt)
     end
   end
+  if gameState == 'victory' then
+    View.victoryScreen:update(dt)
+    return
+  end
   View.updateRunStart(dt)
   if gameState == 'run_start' then
     return -- black screen while startrun.wav plays: no gameplay, entities or timers
@@ -2361,6 +2553,9 @@ function love.update(dt)
       + (characterCarouselTarget - characterCarouselPosition) * math.min(1, dt * 10)
     return
   end
+  if gameState == 'playing' and View.runStats then
+    View.runStats.time = View.runStats.time + dt
+  end
   if screenShakeTime and screenShakeTime > 0 then
     screenShakeTime = math.max(0, screenShakeTime - dt)
   end
@@ -2384,12 +2579,8 @@ function love.update(dt)
 
   if gameState == 'boss_intro' then
     bossIntroTimer = bossIntroTimer + dt
-    if bossIntroTimer >= 1.8 then
-      bossIntroMusic:stop()
-      restoreBossMusicVolumes()
-      bossActiveStartMusic:play()
-      bossMusicPhase = 'active_start'
-      gameState = 'playing'
+    if bossIntroTimer >= View.BOSS_INTRO_DURATION then
+      View.endBossIntro()
     end
     return
   end
@@ -2623,7 +2814,7 @@ function love.update(dt)
   openRoomDoorsIfClear()
 
   if currentRoom and currentRoom.boss and currentRoom.dealUnlocked and not roomRewardSpawned then
-    items:spawnFloorReward(world.width / 2, world.height / 2)
+    items:spawnFloorReward(world.width / 2, View.bossRewardY())
     roomRewardSpawned = true
   end
 
@@ -2651,6 +2842,11 @@ function love.update(dt)
 
   if ladder and playerTouchesLadder() then
     transitionToNextFloor()
+    return
+  end
+  if View.victoryExit and player.stats.health > 0
+      and View.Victory.updateExit(View.victoryExit, dt, player) then
+    View.completeRun()
     return
   end
 
@@ -3127,6 +3323,13 @@ View.drawFrame = function()
     return
   end
 
+  if gameState == 'victory' then
+    View.victoryScreen:draw(
+      { title = mainMenu.titleFont, big = renderer.bigFont, small = renderer.smallFont },
+      mainMenu.stageBackground)
+    return
+  end
+
   if gameState == 'title' then
     mainMenu:draw(input)
     return
@@ -3147,8 +3350,8 @@ View.drawFrame = function()
   end
 
   if gameState == 'boss_intro' then
-    renderer:drawBossIntro(bossIntroType, bossIntroTimer / 1.8,
-      View.sogface and View.sogface.variant or nil)
+    renderer:drawBossIntro(bossIntroType, bossIntroTimer,
+      View.sogface and View.sogface.variant or nil, View.BOSS_INTRO_DURATION, selectedCharacter)
     return
   end
 
@@ -3387,6 +3590,11 @@ function love.keypressed(key)
     return
   end
 
+  if gameState == 'victory' then
+    View.leaveVictory(View.victoryScreen:keypressed(key))
+    return
+  end
+
   if gameState == 'game_over' and (key == 'r' or key == 'space') then
     restartRunAfterDeath()
     return
@@ -3476,6 +3684,9 @@ function love.keypressed(key)
   end
 
   if gameState == 'boss_intro' then
+    if key == 'return' or key == 'kpenter' then
+      View.endBossIntro() -- skip the splash
+    end
     return
   end
 
@@ -3507,6 +3718,11 @@ end
 function love.gamepadpressed(_, button)
   if gameState == 'opening_cutscene' or gameState == 'cutscene_fallback' then
     finishOpeningCutscene()
+    return
+  end
+
+  if gameState == 'victory' then
+    View.leaveVictory(View.victoryScreen:gamepadpressed(button))
     return
   end
 
@@ -3599,6 +3815,11 @@ function love.gamepadaxis(_, axis, value)
   if (gameState == 'opening_cutscene' or gameState == 'cutscene_fallback')
       and math.abs(value) > 0.6 then
     finishOpeningCutscene()
+    return
+  end
+
+  if gameState == 'victory' then
+    View.victoryScreen:gamepadaxis(axis, value)
     return
   end
 
@@ -3919,6 +4140,9 @@ function drawWorld()
         local destination = rooms[currentRoom.connections[direction]]
         local locked = doorsLocked or (currentRoom.doors and currentRoom.doors[direction]
           and currentRoom.doors[direction].locked)
+        if View.shopDoorLocked(destination) then
+          locked = true -- drawn with the dark locked shop-door colours
+        end
         local color, kind
         -- Per-doorway type assigned in rooms.lua (nil = ordinary door).
         local doorKind = currentRoom.doors and currentRoom.doors[direction]
@@ -3944,7 +4168,20 @@ function drawWorld()
   if ladder then
     drawLadder()
   end
+  if View.victoryExit then -- room coordinates, like the ladder
+    if not renderer:drawVictoryChest(View.victoryExit, { x = 0, y = 0 }) then
+      View.Victory.drawChest(View.victoryExit, { x = 0, y = 0 }, renderer.smallFont)
+    end
+  end
   drawFloorBanner()
+  if View.doorHint and love.timer.getTime() < View.doorHint.untilTime then
+    love.graphics.setFont(renderer.smallFont)
+    local hintWidth = renderer.smallFont:getWidth(View.doorHint.text) + 28
+    love.graphics.setColor(0.06, 0.04, 0.03, 0.85)
+    love.graphics.rectangle('fill', math.floor(world.width / 2 - hintWidth / 2), world.height - 120, hintWidth, 32, 6, 6)
+    love.graphics.setColor(0.95, 0.72, 0.2, 1)
+    love.graphics.printf(View.doorHint.text, 0, world.height - 111, world.width, 'center')
+  end
   if isShop or isCultistDeal then
     love.graphics.setColor(isShop and 0.95 or 0.76, isShop and 0.72 or 0.22, isShop and 0.2 or 0.8, 1)
     love.graphics.rectangle('fill', world.width / 2 - 110, 76, 220, 44)
@@ -4036,6 +4273,9 @@ end
 function startBossDeathSequence(boss)
   if not boss or boss.deathSequence then
     return
+  end
+  if View.runStats then
+    View.runStats.bosses = View.runStats.bosses + 1
   end
 
   -- Win sound first, before anything below can get in its way.
@@ -4299,6 +4539,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   babyWidow = nil
   acidProjectiles = {}
   ladder = nil
+  View.victoryExit = nil
   spawnRoomEnemies(currentRoom)
   local startX, startY = world.width / 2, world.height / 2
   if entryDirection == 'left' then
@@ -4327,9 +4568,8 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     bossIntroTimer = 0
     gameState = 'boss_intro'
   else
-    if currentRoom.boss and currentRoom.cleared and not ladder
-        and world.floorIndex < #FLOOR_TYPES then
-      ladder = { x = 104, y = 104 }
+    if currentRoom.boss and currentRoom.cleared then
+      View.placeBossExit()
     end
     if world.floorType == 'kitchen' then
       startKitchenMusic()
@@ -4406,6 +4646,18 @@ function beginRoomTransition(targetIndex, direction)
   gameState = 'room_transition'
 end
 
+-- Ends the boss splash (timer ran out, or Enter skipped it) and starts the fight.
+function View.endBossIntro()
+  if gameState ~= 'boss_intro' then
+    return
+  end
+  bossIntroMusic:stop()
+  restoreBossMusicVolumes()
+  bossActiveStartMusic:play()
+  bossMusicPhase = 'active_start'
+  gameState = 'playing'
+end
+
 -- Called from love.update while a transition runs. This is the only thing that runs.
 function updateRoomTransition(dt)
   if View.transition:update(dt) then
@@ -4429,8 +4681,24 @@ function tryRoomTransition()
       and not currentRoom.dealUnlocked
     if connectedId and not hiddenDealDoor and not (door and door.locked)
         and View.atDoor(candidate) then
-      beginRoomTransition(connectedId, candidate)
-      return true
+      local blocked = false
+      local destination = rooms[connectedId]
+      if View.shopDoorLocked(destination) then
+        local stats = player.stats
+        if (stats.screwdrivers or 0) >= 1 then
+          stats.screwdrivers = stats.screwdrivers - 1
+          destination.shopUnlocked = true
+          View.doorHint = nil
+          View.playPickupSound()
+        else
+          blocked = true
+          View.doorHint = { text = 'LOCKED - NEEDS 1 SCREWDRIVER', untilTime = love.timer.getTime() + 1.5 }
+        end
+      end
+      if not blocked then
+        beginRoomTransition(connectedId, candidate)
+        return true
+      end
     end
   end
   return false
@@ -4440,6 +4708,8 @@ function love.mousemoved(x, y)
   x, y = View.toCanvas(x, y)
   if gameState == 'title' then
     mainMenu:mousemoved(x, y)
+  elseif gameState == 'victory' then
+    View.victoryScreen:mousemoved(x, y)
   end
 end
 
@@ -4456,6 +4726,11 @@ function love.mousepressed(x, y, button)
   end
 
   if button ~= 1 then
+    return
+  end
+
+  if gameState == 'victory' then
+    View.leaveVictory(View.victoryScreen:mousepressed(x, y))
     return
   end
 
@@ -4505,6 +4780,26 @@ function changeCharacter(direction)
   characterCarouselTarget = characterIndex
 end
 
+-- New-run stats for the chosen character (health, speed, luck). Damage is the wrapper
+-- in resetPlayer(). Continue restores these from the save instead.
+function View.applyCharacterStats()
+  local character = selectedCharacter
+  if not (character and player) then
+    return
+  end
+  if character.speed then
+    player.speed = character.speed
+  end
+  local stats = player.stats
+  if character.startMaxHealth then
+    stats.maxHealth = character.startMaxHealth
+    stats.health = character.startMaxHealth
+  end
+  if character.luckBonus then
+    stats.luck = (stats.luck or 0) + character.luckBonus
+  end
+end
+
 function startGame(debugBossType)
   if selectedCharacter and selectedCharacter.isUnlocked == false then
     if menuSelectSound then
@@ -4522,6 +4817,7 @@ function startGame(debugBossType)
   end
 
   resetPlayerRunState()
+  View.applyCharacterStats()
   local debugBoss
   if debugBossType then
     for _, boss in ipairs(debugBosses) do
@@ -4538,9 +4834,8 @@ function startGame(debugBossType)
   runSeed = love.math.random(1, 2147483646) -- fresh seed every run (never a constant)
   View.runBosses = nil
   math.randomseed(runSeed)
-  if selectedCharacter.spriteSheetPath then
-    renderer:setCharacter(selectedCharacter.spriteSheetPath)
-  end
+  -- A character without a sprite sheet yet (Stella) uses Matthew's.
+  renderer:setCharacter(selectedCharacter.spriteSheetPath or characters[1].spriteSheetPath)
   rooms = generateCurrentFloorRooms(runSeed)
   local bossRoomIndex
   if debugBoss then
@@ -4665,7 +4960,7 @@ function drawMenu()
   local width = love.graphics.getWidth()
   local height = love.graphics.getHeight()
   mainMenu:drawCharacterSelectBackground(width, height)
-  renderer:drawCharacterCarousel(characters, characterCarouselPosition)
+  renderer:drawCharacterCarousel(characters, characterCarouselPosition, mainMenu.characterSelectBounds)
 end
 
 function playFloorTransitionSound()
@@ -4746,6 +5041,7 @@ end
 
 updateMainMenuMusic = function(dt)
   local shouldPlay = gameState == 'title' or gameState == 'character_select'
+    or gameState == 'victory'
   if shouldPlay ~= menuMusicActive then
     menuMusicActive = shouldPlay
     local currentVolume = menuMusic:getVolume()
@@ -5185,6 +5481,7 @@ loadFloor = function(floorIndex)
   babyWidow = nil
   acidProjectiles = {}
   ladder = nil
+  View.victoryExit = nil
   bossDeathParticles = {}
   roomRewardSpawned = false
   doorsLocked = true
