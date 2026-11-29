@@ -4,6 +4,15 @@ local LilSnake = require('lil_snake')
 local Json = require('json')
 local PixelGrid = require('pixelgrid')
 local snap, snapScale = PixelGrid.snap, PixelGrid.snapScale
+-- love.graphics.scale / translate are wrapped by PixelGrid.install() and rounded to whole
+-- numbers (1.5 -> 2), which would flatten the boss-splash zoom. The raw ones keep the
+-- fractional factor; they only exist after install, hence the fallbacks.
+local function rawScale(sx, sy)
+  return (PixelGrid.raw.scale or love.graphics.scale)(sx, sy)
+end
+local function rawTranslate(dx, dy)
+  return (PixelGrid.raw.translate or love.graphics.translate)(dx, dy)
+end
 local Renderer = {}
 Renderer.__index = Renderer
 
@@ -279,6 +288,18 @@ function Renderer.new(atlas)
     renderer.spiderQuads[frame] = love.graphics.newQuad(
       (frame - 1) * 16, 0, 16, 16, renderer.spiderImage:getDimensions())
   end
+  -- Flame bomb blast: flame_burst.png is 192 x 32, six 32 x 32 frames played once.
+  if love.filesystem.getInfo('resources/gfx/effects/flame_burst.png') then
+    renderer.flameBurstImage = love.graphics.newImage('resources/gfx/effects/flame_burst.png')
+    renderer.flameBurstImage:setFilter('nearest', 'nearest')
+    renderer.flameBurstQuads = {}
+    for frame = 1, 6 do
+      renderer.flameBurstQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * 32, 0, 32, 32, renderer.flameBurstImage:getDimensions())
+    end
+  end
+  -- Active item charge bars: chargebarhud.png is 256 x 128, 32 x 32 cells.
+  renderer:loadChargeBars()
   -- Victory Chest (40 x 32), optional: a missing file falls back to victory.lua's drawing.
   if love.filesystem.getInfo('resources/gfx/grid/victory_chest.png') then
     renderer.victoryChestImage = love.graphics.newImage('resources/gfx/grid/victory_chest.png')
@@ -460,7 +481,7 @@ end
 local CHARACTER_INK = { 0.122, 0.098, 0.086 } -- #1f1916
 local CHARACTER_INK_SOFT = { 0.31, 0.26, 0.23 }
 local CHARACTER_HOT = { 0.82, 0.14, 0.12 } -- #d1241f, the menu's selection colour
-local CHARACTER_PORTRAIT_SCALE = 0.43 -- 256 px art -> about 110 px on screen
+local CHARACTER_PORTRAIT_SCALE = 0.5 -- 256 px art -> 128 px; PixelGrid only allows 1/n below 1
 local CHARACTER_COLUMN_WIDTH = 360
 
 function Renderer:drawCharacterCarousel(characters, carouselPosition, bounds)
@@ -600,6 +621,35 @@ function Renderer:drawVictoryChest(exit, camera)
   love.graphics.draw(image, math.floor(exit.x - camera.x), math.floor(exit.y - camera.y), 0, 2, 2,
     width / 2, height / 2)
   return true
+end
+
+-- A lit Flame bomb: the Flame pickup sprite, jittered by (jitterX, jitterY), tinted hot on
+-- flash frames. `progress` (0 -> 1 over the fuse) bumps it up a size just before the blast.
+function Renderer:drawFlameBomb(x, y, jitterX, jitterY, flash, progress)
+  local quad = self.pickupQuads and self.pickupQuads.flame
+  if not quad then
+    return
+  end
+  love.graphics.setColor(0, 0, 0, 0.3)
+  love.graphics.ellipse('fill', snap(x), snap(y + 18), 22, 7)
+  local scale = (flash and progress > 0.75) and 4 or 3
+  if flash then
+    love.graphics.setColor(1, 0.45, 0.25, 1)
+  else
+    love.graphics.setColor(1, 1, 1, 1)
+  end
+  love.graphics.draw(self.pickupImage, quad, snap(x + jitterX), snap(y + jitterY), 0, scale, scale,
+    PICKUP_CELL / 2, PICKUP_CELL / 2)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- One frame (1 - 6) of the blast, 32 px art at 8x = 256 px, centred on the bomb.
+function Renderer:drawFlameBurst(x, y, frame)
+  if not self.flameBurstQuads then
+    return
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(self.flameBurstImage, self.flameBurstQuads[frame], snap(x), snap(y), 0, 8, 8, 16, 16)
 end
 
 function Renderer:drawBossDebugMenu(bosses, selection)
@@ -1032,8 +1082,10 @@ end
 --   0.7 - D-0.6      hold
 --   D-0.6 - D        the view zooms in on the boss side; the last 0.3 s also fades to black
 -- Sprites keep whole-number scales; the zoom is a transform on the whole scene.
-local INTRO_SLIDE_TIME, INTRO_ZOOM_TIME, INTRO_FADE_TIME = 0.7, 0.6, 0.3
-local INTRO_ZOOM_MAX = 1.3
+local INTRO_SLIDE_TIME, INTRO_ZOOM_TIME, INTRO_FADE_TIME = 0.7, 0.7, 0.3
+local INTRO_ZOOM_MAX = 1.5
+-- Ground lines as a fraction of screen height: the boss stands higher than the player.
+local INTRO_BOSS_GROUND, INTRO_PLAYER_GROUND = 0.74, 0.88
 local INTRO_NAME_SCALE = 2
 local INTRO_PLAYER_HEIGHT, INTRO_BOSS_HEIGHT = 192, 256 -- target on-screen portrait heights
 
@@ -1049,7 +1101,11 @@ end
 -- Whole-number scale that brings an image closest to the target height.
 local function introScale(image, quad, targetHeight)
   local height = quad and select(4, quad:getViewport()) or image:getHeight()
-  return math.max(1, math.floor(targetHeight / height + 0.5))
+  local scale = targetHeight / height
+  if scale >= 1 then
+    return math.max(1, math.floor(scale + 0.5))
+  end
+  return 1 / math.ceil(1 / scale) -- PixelGrid's rule for scales below 1
 end
 
 function Renderer:getBossIntroVignette(width, height)
@@ -1113,13 +1169,13 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
       playerNameImage = self.playerNameImage
     end
   end
-  playerScale = playerImage:getWidth() >= 128 and (INTRO_PLAYER_HEIGHT / playerImage:getHeight())
-    or introScale(playerImage, nil, INTRO_PLAYER_HEIGHT)
+  playerScale = introScale(playerImage, nil, INTRO_PLAYER_HEIGHT)
   local bossScale = portrait and introScale(portrait, portraitQuad, INTRO_BOSS_HEIGHT) or 1
 
   local playerCenterX, bossCenterX = width * 0.22, width * 0.78
   local nameTop = math.floor(height * 0.08)
-  local groundY = math.floor(height * 0.82)
+  local bossGroundY = math.floor(height * INTRO_BOSS_GROUND)
+  local playerGroundY = math.floor(height * INTRO_PLAYER_GROUND)
   local textScale = 3
   local function textWidth(text)
     return self.bigFont:getWidth(text) * textScale
@@ -1141,10 +1197,10 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
   -- The zoom pushes in on the boss's side of the screen.
   love.graphics.push()
   if zoom > 1 then
-    local focusX, focusY = bossCenterX, groundY - INTRO_BOSS_HEIGHT * 0.45
-    love.graphics.translate(focusX, focusY)
-    love.graphics.scale(zoom, zoom)
-    love.graphics.translate(-focusX, -focusY)
+    local focusX, focusY = bossCenterX, bossGroundY - INTRO_BOSS_HEIGHT * 0.45
+    rawTranslate(focusX, focusY)
+    rawScale(zoom, zoom)
+    rawTranslate(-focusX, -focusY)
   end
 
   -- Backdrop: dark warm floor with a heavy vignette.
@@ -1154,14 +1210,14 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
   love.graphics.draw(self:getBossIntroVignette(width, height), 0, 0)
 
   -- Ground shadows: flat two-tone ellipses (small for the player, larger for the boss).
-  local function shadow(centerX, radiusX, radiusY)
+  local function shadow(centerX, groundY, radiusX, radiusY)
     love.graphics.setColor(0, 0, 0, 0.28)
     love.graphics.ellipse('fill', math.floor(centerX), groundY, radiusX, radiusY, 64)
     love.graphics.setColor(0, 0, 0, 0.32)
     love.graphics.ellipse('fill', math.floor(centerX), groundY, radiusX * 0.72, radiusY * 0.72, 64)
   end
-  shadow(playerX, 112, 26)
-  shadow(bossX, 200, 44)
+  shadow(playerX, playerGroundY, 112, 26)
+  shadow(bossX, bossGroundY, 200, 44)
 
   -- Draws an image (or quad) centered on centerX with its bottom edge at bottomY.
   local function drawPortrait(image, quad, centerX, bottomY, scale)
@@ -1183,9 +1239,9 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
   end
 
   -- Portraits, standing slightly above the shadow centre.
-  drawPortrait(playerImage, nil, playerX, groundY + 14, playerScale)
+  drawPortrait(playerImage, nil, playerX, playerGroundY + 14, playerScale)
   if portrait then
-    drawPortrait(portrait, portraitQuad, bossX, groundY + 20, bossScale)
+    drawPortrait(portrait, portraitQuad, bossX, bossGroundY + 20, bossScale)
   end
 
   -- Top row: player name | VS | boss name. Names ride in with their own side.
@@ -1677,6 +1733,95 @@ function Renderer:drawHud(player, items)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- chargebarhud.png cells, row-major from 0: 1 segment 0-1, 2 segments 2-4, 3 segments 5-8,
+-- 4 segments 9-13, 5 segments 14-18 (1/5 to 5/5). The sheet has no empty 5-segment bar,
+-- so 0/5 is built at load from the 1/5 cell with its green turned dark.
+local CHARGE_CELL = 32
+local CHARGE_SCALE = 2
+local CHARGE_BASE = { [1] = 0, [2] = 2, [3] = 5, [4] = 9 }
+
+function Renderer:loadChargeBars()
+  local path = 'resources/gfx/ui/hud/chargebarhud.png'
+  if not love.filesystem.getInfo(path) then
+    return
+  end
+  self.chargeImage = love.graphics.newImage(path)
+  self.chargeImage:setFilter('nearest', 'nearest')
+  self.chargeQuads = {}
+  local imageWidth, imageHeight = self.chargeImage:getDimensions()
+  for index = 0, 18 do
+    self.chargeQuads[index] = love.graphics.newQuad(
+      (index % 8) * CHARGE_CELL, math.floor(index / 8) * CHARGE_CELL,
+      CHARGE_CELL, CHARGE_CELL, imageWidth, imageHeight)
+  end
+  self.chargeClipQuad = love.graphics.newQuad(0, 0, CHARGE_CELL, CHARGE_CELL, imageWidth, imageHeight)
+
+  local ok, emptyFive = pcall(function()
+    local sheet = love.image.newImageData(path)
+    local cell = love.image.newImageData(CHARGE_CELL, CHARGE_CELL)
+    cell:paste(sheet, 0, 0, (14 % 8) * CHARGE_CELL, math.floor(14 / 8) * CHARGE_CELL, CHARGE_CELL, CHARGE_CELL)
+    cell:mapPixel(function(_, _, r, g, b, a)
+      if a > 0 and g > r + 0.15 and g > 0.3 then
+        if g > 0.7 then
+          return 0.21, 0.19, 0.2, a
+        end
+        return 0.12, 0.11, 0.12, a
+      end
+      return r, g, b, a
+    end)
+    local image = love.graphics.newImage(cell)
+    image:setFilter('nearest', 'nearest')
+    return image
+  end)
+  if ok then
+    self.chargeEmptyFive = emptyFive
+  end
+end
+
+-- Draws the bar for `item` with its cell's top-left at (x, y), at 2x (64 px tall).
+--  * Room-style cooldowns (1 - 5): the pre-segmented bar for (max, charge).
+--  * Timed cooldowns: empty bar (0/1) with the full bar (1/1) clipped in from the bottom.
+function Renderer:drawChargeBar(item, remaining, x, y)
+  if not self.chargeImage then
+    return
+  end
+  local cooldown = item.cooldown or 0
+  if cooldown <= 0 then
+    return
+  end
+  love.graphics.setColor(1, 1, 1, HUD_ALPHA)
+  local isTimed = item.timedCooldown ~= nil or cooldown < 1 or cooldown > 5
+  if isTimed then
+    love.graphics.draw(self.chargeImage, self.chargeQuads[0], x, y, 0, CHARGE_SCALE, CHARGE_SCALE)
+    local progress = math.max(0, math.min(1, (cooldown - remaining) / cooldown))
+    local rows = math.floor(CHARGE_CELL * progress + 0.5)
+    if rows > 0 then
+      local fullX, fullY = (1 % 8) * CHARGE_CELL, math.floor(1 / 8) * CHARGE_CELL
+      self.chargeClipQuad:setViewport(fullX, fullY + CHARGE_CELL - rows, CHARGE_CELL, rows)
+      love.graphics.draw(self.chargeImage, self.chargeClipQuad,
+        x, y + (CHARGE_CELL - rows) * CHARGE_SCALE, 0, CHARGE_SCALE, CHARGE_SCALE)
+    end
+    return
+  end
+
+  local segments = math.floor(cooldown + 0.5)
+  local charge = math.max(0, math.min(segments, segments - math.ceil(remaining - 1e-6)))
+  if segments == 5 then
+    if charge == 0 then
+      if self.chargeEmptyFive then
+        love.graphics.draw(self.chargeEmptyFive, x, y, 0, CHARGE_SCALE, CHARGE_SCALE)
+      else
+        love.graphics.draw(self.chargeImage, self.chargeQuads[14], x, y, 0, CHARGE_SCALE, CHARGE_SCALE)
+      end
+    else
+      love.graphics.draw(self.chargeImage, self.chargeQuads[13 + charge], x, y, 0, CHARGE_SCALE, CHARGE_SCALE)
+    end
+  else
+    love.graphics.draw(self.chargeImage, self.chargeQuads[CHARGE_BASE[segments] + charge],
+      x, y, 0, CHARGE_SCALE, CHARGE_SCALE)
+  end
+end
+
 -- Active item: bottom-right corner, over the bottom wall.
 function Renderer:drawActiveItem(item, cooldownRemaining)
   if not item or not item.image then
@@ -1692,6 +1837,8 @@ function Renderer:drawActiveItem(item, cooldownRemaining)
 
   love.graphics.setColor(0.08, 0.045, 0.025, 0.6)
   love.graphics.rectangle('fill', x - 5, y - 5, iconSize + 10, iconSize + 34, 6, 6)
+  -- Charge bar beside the slot (its cell is 64 px tall at 2x, the bar art sits 14 - 50 px in).
+  self:drawChargeBar(item, remaining, x - 60, y)
   love.graphics.setColor(1, 1, 1, (remaining > 0 and 0.55 or 1) * HUD_ALPHA)
   local scale = snapScale(iconSize / math.max(item.image:getWidth(), item.image:getHeight()))
   love.graphics.draw(item.image, x, y, 0, scale, scale)

@@ -229,8 +229,24 @@ View.transition = require('roomtransition').new()
 View.remote = require('remote').new()
 
 View.Pickups = require('pickups') -- Dollars / Flames / Screwdrivers and Flame bombs
-View.flames = View.Pickups.newBombs()
+View.flames = require('flame_bombs').new() -- E key; replaces the bomb manager from pickups.lua
 View.Progression = require('progression') -- win counters, floor unlocks, achievements
+-- First candidate path that exists and loads becomes a silent, looping stream; nil if none.
+function View.loadMusicStream(paths)
+  for _, path in ipairs(paths) do
+    if love.filesystem.getInfo(path) then
+      local loaded, source = pcall(love.audio.newSource, path, 'stream')
+      if loaded and source then
+        source:setLooping(true)
+        source:setVolume(0)
+        source:stop()
+        return source
+      end
+      print('Music failed to load (' .. path .. '): ' .. tostring(source))
+    end
+  end
+  return nil
+end
 View.BOSS_INTRO_DURATION = 4.0 -- seconds on the "versus" splash; Enter skips it
 View.Victory = require('victory')         -- Victory Chest and "You escaped!" screen
 View.achievements = {}
@@ -452,7 +468,8 @@ local function hardStopMusicSources()
     bossLoopMusic,
   }
 
-  for _, source in ipairs(sources) do
+  for index = 1, 9 do -- explicit count: a missing track leaves a nil hole that ipairs would stop at
+    local source = sources[index]
     if source then
       source:stop()
       source:setVolume(0)
@@ -947,7 +964,7 @@ local function resetPlayer()
     speed = 350,
     currentFloorType = world.floorType,
     onShootSweat = function(directionX, directionY)
-      if selectedCharacter and selectedCharacter.name == 'Matthew' then
+      if selectedCharacter and (selectedCharacter.name == 'Matthew' or selectedCharacter.name == 'Stella') then
         local sweat = SweatProjectile.new(player.x, player.y, directionX, directionY)
         if sweat then
           sweat.fire = player:hasEvolution('burnt_chilli') -- fire-themed art, see renderer.lua
@@ -1299,11 +1316,14 @@ local function initializeAudio()
     coughing = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_coughing.wav', 'static')),
     death = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_death.wav', 'static')),
   }
-  local musicPath = 'resources/music/background_music.ogg'
-  if not love.filesystem.getInfo(musicPath) then
-    musicPath = 'resources/music/backgroundmusic.ogg'
-  end
-  backgroundMusic = love.audio.newSource(musicPath, 'stream')
+  -- Living Room track (renamed from background_music.ogg). It is also the fallback
+  -- for any floor whose own track is missing, so the old names stay as last resorts.
+  backgroundMusic = View.loadMusicStream({
+    'resources/music/living_room.ogg',
+    'resources/music/background_music.ogg',
+    'resources/music/backgroundmusic.ogg',
+  })
+  assert(backgroundMusic, 'No Living Room / fallback music found in resources/music/')
   backgroundMusic:setLooping(true)
   setFloorMusicVolume()
   backgroundMusic:play()
@@ -1313,18 +1333,11 @@ local function initializeAudio()
   menuMusic:setVolume(0)
   menuMusic:stop()
   menuMusicActive = false
-  basementOscMusic = love.audio.newSource('resources/music/basement.ogg', 'stream')
-  basementOscMusic:setLooping(true)
-  basementOscMusic:setVolume(0)
-  basementOscMusic:stop()
-  kitchenMusic = love.audio.newSource('resources/music/kitchen.ogg', 'stream')
-  kitchenMusic:setLooping(true)
-  kitchenMusic:setVolume(0)
-  kitchenMusic:stop()
-  skyMusic = love.audio.newSource('resources/music/the_sky.ogg', 'stream')
-  skyMusic:setLooping(true)
-  skyMusic:setVolume(0)
-  skyMusic:stop()
+  -- Floors with their own looping track. A missing file leaves the source nil and the
+  -- floor plays the Living Room track instead (the start/stop code checks for nil).
+  basementOscMusic = View.loadMusicStream({ 'resources/music/basement.ogg' })
+  kitchenMusic = View.loadMusicStream({ 'resources/music/kitchen.ogg' })
+  skyMusic = View.loadMusicStream({ 'resources/music/the_sky.ogg' })
   bossIntroMusic = love.audio.newSource('resources/sfx/meet_boss.wav', 'stream')
   bossIntroMusic:setLooping(false)
   bossIntroMusic:setVolume(audioMusicVolume)
@@ -1367,22 +1380,16 @@ local function initializeAudio()
   -- to the shared background track.
   View.floorTrackMusic = {}
   local floorTrackPaths = {
-    bedroom = 'resources/music/bedroom/bedroom.ogg',
-    attic = 'resources/music/theattic/attic.ogg',
+    bedroom = { 'resources/music/bedroom.ogg', 'resources/music/bedroom/bedroom.ogg' },
+    attic = { 'resources/music/attic.ogg', 'resources/music/theattic/attic.ogg' },
+    roof = { 'resources/music/the_roof.ogg' },
   }
-  for floorType, trackPath in pairs(floorTrackPaths) do
-    if love.filesystem.getInfo(trackPath) then
-      local loaded, track = pcall(love.audio.newSource, trackPath, 'stream')
-      if loaded and track then
-        track:setLooping(true)
-        track:setVolume(0)
-        track:stop()
-        View.floorTrackMusic[floorType] = track
-      else
-        print('Floor music failed to load (' .. trackPath .. '): ' .. tostring(track))
-      end
+  for floorType, candidates in pairs(floorTrackPaths) do
+    local track = View.loadMusicStream(candidates)
+    if track then
+      View.floorTrackMusic[floorType] = track
     else
-      print('Floor music missing: ' .. trackPath)
+      print('Floor music missing for ' .. floorType .. ': ' .. candidates[1])
     end
   end
   local floorTransitionPaths = {
@@ -3025,6 +3032,10 @@ function updateActiveEffects(dt)
     walls = currentRoom and currentRoom.layout.walls,
     targets = getLivingRoomTargets,
     damage = damageTarget,
+    bounds = {
+      left = (world.wall or 0) + 16, right = world.width - (world.wall or 0) - 16,
+      top = (world.wall or 0) + 16, bottom = world.height - (world.wall or 0) - 16,
+    },
     onExplode = function() triggerScreenShake(10) end,
   })
 
@@ -3706,7 +3717,7 @@ function love.keypressed(key)
     return
   end
 
-  if input:isFlameKey(key) then
+  if key == 'e' or input:isFlameKey(key) then
     if not isPickingUpItem then
       View.flames:place(player)
     end
@@ -3998,6 +4009,25 @@ function drawWorld()
           end
         end
       end
+    end
+  end
+
+  -- Controls painted on the floor of Floor 1's starting room only (like Isaac),
+  -- under everything drawn after this: decorations, pickups, enemies, the player.
+  if world.floorIndex == 1 and currentRoom and (currentRoom.start or roomIndex == 1) then
+    if View.controlsImage == nil then
+      View.controlsImage = false
+      if love.filesystem.getInfo('resources/gfx/grid/controls.png') then
+        View.controlsImage = love.graphics.newImage('resources/gfx/grid/controls.png')
+        View.controlsImage:setFilter('nearest', 'nearest')
+      end
+    end
+    if View.controlsImage then
+      local controlsWidth, controlsHeight = View.controlsImage:getDimensions()
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(View.controlsImage,
+        math.floor((world.width - controlsWidth) / 2),
+        math.floor((world.height - controlsHeight) / 2))
     end
   end
 
@@ -5078,6 +5108,12 @@ function startBasementMusic()
     return
   end
   if not basementOscMusic then
+    -- No track of its own yet: play the shared Living Room track instead.
+    if backgroundMusic and not backgroundMusic:isPlaying() then
+      backgroundMusic:stop()
+      backgroundMusic:setVolume(0)
+      backgroundMusic:play()
+    end
     return
   end
 
@@ -5117,6 +5153,12 @@ function startKitchenMusic()
     return
   end
   if not kitchenMusic then
+    -- No track of its own yet: play the shared Living Room track instead.
+    if backgroundMusic and not backgroundMusic:isPlaying() then
+      backgroundMusic:stop()
+      backgroundMusic:setVolume(0)
+      backgroundMusic:play()
+    end
     return
   end
 
@@ -5158,6 +5200,12 @@ function startSkyMusic()
     return
   end
   if not skyMusic then
+    -- No track of its own yet: play the shared Living Room track instead.
+    if backgroundMusic and not backgroundMusic:isPlaying() then
+      backgroundMusic:stop()
+      backgroundMusic:setVolume(0)
+      backgroundMusic:play()
+    end
     return
   end
 
