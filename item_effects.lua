@@ -1,0 +1,564 @@
+-- Item effects that need their own state: Lollipop spin, Hand Mirror clone, Can of Beans
+-- farts, Caramel Apple slow, and the poison / slow / launch statuses they use.
+-- main.lua owns one instance (View.fx). Nothing here knows about specific enemy types: a
+-- target is any table with x, y, alive (and optionally width, health, maxHealth).
+local ItemEffects = {}
+ItemEffects.__index = ItemEffects
+
+local FART_PATH = 'resources/gfx/effects/fart_cloud.png' -- 128x32, four 32x32 frames
+local FART_FRAMES, FART_CELL, FART_SCALE = 4, 32, 6
+local FART_DURATION, FART_RADIUS, FART_KNOCK_SPEED, FART_KNOCK_TIME = 1.1, 120, 320, 0.2
+local POISON_TIME, POISON_DPS, POISON_TICK = 4, 4, 0.5
+
+local LOLLIPOP_DURATION, LOLLIPOP_SPIN_SPEED = 0.9, 14 -- seconds, radians per second
+local LOLLIPOP_DRIFT, LOLLIPOP_REACH, LOLLIPOP_HIT_RADIUS, LOLLIPOP_SCALE = 220, 73, 38, 3
+local LOLLIPOP_LAUNCH_SPEED, LOLLIPOP_LAUNCH_TIME, LOLLIPOP_LAUNCH_DAMAGE = 1000, 0.35, 3
+local BIG_TARGET_HEALTH = 120 -- bosses: never stuck or knocked about, they just take damage
+
+local MIRROR_DURATION, MIRROR_OFFSET_X, MIRROR_SPREAD = 8, -96, 0.09
+local STICKY_SLOW_TIME, STICKY_SLOW_FACTOR = 3, 0.5
+
+-- Spoiled Ice Cream: 3-4 friendly flies that orbit Matthew, then home in on enemies.
+local FLY_PATH = 'resources/gfx/effects/friendly_fly.png' -- 128x64: 4x2 grid, 6 frames of 32x32
+local FLY_CELL, FLY_FRAMES, FLY_COLUMNS, FLY_SCALE, FLY_FPS = 32, 6, 4, 2, 14
+local FLY_MAX, FLY_LIFETIME, FLY_ORBIT_RADIUS, FLY_ORBIT_SPEED = 8, 14, 64, 3
+local FLY_SIGHT, FLY_SPEED, FLY_TURN, FLY_DAMAGE_MULTIPLIER = 460, 420, 9, 2
+
+local FACING = { left = { -1, 0 }, right = { 1, 0 }, up = { 0, -1 }, down = { 0, 1 } }
+
+local function isBig(target)
+  return (target.maxHealth or target.health or 0) >= BIG_TARGET_HEALTH
+end
+
+local function halfSize(target)
+  return (target.width or target.size or 40) / 2
+end
+
+function ItemEffects.new()
+  return setmetatable({
+    status = setmetatable({}, { __mode = 'k' }), -- target -> { slow, poison, tick, launch }
+    clouds = {},
+    lollipop = nil,
+    mirror = nil,
+    stickySnapshot = {},
+    flies = {},
+    bursts = {},
+  }, ItemEffects)
+end
+
+-- Leaving a room: statuses, clouds and a mid-spin Lollipop go; the Hand Mirror clone stays.
+function ItemEffects:clearRoom()
+  self.status = setmetatable({}, { __mode = 'k' })
+  self.clouds = {}
+  self.lollipop = nil
+  self.stickySnapshot = {}
+end -- (friendly flies follow Matthew from room to room)
+
+function ItemEffects:clear()
+  self.status = setmetatable({}, { __mode = 'k' })
+  self.clouds = {}
+  self.lollipop = nil
+  self.mirror = nil
+  self.stickySnapshot = {}
+  self.flies = {}
+  self.bursts = {}
+end
+
+local function statusOf(self, target)
+  local entry = self.status[target]
+  if not entry then
+    entry = {}
+    self.status[target] = entry
+  end
+  return entry
+end
+
+----------------------------------------------------------------------
+-- Statuses
+----------------------------------------------------------------------
+
+function ItemEffects:applySlow(target, seconds)
+  statusOf(self, target).slow = math.max(statusOf(self, target).slow or 0, seconds or STICKY_SLOW_TIME)
+end
+
+function ItemEffects:applyPoison(target, seconds)
+  local entry = statusOf(self, target)
+  entry.poison = math.max(entry.poison or 0, seconds or POISON_TIME)
+  entry.tick = entry.tick or POISON_TICK
+end
+
+-- Multiply the dt you give a slowed target's update by this.
+function ItemEffects:timeScale(target)
+  local entry = self.status[target]
+  if entry and (entry.slow or 0) > 0 then
+    return STICKY_SLOW_FACTOR
+  end
+  return 1
+end
+
+function ItemEffects:launch(target, dirX, dirY, speed, seconds)
+  if isBig(target) then
+    return
+  end
+  local entry = statusOf(self, target)
+  entry.launch = { vx = dirX * speed, vy = dirY * speed, time = seconds, total = seconds }
+end
+
+-- Caramel shots are ordinary sweat projectiles flagged `sticky`. Their hit handling lives
+-- in the projectile module, so we watch for a sticky shot disappearing next to a target.
+function ItemEffects:snapshotSticky(projectiles)
+  local snapshot = {}
+  for _, projectile in ipairs(projectiles) do
+    if projectile.sticky then
+      snapshot[#snapshot + 1] = { projectile = projectile, x = projectile.x, y = projectile.y }
+    end
+  end
+  self.stickySnapshot = snapshot
+end
+
+function ItemEffects:resolveSticky(projectiles, targets)
+  if #self.stickySnapshot == 0 then
+    return
+  end
+  local alive = {}
+  for _, projectile in ipairs(projectiles) do
+    alive[projectile] = true
+  end
+  for _, entry in ipairs(self.stickySnapshot) do
+    if not alive[entry.projectile] then
+      local px, py = entry.projectile.x or entry.x, entry.projectile.y or entry.y
+      for _, target in ipairs(targets) do
+        if target.alive then
+          local reach = halfSize(target) + 34
+          local nearOld = (target.x - entry.x) ^ 2 + (target.y - entry.y) ^ 2 <= reach * reach
+          local nearNew = (target.x - px) ^ 2 + (target.y - py) ^ 2 <= reach * reach
+          if nearOld or nearNew then
+            self:applySlow(target, STICKY_SLOW_TIME)
+            break
+          end
+        end
+      end
+    end
+  end
+  self.stickySnapshot = {}
+end
+
+----------------------------------------------------------------------
+-- Can of Beans
+----------------------------------------------------------------------
+
+function ItemEffects:spawnFart(x, y, ctx)
+  self.clouds[#self.clouds + 1] = { x = x, y = y, time = 0, refresh = 0 }
+  for _, target in ipairs(ctx.targets()) do
+    if target.alive then
+      local dx, dy = target.x - x, target.y - y
+      local reach = FART_RADIUS + halfSize(target)
+      if dx * dx + dy * dy <= reach * reach then
+        self:applyPoison(target, POISON_TIME)
+        local distance = math.sqrt(dx * dx + dy * dy)
+        if distance < 1 then
+          dx, dy, distance = 0, -1, 1
+        end
+        self:launch(target, dx / distance, dy / distance, FART_KNOCK_SPEED, FART_KNOCK_TIME)
+      end
+    end
+  end
+end
+
+----------------------------------------------------------------------
+-- Lollipop
+----------------------------------------------------------------------
+
+function ItemEffects:startLollipop(player)
+  local direction = FACING[player.facing or 'down'] or FACING.down
+  self.lollipop = {
+    time = 0,
+    angle = math.atan2(direction[2], direction[1]),
+    stuck = {},
+    hitCooldown = {},
+  }
+  return true
+end
+
+local function clampToBounds(entity, bounds)
+  if bounds then
+    entity.x = math.max(bounds.left, math.min(bounds.right, entity.x))
+    entity.y = math.max(bounds.top, math.min(bounds.bottom, entity.y))
+  end
+end
+
+function ItemEffects:lollipopTip(player)
+  local lollipop = self.lollipop
+  return player.x + math.cos(lollipop.angle) * LOLLIPOP_REACH,
+    player.y - 10 + math.sin(lollipop.angle) * LOLLIPOP_REACH
+end
+
+local function updateLollipop(self, dt, ctx)
+  local lollipop, player = self.lollipop, ctx.player
+  lollipop.time = lollipop.time + dt
+  lollipop.angle = lollipop.angle + LOLLIPOP_SPIN_SPEED * dt
+
+  -- Drift toward the way Matthew is facing while he spins.
+  local direction = FACING[player.facing or 'down'] or FACING.down
+  player.x = player.x + direction[1] * LOLLIPOP_DRIFT * dt
+  player.y = player.y + direction[2] * LOLLIPOP_DRIFT * dt
+  clampToBounds(player, ctx.bounds)
+  if ctx.pushOut then ctx.pushOut(player) end
+
+  local tipX, tipY = self:lollipopTip(player)
+  for _, target in ipairs(ctx.targets()) do
+    if target.alive then
+      if lollipop.stuck[target] then
+        target.x, target.y = tipX, tipY
+        target.zapTimer = 0.15 -- freezes its AI while it hangs on the lollipop
+      else
+        local reach = LOLLIPOP_HIT_RADIUS + halfSize(target) * 0.6
+        if (target.x - tipX) ^ 2 + (target.y - tipY) ^ 2 <= reach * reach then
+          if isBig(target) then
+            if (lollipop.hitCooldown[target] or 0) <= 0 then
+              ctx.damage(target, player:getDamage())
+              lollipop.hitCooldown[target] = 0.4
+            end
+          else
+            ctx.damage(target, player:getDamage())
+            if target.alive then
+              lollipop.stuck[target] = true
+            end
+          end
+        end
+      end
+    end
+  end
+  for target, cooldown in pairs(lollipop.hitCooldown) do
+    lollipop.hitCooldown[target] = cooldown - dt
+  end
+
+  if lollipop.time >= LOLLIPOP_DURATION then
+    -- Spin over: everything stuck flies off the way Matthew faces.
+    for target in pairs(lollipop.stuck) do
+      if target.alive then
+        target.zapTimer = 0
+        self:launch(target, direction[1], direction[2], LOLLIPOP_LAUNCH_SPEED, LOLLIPOP_LAUNCH_TIME)
+        ctx.damage(target, player:getDamage() * LOLLIPOP_LAUNCH_DAMAGE)
+      end
+    end
+    self.lollipop = nil
+  end
+end
+
+----------------------------------------------------------------------
+-- Hand Mirror
+----------------------------------------------------------------------
+
+function ItemEffects:startMirror(player)
+  self.mirror = {
+    time = 0,
+    x = player.x + MIRROR_OFFSET_X,
+    y = player.y,
+    proxy = setmetatable({ ghostAlpha = 0.5, ghostTint = { 0.7, 0.85, 1 },
+      damageInvulnerabilityTimer = 0 }, { __index = player }),
+  }
+  return true
+end
+
+-- Twin shots for every shot Matthew fires. `spawn(x, y, dirX, dirY)` makes one projectile.
+function ItemEffects:onPlayerShot(dirX, dirY, spawn)
+  local mirror = self.mirror
+  if not mirror then
+    return
+  end
+  local angle = math.atan2(dirY, dirX)
+  for _, offset in ipairs({ -MIRROR_SPREAD, MIRROR_SPREAD }) do
+    spawn(mirror.x, mirror.y, math.cos(angle + offset), math.sin(angle + offset))
+  end
+end
+
+local function updateMirror(self, dt, ctx)
+  local mirror, player = self.mirror, ctx.player
+  mirror.time = mirror.time + dt
+  if mirror.time >= MIRROR_DURATION then
+    self.mirror = nil
+    return
+  end
+  local targetX, targetY = player.x + MIRROR_OFFSET_X, player.y
+  local far = (mirror.x - targetX) ^ 2 + (mirror.y - targetY) ^ 2 > 400 * 400
+  local follow = far and 1 or math.min(1, dt * 12)
+  mirror.x = mirror.x + (targetX - mirror.x) * follow
+  mirror.y = mirror.y + (targetY - mirror.y) * follow
+  clampToBounds(mirror, ctx.bounds)
+  local proxy = mirror.proxy
+  proxy.x, proxy.y = mirror.x, mirror.y
+  proxy.facing = player.facing
+  proxy.headDirection = player.headDirection
+end
+
+----------------------------------------------------------------------
+-- Spoiled Ice Cream
+----------------------------------------------------------------------
+
+function ItemEffects:startIceCream(player)
+  local count = math.random(3, 4)
+  for index = 1, count do
+    if #self.flies >= FLY_MAX then
+      break
+    end
+    local angle = (index - 1) / count * math.pi * 2 + math.random() * 0.5
+    self.flies[#self.flies + 1] = {
+      x = player.x + math.cos(angle) * FLY_ORBIT_RADIUS,
+      y = player.y + math.sin(angle) * FLY_ORBIT_RADIUS * 0.7,
+      angle = angle, vx = 0, vy = 0, age = 0, facingLeft = false,
+      frameTime = math.random() * 0.5,
+    }
+  end
+  return true
+end
+
+local function nearestTarget(fly, targets)
+  local best, bestDistance
+  for _, target in ipairs(targets) do
+    if target.alive then
+      local distance = (target.x - fly.x) ^ 2 + (target.y - fly.y) ^ 2
+      if distance <= FLY_SIGHT * FLY_SIGHT and (not bestDistance or distance < bestDistance) then
+        best, bestDistance = target, distance
+      end
+    end
+  end
+  return best
+end
+
+local function updateFlies(self, dt, ctx)
+  local player = ctx.player
+  local targets = ctx.targets()
+  for index = #self.flies, 1, -1 do
+    local fly = self.flies[index]
+    fly.age = fly.age + dt
+    fly.frameTime = fly.frameTime + dt
+    if not (fly.target and fly.target.alive) then
+      fly.target = nearestTarget(fly, targets)
+    end
+
+    local wantX, wantY, speed
+    if fly.target then
+      wantX, wantY, speed = fly.target.x, fly.target.y, FLY_SPEED
+    else
+      fly.angle = fly.angle + FLY_ORBIT_SPEED * dt
+      wantX = player.x + math.cos(fly.angle) * FLY_ORBIT_RADIUS
+      wantY = player.y - 10 + math.sin(fly.angle) * FLY_ORBIT_RADIUS * 0.7
+      speed = FLY_SPEED * 0.8
+    end
+    -- Steer: ease the velocity toward the wanted direction (homing, a little swoopy).
+    local dx, dy = wantX - fly.x, wantY - fly.y
+    local distance = math.sqrt(dx * dx + dy * dy)
+    if distance > 1 then
+      local blend = math.min(1, FLY_TURN * dt)
+      local scale = math.min(speed, distance * 8) / distance
+      fly.vx = fly.vx + (dx * scale - fly.vx) * blend
+      fly.vy = fly.vy + (dy * scale - fly.vy) * blend
+    end
+    fly.x = fly.x + fly.vx * dt
+    fly.y = fly.y + fly.vy * dt
+    if math.abs(fly.vx) > 8 then
+      fly.facingLeft = fly.vx < 0
+    end
+
+    local burst = false
+    if fly.target and fly.target.alive then
+      local reach = halfSize(fly.target) + 12
+      if (fly.target.x - fly.x) ^ 2 + (fly.target.y - fly.y) ^ 2 <= reach * reach then
+        ctx.damage(fly.target, player:getDamage() * FLY_DAMAGE_MULTIPLIER)
+        burst = true
+      end
+    end
+    if burst or fly.age >= FLY_LIFETIME then
+      self.bursts[#self.bursts + 1] = { x = fly.x, y = fly.y, time = 0 }
+      table.remove(self.flies, index)
+    end
+  end
+  for index = #self.bursts, 1, -1 do
+    local effect = self.bursts[index]
+    effect.time = effect.time + dt
+    if effect.time >= 0.28 then
+      table.remove(self.bursts, index)
+    end
+  end
+end
+
+----------------------------------------------------------------------
+-- Update
+----------------------------------------------------------------------
+
+-- ctx: player, targets() -> list, damage(target, n), bounds{left,right,top,bottom},
+-- pushOut(entity) (optional).
+function ItemEffects:update(dt, ctx)
+  if self.lollipop then updateLollipop(self, dt, ctx) end
+  if self.mirror then updateMirror(self, dt, ctx) end
+  if #self.flies > 0 or #self.bursts > 0 then updateFlies(self, dt, ctx) end
+
+  for index = #self.clouds, 1, -1 do
+    local cloud = self.clouds[index]
+    cloud.time = cloud.time + dt
+    cloud.refresh = cloud.refresh - dt
+    if cloud.refresh <= 0 and cloud.time < FART_DURATION * 0.7 then
+      cloud.refresh = 0.3
+      for _, target in ipairs(ctx.targets()) do
+        local dx, dy = target.x - cloud.x, target.y - cloud.y
+        local reach = FART_RADIUS + halfSize(target)
+        if target.alive and dx * dx + dy * dy <= reach * reach then
+          self:applyPoison(target, POISON_TIME)
+        end
+      end
+    end
+    if cloud.time >= FART_DURATION then
+      table.remove(self.clouds, index)
+    end
+  end
+
+  for target, entry in pairs(self.status) do
+    if not target.alive then
+      self.status[target] = nil
+    else
+      if (entry.slow or 0) > 0 then
+        entry.slow = entry.slow - dt
+      end
+      if (entry.poison or 0) > 0 then
+        entry.poison = entry.poison - dt
+        entry.tick = (entry.tick or POISON_TICK) - dt
+        if entry.tick <= 0 then
+          entry.tick = entry.tick + POISON_TICK
+          ctx.damage(target, POISON_DPS * POISON_TICK)
+        end
+      end
+      local launch = entry.launch
+      if launch then
+        local step = math.min(dt, launch.time)
+        local fade = launch.time / launch.total -- slows down as it flies
+        target.x = target.x + launch.vx * fade * step
+        target.y = target.y + launch.vy * fade * step
+        clampToBounds(target, ctx.bounds)
+        if ctx.pushOut then ctx.pushOut(target) end
+        launch.time = launch.time - step
+        if launch.time <= 0 then
+          entry.launch = nil
+        end
+      end
+    end
+  end
+end
+
+----------------------------------------------------------------------
+-- Drawing
+----------------------------------------------------------------------
+
+function ItemEffects:loadImages()
+  if self.imagesLoaded then
+    return
+  end
+  self.imagesLoaded = true
+  if love.filesystem.getInfo(FART_PATH) then
+    self.fartImage = love.graphics.newImage(FART_PATH)
+    self.fartImage:setFilter('nearest', 'nearest')
+    self.fartQuads = {}
+    local width, height = self.fartImage:getDimensions()
+    for frame = 1, FART_FRAMES do
+      self.fartQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * FART_CELL, 0, FART_CELL, FART_CELL, width, height)
+    end
+  end
+end
+
+function ItemEffects:loadFlyImage()
+  if self.flyLoaded then
+    return
+  end
+  self.flyLoaded = true
+  if love.filesystem.getInfo(FLY_PATH) then
+    self.flyImage = love.graphics.newImage(FLY_PATH)
+    self.flyImage:setFilter('nearest', 'nearest')
+    self.flyQuads = {}
+    local width, height = self.flyImage:getDimensions()
+    for frame = 1, FLY_FRAMES do
+      self.flyQuads[frame] = love.graphics.newQuad(
+        ((frame - 1) % FLY_COLUMNS) * FLY_CELL, math.floor((frame - 1) / FLY_COLUMNS) * FLY_CELL,
+        FLY_CELL, FLY_CELL, width, height)
+    end
+  end
+end
+
+-- Under the player: the mirror clone and the fart clouds.
+function ItemEffects:drawUnder(camera, renderer)
+  self:loadImages()
+  if self.fartImage then
+    for _, cloud in ipairs(self.clouds) do
+      local progress = cloud.time / FART_DURATION
+      local frame = math.min(FART_FRAMES, 1 + math.floor(progress * FART_FRAMES))
+      local alpha = math.min(1, (1 - progress) * 3)
+      love.graphics.setColor(1, 1, 1, alpha)
+      love.graphics.draw(self.fartImage, self.fartQuads[frame],
+        math.floor(cloud.x - camera.x), math.floor(cloud.y - camera.y), 0,
+        FART_SCALE, FART_SCALE, FART_CELL / 2, FART_CELL / 2)
+    end
+  end
+  local mirror = self.mirror
+  if mirror then
+    local remaining = MIRROR_DURATION - mirror.time
+    mirror.proxy.ghostAlpha = (remaining < 1 and math.floor(remaining * 10) % 2 == 0) and 0.2 or 0.5
+    renderer:drawPlayer(mirror.proxy, camera)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Over everything: poison / slow marks and the spinning Lollipop.
+function ItemEffects:drawOver(camera, player, lollipopImage)
+  local time = love.timer.getTime()
+  for target, entry in pairs(self.status) do
+    if target.alive then
+      local x = math.floor(target.x - camera.x)
+      local y = math.floor(target.y - camera.y - halfSize(target) - 8)
+      if (entry.poison or 0) > 0 then
+        love.graphics.setColor(0.45, 0.8, 0.25, 0.85)
+        love.graphics.circle('fill', x - 6, y - math.floor((time * 18) % 8), 3)
+        love.graphics.circle('fill', x + 6, y - math.floor((time * 18 + 4) % 8), 2)
+      end
+      if (entry.slow or 0) > 0 then
+        love.graphics.setColor(0.85, 0.55, 0.2, 0.9)
+        love.graphics.rectangle('fill', x - 8, y + 6, 16, 4)
+      end
+    end
+  end
+  self:loadFlyImage()
+  for _, fly in ipairs(self.flies) do
+    local x, y = math.floor(fly.x - camera.x), math.floor(fly.y - camera.y)
+    love.graphics.setColor(0, 0, 0, 0.25)
+    love.graphics.ellipse('fill', x, y + 22, 14, 5)
+    love.graphics.setColor(1, 1, 1, (FLY_LIFETIME - fly.age) < 1.5 and 0.6 or 1)
+    if self.flyImage then
+      local frame = 1 + math.floor(fly.frameTime * FLY_FPS) % FLY_FRAMES
+      love.graphics.draw(self.flyImage, self.flyQuads[frame], x, y, 0,
+        fly.facingLeft and -FLY_SCALE or FLY_SCALE, FLY_SCALE, FLY_CELL / 2, FLY_CELL / 2)
+    else
+      love.graphics.circle('fill', x, y, 8)
+    end
+  end
+  for _, effect in ipairs(self.bursts) do
+    local progress = effect.time / 0.28
+    love.graphics.setColor(1, 0.9, 0.5, 1 - progress)
+    love.graphics.circle('line', math.floor(effect.x - camera.x), math.floor(effect.y - camera.y),
+      8 + progress * 30)
+    love.graphics.setColor(0.7, 0.9, 0.35, (1 - progress) * 0.6)
+    love.graphics.circle('fill', math.floor(effect.x - camera.x), math.floor(effect.y - camera.y),
+      4 + progress * 14)
+  end
+  local lollipop = self.lollipop
+  if lollipop and lollipopImage then
+    local width, height = lollipopImage:getDimensions()
+    love.graphics.setColor(1, 1, 1, 1)
+    -- The sprite's stick is at the bottom; it is drawn from the stick end outward.
+    love.graphics.draw(lollipopImage,
+      math.floor(player.x - camera.x + math.cos(lollipop.angle) * 16),
+      math.floor(player.y - 10 - camera.y + math.sin(lollipop.angle) * 16),
+      lollipop.angle + math.pi / 2, LOLLIPOP_SCALE, LOLLIPOP_SCALE, width / 2, height - 3)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+return ItemEffects

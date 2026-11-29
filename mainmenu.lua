@@ -713,7 +713,11 @@ function MainMenu:drawPause(input, items)
       contentY = contentY + self.renderer.bigFont:getHeight() + 12
       local modifiers = {}
       for stat, amount in pairs(definition.effects or {}) do
-        modifiers[#modifiers + 1] = string.format('%s %+.1f', stat, amount)
+        if stat == 'speed' then
+          modifiers[#modifiers + 1] = string.format('speed %+.2f', amount / 350) -- 1.00 scale
+        else
+          modifiers[#modifiers + 1] = string.format('%s %+.1f', stat, amount)
+        end
       end
       table.sort(modifiers)
       if definition.activeEffect then

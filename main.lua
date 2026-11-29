@@ -230,6 +230,53 @@ View.remote = require('remote').new()
 
 View.Pickups = require('pickups') -- Dollars / Flames / Screwdrivers and Flame bombs
 View.flames = require('flame_bombs').new() -- E key; replaces the bomb manager from pickups.lua
+View.fx = require('item_effects').new() -- Lollipop, Hand Mirror, Can of Beans, Caramel Apple
+View.shopBuys = 0 -- items bought in the current floor's Shop while holding the Credit Card
+View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cleared
+
+-- A View field, not a local: main.lua is at Lua's 200-locals limit. Item ids used below.
+View.ITEM = { LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
+  SPICY_CHIP = 32, FACE_CREAM = 34 }
+
+function View.owns(itemId)
+  return items ~= nil and (items.inventory[itemId] or 0) > 0
+end
+
+-- Shop price after the Credit Card's 50% cut (never below $1).
+function View.shopPrice(basePrice)
+  if View.owns(View.ITEM.CREDIT_CARD) then
+    return math.max(1, math.ceil(basePrice * 0.5))
+  end
+  return basePrice
+end
+
+-- Credit Card bill, paid when the next floor starts: $4 for the first purchase made in the
+-- last floor's Shop plus $1 for each extra one. Never takes Matthew below $0.
+function View.settleCreditCard()
+  local bought = View.shopBuys or 0
+  View.shopBuys = 0
+  if bought > 0 and player and View.owns(View.ITEM.CREDIT_CARD) then
+    local bill = 4 + (bought - 1)
+    player.stats.dollars = math.max(0, player.stats.dollars - bill)
+    if items and items.statNotifications then
+      items.statNotifications[#items.statNotifications + 1] = {
+        x = player.x, y = player.y - 32, text = string.format('-$%d Credit Card', bill),
+        positive = false, timer = 1.4, delay = 0.6,
+      }
+    end
+  end
+end
+
+-- Called whenever a (non-boss or boss) room is cleared. Face Cream: half a heart per 4.
+function View.onRoomCleared()
+  if View.owns(View.ITEM.FACE_CREAM) and player then
+    View.roomsClearedForCream = (View.roomsClearedForCream or 0) + 1
+    if View.roomsClearedForCream >= 4 then
+      View.roomsClearedForCream = 0
+      player.stats.health = math.min(player.stats.maxHealth, player.stats.health + 10)
+    end
+  end
+end
 View.Progression = require('progression') -- win counters, floor unlocks, achievements
 -- First candidate path that exists and loads becomes a silent, looping stream; nil if none.
 function View.loadMusicStream(paths)
@@ -499,6 +546,7 @@ local function unlockBossRoom()
   end
 
   currentRoom.cleared = true
+  View.onRoomCleared()
   doorsLocked = false
 
   -- The Cultist Deal appears only now that the boss is beaten.
@@ -965,10 +1013,21 @@ local function resetPlayer()
     currentFloorType = world.floorType,
     onShootSweat = function(directionX, directionY)
       if selectedCharacter and (selectedCharacter.name == 'Matthew' or selectedCharacter.name == 'Stella') then
-        local sweat = SweatProjectile.new(player.x, player.y, directionX, directionY)
-        if sweat then
-          sweat.fire = player:hasEvolution('burnt_chilli') -- fire-themed art, see renderer.lua
-          sweatProjectiles[#sweatProjectiles + 1] = sweat
+        local fireShots = player:hasEvolution('burnt_chilli') or View.owns(View.ITEM.SPICY_CHIP)
+        local function spawnSweat(x, y, dirX, dirY, sticky)
+          local shot = SweatProjectile.new(x, y, dirX, dirY)
+          if shot then
+            shot.fire = fireShots -- fire-themed art, see renderer.lua
+            shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
+            sweatProjectiles[#sweatProjectiles + 1] = shot
+          end
+        end
+        spawnSweat(player.x, player.y, directionX, directionY,
+          View.owns(View.ITEM.CARAMEL_APPLE) and math.random() < 0.25)
+        View.fx:onPlayerShot(directionX, directionY, spawnSweat)
+        if View.owns(View.ITEM.CAN_OF_BEANS)
+            and math.random() < 0.08 + 0.02 * math.max(0, (world.floorIndex or 1) - 1) then
+          View.fx:spawnFart(player.x, player.y, View.fxContext())
         end
         local pool = extraSfx.sweatSounds
         if pool then
@@ -1011,6 +1070,8 @@ local function resetPlayerRunState()
   autosaveTimer = 0
 
   resetPlayer()
+  View.fx:clear()
+  View.shopBuys, View.roomsClearedForCream = 0, 0
   sweatProjectiles = {}
   sweatSplashes = {}
   initializeItems()
@@ -1162,7 +1223,7 @@ local function victorySummary()
       { 'Items', tostring(itemTotal()) },
       { 'Health', string.format('%g / %g', stats.health, stats.maxHealth) },
       { 'Damage', string.format('%.1f', player:getDamage()) },
-      { 'Speed', string.format('%g', player.speed) },
+      { 'Speed', string.format('%.2f', player.speed / 350) },
       { 'Dollars', tostring(stats.dollars) },
       { 'Flames', tostring(stats.flames) },
       { 'Screwdrivers', tostring(stats.screwdrivers) },
@@ -1202,6 +1263,7 @@ function View.completeRun()
   rooms = {}
   View.victoryExit = nil
   View.flames:clear()
+  View.fx:clear()
   View.playPickupSound()
   View.victoryScreen = View.Victory.new(summary)
   gameState = 'victory'
@@ -1723,6 +1785,11 @@ saveRun = function()
       temporaryPlatform = copySaveData(player.temporaryPlatform),
     },
     inventory = inventory,
+    seenItems = (function()
+      local ids = {}
+      for id in pairs(items.seen) do ids[#ids + 1] = id end
+      return ids
+    end)(),
     activeItems = activeItems,
     heldActiveItem = items.heldActive and items.heldActive.id or nil,
     activeItemCooldown = items.cooldownRemaining,
@@ -1857,6 +1924,10 @@ continueRun = function()
   player.activeEffects = snapshot.player.activeEffects or {}
   for _, entry in ipairs(snapshot.inventory or {}) do
     items.inventory[entry.id] = entry.count
+    items.seen[entry.id] = true
+  end
+  for _, id in ipairs(snapshot.seenItems or {}) do
+    items.seen[id] = true
   end
   if snapshot.heldActiveItem then
     items.heldActive = items.definitions[snapshot.heldActiveItem]
@@ -2018,6 +2089,7 @@ end
 
 local function updateSweatCombat(dt, targets)
   local walls = currentRoom and currentRoom.layout.walls or {}
+  View.fx:snapshotSticky(sweatProjectiles)
   SweatProjectile.updateAll(
     sweatProjectiles,
     sweatSplashes,
@@ -2027,6 +2099,7 @@ local function updateSweatCombat(dt, targets)
     world,
     player:getDamage()
   )
+  View.fx:resolveSticky(sweatProjectiles, targets)
 end
 
 -- Crawler and Lil' Snake only move; unlike the other enemies they never touched
@@ -2497,6 +2570,7 @@ function View.updateRunStart(dt)
 end
 
 function love.update(dt)
+  View.updateMusicDuck(dt)
   -- Every death path ends in gameState 'game_over'; play the death sound once
   -- on the way in (re-armed when a new run starts).
   if gameState == 'game_over' then
@@ -2711,25 +2785,25 @@ function love.update(dt)
     currentRoom and currentRoom.layout.walls or {}
   )
   if crawler then
-    if crawler:update(dt) then
+    if crawler:update(dt * View.fx:timeScale(crawler)) then
       spawnBabyWidow()
     end
   end
   if lilSnake then
-    lilSnake:update(dt, player)
+    lilSnake:update(dt * View.fx:timeScale(lilSnake), player)
   end
   if geometric then
-    geometric:update(dt, player, world.solidObstacles)
+    geometric:update(dt * View.fx:timeScale(geometric), player, world.solidObstacles)
   end
   if stuffing then
-    stuffing:update(dt, player, world.solidObstacles)
+    stuffing:update(dt * View.fx:timeScale(stuffing), player, world.solidObstacles)
   end
   if View.sogface then
-    View.sogface:update(dt, player, world.solidObstacles)
+    View.sogface:update(dt * View.fx:timeScale(View.sogface), player, world.solidObstacles)
   end
   if View.big_broach then
     -- Big Broach asks for real fly enemies (released shield flies, red chasers).
-    for _, spawn in ipairs(View.big_broach:update(dt, player, world.solidObstacles)) do
+    for _, spawn in ipairs(View.big_broach:update(dt * View.fx:timeScale(View.big_broach), player, world.solidObstacles)) do
       if #enemies < 14 then
         if spawn.type == 'aggressivefly' then
           table.insert(enemies, AggressiveFly:new(spawn.x, spawn.y))
@@ -2740,7 +2814,7 @@ function love.update(dt)
     end
   end
   if babyWidow then
-    local spiderCount = babyWidow:update(dt, player)
+    local spiderCount = babyWidow:update(dt * View.fx:timeScale(babyWidow), player)
     for _ = 1, spiderCount do
       spawnBabySpider()
     end
@@ -2770,7 +2844,7 @@ function love.update(dt)
       -- Zapped by the Remote: frozen in place (no AI, no attacks, no knockback drift).
       enemy.zapTimer = math.max(0, enemy.zapTimer - dt)
     elseif enemy and type(enemy.update) == 'function' and enemy.alive then
-      local spawned = enemy:update(dt, player, world)
+      local spawned = enemy:update(dt * View.fx:timeScale(enemy), player, world)
       require('knockback').update(enemy, dt, world)
       View.pushOutOfSolids(enemy, world.solidObstacles)
       if spawned and type(spawned) == 'table' then
@@ -2870,8 +2944,7 @@ function love.update(dt)
   updateActiveEffects(dt)
 
   if waitingForPickupSound and not items:isPickupSoundPlaying() then
-    waitingForPickupSound = false
-    resumeGameAudio()
+    waitingForPickupSound = false -- the duck eases back up once the pickup animation is over
   end
 end
 
@@ -2933,6 +3006,19 @@ local function damageRoom(amount, centerX, centerY, radius, fractionOfHealth)
       damageTarget(target, damage)
     end
   end
+end
+
+function View.fxContext()
+  return {
+    player = player,
+    targets = getLivingRoomTargets,
+    damage = damageTarget,
+    bounds = {
+      left = (world.wall or 0) + 16, right = world.width - (world.wall or 0) - 16,
+      top = (world.wall or 0) + 16, bottom = world.height - (world.wall or 0) - 16,
+    },
+    pushOut = function(entity) View.pushOutOfSolids(entity, world.solidObstacles) end,
+  }
 end
 
 function activateHeldItem()
@@ -3006,6 +3092,12 @@ function activateHeldItem()
       end
     end
     successful = true
+  elseif definition.activeAction == 'lollipop' then
+    successful = View.fx:startLollipop(player)
+  elseif definition.activeAction == 'ice_cream' then
+    successful = View.fx:startIceCream(player)
+  elseif definition.activeAction == 'hand_mirror' then
+    successful = View.fx:startMirror(player)
   elseif definition.activeAction == 'mallet' then
     local successChance = math.min(1, 0.25 + math.max(0, player.stats.luck) * 0.02)
     if math.random() < successChance then
@@ -3027,6 +3119,13 @@ function activateHeldItem()
 end
 
 function updateActiveEffects(dt)
+  View.fx:update(dt, View.fxContext())
+  if currentRoom and currentRoom.shop then
+    for _, entry in ipairs(currentRoom.pickupStock or {}) do -- Credit Card: halve stock prices
+      entry.basePrice = entry.basePrice or entry.price
+      entry.price = View.shopPrice(entry.basePrice)
+    end
+  end
   View.flames:update(dt, {
     player = player,
     walls = currentRoom and currentRoom.layout.walls,
@@ -3184,7 +3283,9 @@ local function captureGameplayPauseFrame()
   if View.big_broach then
     View.big_broach:draw(world.camera)
   end
+  View.fx:drawUnder(world.camera, renderer)
   renderer:drawPlayer(player, world.camera)
+  View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
   items:drawStatNotifications(world.camera)
@@ -3256,7 +3357,9 @@ function drawGameplayScene(shakeX, shakeY)
   if View.big_broach then
     View.big_broach:draw(world.camera)
   end
+  View.fx:drawUnder(world.camera, renderer)
   renderer:drawPlayer(player, world.camera)
+  View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
   items:drawStatNotifications(world.camera)
@@ -4353,6 +4456,7 @@ function openRoomDoorsIfClear()
   else
     doorsLocked = false
     currentRoom.cleared = true
+    View.onRoomCleared()
     for _, door in pairs(currentRoom.doors or {}) do
       door.locked = false
     end
@@ -4528,6 +4632,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   sweatSplashes = {}
   View.remote:clearSwings()
   View.flames:clear()
+  View.fx:clearRoom()
   roomIndex = index
   currentRoom = rooms[roomIndex]
   currentRoom.explored = true
@@ -4646,6 +4751,7 @@ function beginRoomTransition(targetIndex, direction)
   acidProjectiles = {}
   activeFireZones = {}
   View.flames:clear()
+  View.fx:clearRoom()
   fireFoam = FireFoam.new()
   player.velocityX, player.velocityY = 0, 0 -- no drift carried into the new room
 
@@ -5343,7 +5449,98 @@ function View.updateFloorTrackMusicFade(dt)
   end
 end
 
-function pauseGameAudio()
+-- Music ducking. Pausing the game or picking up an item must never stop, pause or seek the
+-- floor music (it would restart before the drop). Instead every music source is turned
+-- down to DUCK_VOLUME of its normal level and eased back up afterwards.
+-- All the existing setVolume calls keep working: for registered music sources the Source
+-- setVolume is wrapped so the volume the game asked for is remembered (View.duck.base) and
+-- the ducked value is what actually reaches the speakers; getVolume reports the remembered
+-- value, so the fade code never compounds the duck.
+View.duck = {
+  factor = 1, installed = false, active = false, volume = 0.275, -- 27.5% while ducked
+  base = setmetatable({}, { __mode = 'k' }),
+  set = setmetatable({}, { __mode = 'k' }),
+}
+
+function View.installMusicDucking()
+  local duck = View.duck
+  if duck.installed or not backgroundMusic then
+    return
+  end
+  duck.installed = true
+  local ok, methods = pcall(function() return getmetatable(backgroundMusic).__index end)
+  if not (ok and type(methods) == 'table' and type(methods.setVolume) == 'function') then
+    print('Music ducking unavailable: could not wrap Source:setVolume')
+    return
+  end
+  local originalSet, originalGet = methods.setVolume, methods.getVolume
+  duck.rawSet = originalSet
+  methods.setVolume = function(source, volume, ...)
+    duck.base[source] = volume
+    if duck.set[source] then
+      volume = volume * duck.factor
+    end
+    return originalSet(source, volume, ...)
+  end
+  methods.getVolume = function(source, ...)
+    if duck.set[source] and duck.base[source] then
+      return duck.base[source]
+    end
+    return originalGet(source, ...)
+  end
+  duck.rawGet = originalGet
+  duck.active = true
+end
+
+function View.updateMusicDuck(dt)
+  View.installMusicDucking()
+  local duck = View.duck
+  if not duck.active then
+    return
+  end
+  local function register(source)
+    if source and not duck.set[source] then
+      if duck.base[source] == nil then
+        duck.base[source] = duck.rawGet(source) / math.max(duck.factor, 0.001)
+      end
+      duck.set[source] = true
+    end
+  end
+  register(backgroundMusic)
+  register(bossIntroMusic)
+  register(bossActiveStartMusic)
+  register(bossLoopMusic)
+  register(basementOscMusic)
+  register(kitchenMusic)
+  register(skyMusic)
+  for _, track in pairs(View.floorTrackMusic or {}) do
+    register(track)
+  end
+
+  local quiet = gameState == 'paused' or gameState == 'item_selector'
+    or isPickingUpItem or waitingForPickupSound
+  local target = quiet and duck.volume or 1
+  local previous = duck.factor
+  if target < duck.factor then
+    duck.factor = math.max(target, duck.factor - dt * 6) -- drops quickly
+  else
+    duck.factor = math.min(target, duck.factor + dt * 1.5) -- eases back up
+  end
+  if duck.factor ~= previous then
+    for source in pairs(duck.set) do
+      local base = duck.base[source]
+      if base then
+        duck.rawSet(source, base * duck.factor)
+      end
+    end
+  end
+end
+
+-- Only the floor-transition jingle still silences and pauses the music outright.
+function pauseGameAudio(hard)
+  if not hard then
+    return -- pause menu and item pickups duck the music (View.updateMusicDuck) instead
+  end
   local function duck(source)
     if source then
       source:setVolume(0)
@@ -5416,6 +5613,10 @@ function resumeGameAudio()
 end
 
 function resumePausedAudio()
+  do return end -- the music was only ducked, never stopped: View.updateMusicDuck eases it back
+end
+
+function View.resumePausedAudioLegacy() -- unused; kept for reference
   if isAudioLocked then
     return
   end
@@ -5468,7 +5669,7 @@ function transitionToNextFloor()
   floorTransitionFloorName = getFloorDisplayName(nextFloorType)
   floorTransitionLoaded = false
   floorTransitionSoundDuration = floorTransitionSound and floorTransitionSound:getDuration() or floorTransitionDuration
-  pauseGameAudio()
+  pauseGameAudio(true)
   playFloorTransitionSound()
   gameState = 'floor_transition'
   return true
@@ -5514,6 +5715,7 @@ loadFloor = function(floorIndex)
       View.runBosses[previousRoom.bossType] = true
     end
   end
+  View.settleCreditCard()
   rooms = Rooms.generate(nil, nextFloorType, runSeed + floorIndex, floorIndex, View.runBosses)
   items.active = {} -- nothing on the old floor's ground comes along
   roomIndex = 1
@@ -5611,9 +5813,12 @@ function tryShopPurchase()
   end
   for _, offer in ipairs(shopOffers) do
     if not offer.purchased and getOfferDistance(offer) <= 100 then
-      local price = offer.definition.shopPrice
+      local price = View.shopPrice(offer.definition.shopPrice)
       if player.stats.dollars >= price then
         player.stats.dollars = player.stats.dollars - price
+        if View.owns(View.ITEM.CREDIT_CARD) then
+          View.shopBuys = View.shopBuys + 1 -- billed when the next floor starts
+        end
         items:acquire(offer.definition, player)
         offer.purchased = true
         pickupNotification = offer.definition
@@ -5626,6 +5831,9 @@ function tryShopPurchase()
   if entry then
     if player.stats.dollars >= entry.price then
       player.stats.dollars = player.stats.dollars - entry.price
+      if View.owns(View.ITEM.CREDIT_CARD) then
+        View.shopBuys = View.shopBuys + 1
+      end
       View.Pickups.give(player.stats, entry.kind)
       entry.purchased = true
       View.playPickupSound()
@@ -5672,7 +5880,7 @@ function drawSpecialRoomContents()
     love.graphics.setFont(renderer.smallFont)
     love.graphics.printf(definition.name, screenX - 100, screenY + 44, 200, 'center')
     if currentRoom.shop then
-      love.graphics.printf(string.format('$%d', definition.shopPrice), screenX - 100, screenY + 62, 200, 'center')
+      love.graphics.printf(string.format('$%d', View.shopPrice(definition.shopPrice)), screenX - 100, screenY + 62, 200, 'center')
     else
       love.graphics.printf('Choose a card: E', screenX - 100, screenY + 62, 200, 'center')
     end

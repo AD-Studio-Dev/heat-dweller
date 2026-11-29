@@ -46,6 +46,7 @@ Rooms.wallThemes = {
 local roomWallTints = {
   shop = { 1.25, 0.95, 0.55 },
   deal = { 0.95, 0.5, 1.0 },
+  secret = { 0.7, 0.68, 0.76 },
 }
 
 local wallThemeCache = {}
@@ -536,6 +537,128 @@ function Rooms.spawnCultistDeal(rooms, bossRoom)
   return dealRoom, direction.name
 end
 
+-- Secret Rooms and wall paintings. Runtime behaviour lives in secret_rooms.lua.
+Rooms.SECRET_ITEM_CHANCE = 0.10
+local MIN_DECOY_PAINTINGS, MAX_DECOY_PAINTINGS = 2, 3
+local NORMAL_ROOM_TYPES = { start = true, combat = true }
+
+-- What a Secret Room holds, decided at generation so it follows the run seed.
+local function planSecretLoot(random)
+  local hasItem = random() < Rooms.SECRET_ITEM_CHANCE
+  local pickups = {}
+  if hasItem then -- the pedestal, plus a couple of pickups beside it
+    local choices = { 'dollar', 'dollar', 'flame', 'heart', 'screwdriver' }
+    for index = 1, random(2, 3) do
+      pickups[index] = choices[random(1, #choices)]
+    end
+  else -- the stash: at least one of everything, then extras weighted toward coins
+    pickups = { 'dollar', 'dollar', 'flame', 'heart', 'screwdriver' }
+    local extras = { 'dollar', 'dollar', 'dollar', 'flame', 'heart', 'screwdriver' }
+    for _ = 1, random(1, 3) do
+      pickups[#pickups + 1] = extras[random(1, #extras)]
+    end
+  end
+  return { item = hasItem, pickups = pickups }
+end
+
+-- Free cells beside a normal room that can hold the Secret Room. A cell may not
+-- border the boss room, and may not be or border the cell the Cultist Deal will
+-- use later (a second neighbour would stop the deal from appearing).
+local function secretCandidates(rooms, occupied, bossRoom)
+  local _, dealX, dealY = findDealSlot(occupied, bossRoom.gridX, bossRoom.gridY)
+  local candidates = {}
+  for _, room in ipairs(rooms) do
+    if NORMAL_ROOM_TYPES[room.roomType] then
+      for _, direction in ipairs(directions) do
+        local x, y = room.gridX + direction.dx, room.gridY + direction.dy
+        local allowed = inGrid(x, y) and not occupied[roomKey(x, y)]
+          and not room.connections[direction.name]
+          and math.abs(x - bossRoom.gridX) + math.abs(y - bossRoom.gridY) > 1
+          and not (dealX and math.abs(x - dealX) + math.abs(y - dealY) <= 1)
+        if allowed then
+          candidates[#candidates + 1] = { host = room, direction = direction, x = x, y = y }
+        end
+      end
+    end
+  end
+  return candidates
+end
+
+local function addPainting(room, wall, kind, state)
+  room.paintings = room.paintings or {}
+  room.paintings[#room.paintings + 1] = { wall = wall, kind = kind, state = state or 'normal' }
+end
+
+-- Adds the hidden Secret Room. It is NOT in its host's connections or doors until
+-- the suspicious painting is burned (secret_rooms.lua), so no door is drawn, it
+-- can't be walked into, and the minimap doesn't learn about it. The Secret Room
+-- already knows its own way back.
+local function addSecretRoom(random, rooms, occupied, bossRoom, floorType)
+  local candidates = secretCandidates(rooms, occupied, bossRoom)
+  if #candidates == 0 then
+    return nil
+  end
+  local choice = candidates[random(1, #candidates)]
+  local host, direction = choice.host, choice.direction
+  local secret = {
+    id = #rooms + 1,
+    name = 'Secret Room',
+    roomType = 'secret',
+    secret = true,
+    gridX = choice.x,
+    gridY = choice.y,
+    connections = { [direction.opposite] = host.id },
+    -- Bare floor: nothing for the loot to end up inside.
+    layout = { floor = floorType, pattern = 0, walls = {}, obstacles = {}, decorations = {} },
+    enemies = {},
+    explored = false,
+    cleared = true,
+    discovered = false,
+    secretLoot = planSecretLoot(random),
+  }
+  makeDoors(secret)
+  secret.doors[direction.opposite].kind = 'secret'
+  addPainting(secret, direction.opposite, 'exit', 'open') -- the hole seen from inside
+  rooms[secret.id] = secret
+  host.secretEntrance = { wall = direction.name, roomId = secret.id }
+  addPainting(host, direction.name, 'secret')
+  return secret
+end
+
+-- 2-3 ordinary paintings on empty walls of normal rooms, in different rooms
+-- where possible.
+local function addDecoyPaintings(random, rooms)
+  local walls = {}
+  for _, room in ipairs(rooms) do
+    if NORMAL_ROOM_TYPES[room.roomType] then
+      for _, direction in ipairs(directions) do
+        local secretWall = room.secretEntrance and room.secretEntrance.wall == direction.name
+        if not room.connections[direction.name] and not secretWall then
+          walls[#walls + 1] = { room = room, wall = direction.name }
+        end
+      end
+    end
+  end
+  local wanted = random(MIN_DECOY_PAINTINGS, MAX_DECOY_PAINTINGS)
+  local placed, usedRooms = 0, {}
+  for pass = 1, 2 do
+    local index = 1
+    while placed < wanted and #walls > 0 and index <= #walls do
+      local pick = random(index, #walls) -- shuffle as we go
+      walls[index], walls[pick] = walls[pick], walls[index]
+      local entry = walls[index]
+      if pass == 2 or not usedRooms[entry.room.id] then
+        addPainting(entry.room, entry.wall, 'decoy')
+        usedRooms[entry.room.id] = true
+        table.remove(walls, index)
+        placed = placed + 1
+      else
+        index = index + 1
+      end
+    end
+  end
+end
+
 -- `excludedBosses` (optional set, e.g. { crawler = true }) lists bosses already used earlier
 -- in this run; the boss pool skips them so a boss never repeats within one run.
 function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
@@ -666,6 +789,10 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
       end
     end
   end
+
+  -- Last, so the rest of the floor rolls exactly as it did before for a given seed.
+  addSecretRoom(random, rooms, occupied, bossRoom, floorType)
+  addDecoyPaintings(random, rooms)
 
   return rooms
 end

@@ -373,6 +373,48 @@
 />
 
 <item 
+    id="26"
+    name="Lollipop"
+    description="Round and round we go!"
+    type="Active"
+    quality="2"
+    itempool="secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_026_lollipop.png"
+    bob_speed="1.9"
+    bob_height="4"
+    active_action="lollipop"
+    active_effect="Spin in circles while moving toward your aim direction. Enemies hit stick to the lollipop and are launched the way you face when the spin ends."
+    cooldown="3"
+/>
+
+<item 
+    id="27"
+    name="Credit Card"
+    description="Swipe now, pay later!"
+    type="Passive"
+    quality="3"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_027_creditcard.png"
+    shop_price="10"
+    bob_speed="2.0"
+    bob_height="3"
+    effect="Cuts all Shop prices by 50%. At the start of the next floor, lose $4 if you bought anything in the previous floor&apos;s Shop, plus $1 more for each extra item bought."
+/>
+
+<item 
+    id="28"
+    name="Can of Beans"
+    description="Magical fruit!"
+    type="Passive"
+    quality="2"
+    itempool="secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_028_canofbeans.png"
+    bob_speed="2.2"
+    bob_height="3"
+    effect="8% chance per sweat shot (+2% per floor depth) to fart, knocking back and poisoning nearby enemies."
+/>
+
+<item 
     id="29"
     name="Remote"
     description="Whack n' Zap"
@@ -383,6 +425,126 @@
     bob_speed="2.2"
     bob_height="3"
     effect="Replaces Matthew's sweat projectiles with a remote."
+/>
+
+<item 
+    id="30"
+    name="Caramel Apple"
+    description="Sticky sweet!"
+    type="Passive"
+    quality="3"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_030_caramelapple.png"
+    shop_price="9"
+    bob_speed="1.8"
+    bob_height="4"
+    effect="25% chance per shot to fire a sticky caramel projectile that slows enemies down on hit."
+/>
+
+<item 
+    id="31"
+    name="Cold Sweat"
+    description="Keep your cool!"
+    type="Passive"
+    quality="3"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_031_coldsweat.png"
+    shop_price="10"
+    bob_speed="2.1"
+    bob_height="3"
+    firerate="0.8"
+/>
+
+<item 
+    id="32"
+    name="Spicy Chip"
+    description="Hot hot hot!"
+    type="Passive"
+    quality="3"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_032_spicychip.png"
+    shop_price="11"
+    bob_speed="2.0"
+    bob_height="3"
+    damage="1.5"
+    effect="Replaces your sweat projectiles with fire shots."
+/>
+
+<item 
+    id="33"
+    name="Mom&apos;s Jam"
+    description="Made with love!"
+    type="Passive"
+    quality="3"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_033_momsjam.png"
+    shop_price="10"
+    bob_speed="1.7"
+    bob_height="4"
+    health="20"
+    healfull="1"
+    effect="Heals you to full health and adds a full heart container."
+/>
+
+<item 
+    id="34"
+    name="Face Cream"
+    description="Glow up!"
+    type="Passive"
+    quality="2"
+    itempool="secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_034_facecream.png"
+    bob_speed="1.9"
+    bob_height="3"
+    effect="Heals half a heart every 4 rooms cleared."
+/>
+
+<item 
+    id="35"
+    name="Hand Mirror"
+    description="Mirror, mirror!"
+    type="Active"
+    quality="2"
+    itempool="secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_035_handmirror.png"
+    bob_speed="1.6"
+    bob_height="4"
+    active_action="hand_mirror"
+    active_effect="Spawns a ghostly mirror clone for 8 seconds that copies your movement and fires twin sweat shots alongside you."
+    cooldown="4"
+/>
+
+<item 
+    id="36"
+    name="Sushi"
+    description="Fresh off the boat!"
+    type="Passive"
+    quality="3"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_036_sushi.png"
+    shop_price="11"
+    bob_speed="2.0"
+    bob_height="3"
+    health="20"
+    heal="20"
+    damage="0.5"
+    speed="0.10"
+    effect="Adds a full heart container, heals a heart, and gives +0.5 Damage and +0.10 Speed."
+/>
+
+<item 
+    id="37"
+    name="Spoiled Ice Cream"
+    description="It's been in the freezer too long..."
+    type="Active"
+    quality="2"
+    itempool="secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_037_spoiledicecream.png"
+    bob_speed="1.8"
+    bob_height="4"
+    active_action="ice_cream"
+    active_effect="Spawns 3-4 friendly flies that chase down nearby enemies and burst on impact for damage."
+    cooldown="2"
 />
 
 </items>

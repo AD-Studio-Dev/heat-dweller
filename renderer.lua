@@ -33,6 +33,12 @@ local function getBossDrawOffset(boss)
   return math.random(-4, 4), math.random(-4, 4)
 end
 
+-- Speed is shown on the 1.00 scale: Matthew's 350 px/s is 1.00, Stella's 390 is 1.11.
+local SPEED_SCALE = 350
+local function formatSpeed(pixelsPerSecond)
+  return string.format('%.2f', (tonumber(pixelsPerSecond) or SPEED_SCALE) / SPEED_SCALE)
+end
+
 local function formatStat(value)
   if value % 1 == 0 then
     return string.format('%d', value)
@@ -147,8 +153,29 @@ local MINIMAP_PADDING = 8
 local MINIMAP_SPRITES = { -- { x, y } on the sheet
   current = { 0, 0 }, room = { 16, 0 },
   deal = { 32, 0 }, item = { 48, 0 }, boss = { 0, 16 }, shop = { 16, 16 },
+  secret = { 32, 16 }, -- the "?" icon: row 2, column 3
 }
-local MINIMAP_ICON_TYPES = { deal = true, item = true, boss = true, shop = true }
+local MINIMAP_ICON_TYPES = { deal = true, item = true, boss = true, shop = true, secret = true }
+
+-- Shopkeeper: 192 x 32 strip, six 32 x 32 frames, drawn at 2x.
+local SHOPKEEPER_PATH = 'resources/gfx/grid/shopkeeper.png'
+local SHOPKEEPER_CELL, SHOPKEEPER_FRAMES, SHOPKEEPER_SCALE = 32, 6, 2
+
+-- Wall paintings: 48 x 32 art with its origin at (24, 16), drawn at 2x and turned
+-- to face into the room from whichever wall it hangs on.
+local PAINTING_PATHS = {
+  normal = 'resources/gfx/grid/wall_painting.png',
+  suspicious = 'resources/gfx/grid/wall_painting_suspicious.png',
+  burned = 'resources/gfx/grid/wall_painting_burned.png',
+  blank = 'resources/gfx/grid/wall_painting_blank.png',
+  open = 'resources/gfx/grid/wall_painting_open.png',
+}
+local PAINTING_ROTATION = { up = 0, down = math.pi, right = math.pi / 2, left = -math.pi / 2 }
+local PAINTING_FALLBACK_COLORS = { -- plain stand-ins if a file is missing
+  normal = { 0.45, 0.3, 0.16 }, suspicious = { 0.55, 0.36, 0.14 }, burned = { 0.12, 0.09, 0.07 },
+  blank = { 0.3, 0.27, 0.22 }, open = { 0.02, 0.015, 0.02 },
+}
+local GLOW_PERIOD = 2.4 -- seconds per Burnt Compass pulse
 
 local function loadOptionalImage(path)
   if not love.filesystem.getInfo(path) then
@@ -209,6 +236,7 @@ function Renderer.new(atlas)
   renderer.fireFoamImage = love.graphics.newImage('resources/gfx/effects/fire_extinguisher_foam.png')
   renderer.sweatImage:setFilter('nearest', 'nearest')
   renderer.fireSweatImage = loadOptionalImage(FIRE_SWEAT_PATH)
+  renderer.stickySweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_sticky.png')
   renderer.minimapImage = loadOptionalImage(MINIMAP_PATH)
   renderer.minimapQuads = {}
   if renderer.minimapImage then
@@ -216,6 +244,19 @@ function Renderer.new(atlas)
       renderer.minimapQuads[name] = love.graphics.newQuad(
         position[1], position[2], MINIMAP_CELL, MINIMAP_CELL, 64, 32)
     end
+  end
+  renderer.shopkeeperImage = loadOptionalImage(SHOPKEEPER_PATH)
+  renderer.shopkeeperQuads = {}
+  if renderer.shopkeeperImage then
+    for frame = 1, SHOPKEEPER_FRAMES do
+      renderer.shopkeeperQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * SHOPKEEPER_CELL, 0, SHOPKEEPER_CELL, SHOPKEEPER_CELL,
+        renderer.shopkeeperImage:getDimensions())
+    end
+  end
+  renderer.paintingImages = {}
+  for name, path in pairs(PAINTING_PATHS) do
+    renderer.paintingImages[name] = loadOptionalImage(path) -- sets 'nearest' filtering
   end
   renderer.costumeImages = {}
   for _, costume in ipairs(COSTUMES) do
@@ -353,6 +394,7 @@ function Renderer.new(atlas)
     attackSpeed = love.graphics.newImage('resources/gfx/ui/hud/attack_speed_stat.png'),
     damage = love.graphics.newImage('resources/gfx/ui/hud/damage_stat.png'),
     range = love.graphics.newImage('resources/gfx/ui/hud/range_stat.png'),
+    luck = loadOptionalImage('resources/gfx/ui/hud/luck_stat.png'),
   }
   for _, image in pairs(renderer.statImages) do
     image:setFilter('nearest', 'nearest')
@@ -365,6 +407,15 @@ function Renderer.new(atlas)
   renderer.statFont = love.graphics.newFont('resources/font/smallfont.ttf', 16)
   renderer.bossHealthTail = 1
   renderer.bossHealthIdentity = nil
+  -- boss_healthbar_hud.png (150x32): top half = empty capsule, bottom half = crimson fill.
+  renderer.bossBarImage = loadOptionalImage('resources/gfx/ui/boss/boss_healthbar_hud.png')
+  if renderer.bossBarImage then
+    local barWidth, barHeight = renderer.bossBarImage:getDimensions()
+    renderer.bossBarQuads = {
+      empty = love.graphics.newQuad(0, 0, barWidth, barHeight / 2, barWidth, barHeight),
+      fill = love.graphics.newQuad(0, barHeight / 2, barWidth, barHeight / 2, barWidth, barHeight),
+    }
+  end
 
   renderer.enemyQuads.idle_0 = love.graphics.newQuad(0, 0, 32, 32, renderer.enemyImage:getDimensions())
   for frame = 0, 8 do
@@ -415,8 +466,54 @@ function Renderer:updateBossHealth(boss, dt)
   self.bossHealthTail = math.max(healthRatio, self.bossHealthTail - dt * 0.42)
 end
 
+-- The capsule sprite at 2x, centred near the bottom. The crimson half is clipped from the
+-- right as the boss loses health (a paler "recent damage" layer drains behind it).
+function Renderer:drawBossHealthBarSprite(boss)
+  local image, quads = self.bossBarImage, self.bossBarQuads
+  local imageWidth, imageHeight = image:getDimensions()
+  local halfHeight = imageHeight / 2
+  local scale = 2
+  local maximumHealth = boss.maxHealth or boss.health
+  local ratio = math.max(0, math.min(1, boss.health / maximumHealth))
+  local tail = math.max(ratio, math.min(1, self.bossHealthTail or ratio))
+  local drawWidth, drawHeight = imageWidth * scale, halfHeight * scale
+  local x = math.floor((love.graphics.getWidth() - drawWidth) / 2)
+  local y = math.floor(love.graphics.getHeight() - drawHeight - 28)
+
+  local label = boss.kind == 'big_broach' and 'BIG BROACH'
+    or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
+    or boss.kind == 'lilsnake' and "LIL' SNAKE"
+    or boss.kind == 'geometric' and 'THE GEOMETRIC'
+    or boss.kind == 'stuffing' and 'THE STUFFING' or 'THE CRAWLER'
+  love.graphics.setFont(self.smallFont)
+  local labelX = math.floor((love.graphics.getWidth() - self.smallFont:getWidth(label)) / 2)
+  local labelY = y - self.smallFont:getHeight() - 2
+  love.graphics.setColor(0, 0, 0, 0.65)
+  love.graphics.print(label, labelX + 1, labelY + 1)
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.print(label, labelX, labelY)
+
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(image, quads.empty, x, y, 0, scale, scale)
+  local function drawFill(fraction, r, g, b, a)
+    local width = math.floor(imageWidth * fraction + 0.5)
+    if width > 0 then
+      love.graphics.setColor(r, g, b, a)
+      quads.fill:setViewport(0, halfHeight, width, halfHeight, imageWidth, imageHeight)
+      love.graphics.draw(image, quads.fill, x, y, 0, scale, scale)
+    end
+  end
+  drawFill(tail, 1, 0.75, 0.7, 0.55)
+  drawFill(ratio, 1, 1, 1, 1)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 function Renderer:drawBossHealthBar(boss)
   if not boss or not boss.alive then
+    return
+  end
+  if self.bossBarImage then
+    self:drawBossHealthBarSprite(boss)
     return
   end
 
@@ -552,11 +649,11 @@ function Renderer:drawCharacterCarousel(characters, carouselPosition, bounds)
     end
     local entries = {
       { value = value('hearts', 3), image = self.heartsImage, quad = self.heartQuads.full },
-      { value = value('speed', 350), image = self.statImages.speed },
+      { value = isLocked and '?' or formatSpeed(info.speed or 350), image = self.statImages.speed },
       { value = value('damage', 3), image = self.statImages.damage },
       { value = value('range', 540), image = self.statImages.range },
       { value = value('attackSpeed', '2.9'), image = self.statImages.attackSpeed },
-      { value = value('luck', 0), label = 'LUCK' }, -- no luck icon exists yet
+      { value = value('luck', 0), image = self.statImages.luck, label = (not self.statImages.luck) and 'LUCK' or nil },
     }
     local statGap, textGap = 14, 8
     local widest = 0
@@ -1678,9 +1775,10 @@ function Renderer:drawHud(player, items)
   -- wall edge, value right of it, so the block stays inside the 64 px wall band.
   local stats = {
     { value = function() return tostring(math.floor(player:getDamage())) end, image = self.statImages.damage },
-    { value = function() return tostring(math.max(1, math.floor(player.speed / 35))) end, image = self.statImages.speed },
+    { value = function() return formatSpeed(player.speed) end, image = self.statImages.speed },
     { value = function() return formatStat(player:getAttackSpeed()) end, image = self.statImages.attackSpeed },
     { value = function() return tostring(math.max(1, math.floor(112 / 112))) end, image = self.statImages.range },
+    { value = function() return formatStat(player.stats.luck or 0) end, image = self.statImages.luck },
     { value = function() return tostring(player.stats.defense or 0) end, image = self.statImages.defense },
   }
   -- Icons are drawn at their native 32 x 32 (STAT_ICON_SCALE), never shrunk. Rows
@@ -1920,6 +2018,7 @@ end
 local MINIMAP_FALLBACK_COLORS = {
   current = { 0.9, 0.9, 0.9 }, room = { 0.5, 0.5, 0.5 }, deal = { 0.66, 0.3, 0.85 },
   item = { 1, 0.82, 0.2 }, boss = { 0.85, 0.2, 0.18 }, shop = { 0.3, 0.75, 0.35 },
+  secret = { 0.8, 0.8, 0.86 },
 }
 
 local function drawMinimapSprite(self, name, x, y, size)
@@ -1936,7 +2035,74 @@ local function drawMinimapSprite(self, name, x, y, size)
   love.graphics.setColor(r or 1, g or 1, b or 1, a or 1)
 end
 
-function Renderer:drawMinimap(rooms, currentRoomId, seenRooms, exploredRooms)
+function Renderer:drawShopkeeper(x, y, frame)
+  love.graphics.setColor(0, 0, 0, 0.3)
+  love.graphics.ellipse('fill', snap(x), snap(y + 28), 26, 7)
+  love.graphics.setColor(1, 1, 1, 1)
+  if self.shopkeeperImage then
+    love.graphics.draw(self.shopkeeperImage, self.shopkeeperQuads[frame], snap(x), snap(y), 0,
+      SHOPKEEPER_SCALE, SHOPKEEPER_SCALE, SHOPKEEPER_CELL / 2, SHOPKEEPER_CELL / 2)
+  else -- missing art: a block, so the solid spot is still visible
+    love.graphics.setColor(0.5, 0.35, 0.2, 1)
+    love.graphics.rectangle('fill', snap(x - 28), snap(y - 20), 56, 48)
+    love.graphics.setColor(1, 1, 1, 1)
+  end
+end
+
+local function drawPaintingArt(self, name, x, y, rotation)
+  local image = self.paintingImages[name]
+  if image then
+    love.graphics.draw(image, x, y, rotation, 2, 2, 24, 16)
+    return
+  end
+  local r, g, b, a = love.graphics.getColor()
+  local color = PAINTING_FALLBACK_COLORS[name]
+  love.graphics.push()
+  love.graphics.translate(x, y)
+  love.graphics.rotate(rotation)
+  love.graphics.setColor(color[1] * r, color[2] * g, color[3] * b, a)
+  love.graphics.rectangle('fill', -40, -24, 80, 48)
+  love.graphics.pop()
+  love.graphics.setColor(r, g, b, a)
+end
+
+-- One wall painting centred at (x, y) in room coordinates. With `glow` (Burnt
+-- Compass), the suspicious one pulses slowly with a golden-yellow light.
+function Renderer:drawWallPainting(painting, x, y, glow)
+  local name = painting.state
+  if name == 'normal' then
+    name = painting.kind == 'secret' and 'suspicious' or 'normal'
+  end
+  local rotation = PAINTING_ROTATION[painting.wall]
+  x, y = snap(x), snap(y)
+  love.graphics.setColor(1, 1, 1, 1)
+  if glow and name == 'suspicious' then
+    local pulse = 0.5 + 0.5 * math.sin(love.timer.getTime() * math.pi * 2 / GLOW_PERIOD)
+    love.graphics.setColor(1, 1 - 0.1 * pulse, 1 - 0.5 * pulse, 1)
+    drawPaintingArt(self, name, x, y, rotation)
+    -- A second, additive pass brightens only the painting's own pixels.
+    local blendMode, alphaMode = love.graphics.getBlendMode()
+    love.graphics.setBlendMode('add', 'alphamultiply')
+    love.graphics.setColor(1, 0.78, 0.2, 0.06 + 0.3 * pulse)
+    drawPaintingArt(self, name, x, y, rotation)
+    love.graphics.setBlendMode(blendMode, alphaMode)
+  else
+    drawPaintingArt(self, name, x, y, rotation)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Renderer:drawAsh(flakes)
+  for _, flake in ipairs(flakes) do
+    love.graphics.setColor(flake.color[1], flake.color[2], flake.color[3],
+      math.min(1, flake.life / flake.maxLife * 1.6))
+    love.graphics.rectangle('fill', snap(flake.x), snap(flake.y), flake.size, flake.size)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- `showSecret` (Burnt Compass) puts an undiscovered Secret Room on the map.
+function Renderer:drawMinimap(rooms, currentRoomId, seenRooms, exploredRooms, showSecret)
   local current = rooms and rooms[currentRoomId]
   if not current then
     return
@@ -1960,7 +2126,11 @@ function Renderer:drawMinimap(rooms, currentRoomId, seenRooms, exploredRooms)
     local explored = exploredRooms[room.id] or room.id == currentRoomId
     local column = room.gridX - current.gridX + halfColumns
     local row = room.gridY - current.gridY + halfRows
-    if (explored or seenRooms[room.id]) and not hidden[room.id]
+    local known = explored or seenRooms[room.id]
+    if room.secret then -- stays off the map until opened, unless the Compass shows it
+      known = explored or room.discovered or showSecret
+    end
+    if known and not hidden[room.id]
         and column >= 0 and column < MINIMAP_COLUMNS and row >= 0 and row < MINIMAP_ROWS then
       local x = math.floor(panelX + MINIMAP_PADDING + column * cellSize)
       local y = math.floor(panelY + MINIMAP_PADDING + row * cellSize)
@@ -2019,12 +2189,13 @@ function Renderer:drawPlayer(player, camera)
     return mirrored and -scale or scale, mirrored and drawX + spriteSize or drawX
   end
 
-  local alpha = 1
+  local alpha = player.ghostAlpha or 1 -- the Hand Mirror clone is a see-through proxy
+  local tint = player.ghostTint or { 1, 1, 1 }
   if player.damageInvulnerabilityTimer > 0
       and math.floor(player.damageInvulnerabilityTimer * 16) % 2 == 0 then
     alpha = 0.35
   end
-  love.graphics.setColor(1, 1, 1, alpha)
+  love.graphics.setColor(tint[1], tint[2], tint[3], alpha)
   -- Costume overlays only fit Matthew's own sheet, not Stella's or the angel form.
   local costumable = not skyForm and self.atlas.imagePath
     and string.find(self.atlas.imagePath, 'matthew', 1, true) ~= nil
@@ -2190,6 +2361,13 @@ end
 function Renderer:drawSweatProjectile(projectile, camera)
   local image = projectile.fire and self.fireSweatImage or self.sweatImage
   love.graphics.setColor(1, 1, 1, 1)
+  if projectile.sticky then
+    if self.stickySweatImage then
+      image = self.stickySweatImage
+    else
+      love.graphics.setColor(0.9, 0.6, 0.25, 1) -- no caramel art found: tint the sweat
+    end
+  end
   love.graphics.draw(
     image,
     snap(projectile.x - camera.x),

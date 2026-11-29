@@ -14,10 +14,21 @@ local activeActions = {
   cultist_oath = true,
   bread = true,
   mallet = true,
+  lollipop = true,
+  hand_mirror = true,
+  ice_cream = true,
 }
+-- A dropped active item can't be picked up again for this long, and not until
+-- the player has stepped off it (so standing still never swaps back and forth).
+Items.SWAP_GRACE_TIME = 0.6
+-- When every item in a pool has already shown up this run, this one is offered instead.
+Items.FALLBACK_ITEM_ID = 33 -- Mom's Jam
+-- Speed items are written on the Binding-of-Isaac-style 1.00 scale (Matthew = 1.00 =
+-- 350 px/s). Items.SPEED_SCALE turns an XML speed bonus into real px/s.
+Items.SPEED_SCALE = 350
 local statDisplay = {
   damage = { label = 'Damage', precision = 1 },
-  speed = { label = 'Speed', precision = 1 },
+  speed = { label = 'Speed', precision = 2 },
   health = { label = 'Max Health', precision = 1 },
   luck = { label = 'Luck', precision = 1 },
   screwdrivers = { label = 'Screwdrivers', precision = 0 },
@@ -59,6 +70,8 @@ local function parseItemDefinitions(xml)
     sizeup = true,
     cooldown = true,
     timedcooldown = true,
+    heal = true, -- extra HP healed on pickup (20 HP = one heart)
+    healfull = true, -- 1 = heal to full on pickup
   }
   local attributeNames = {
     shop_price = 'shopPrice',
@@ -90,6 +103,9 @@ local function parseItemDefinitions(xml)
         local amount = tonumber(value)
         if not amount then
           error('Invalid numeric item effect ' .. key .. ' for item ' .. tostring(item.id))
+        end
+        if key == 'speed' then
+          amount = amount * Items.SPEED_SCALE
         end
         item.effects[effectNames[key]] = amount
       elseif key == 'itempool' then
@@ -162,6 +178,7 @@ function Items.new()
     heldActive = nil,
     cooldownRemaining = 0,
     statNotifications = {},
+    seen = {}, -- item ids that have spawned or been picked up this run: one appearance each
   }, Items)
   self.notificationFont = love.graphics.newFont('resources/font/smallfont.ttf', 18)
   self.pickupSound = love.audio.newSource('resources/sfx/find_item.wav', 'static')
@@ -195,6 +212,7 @@ function Items:spawn(itemId, x, y)
     error('Cannot spawn item ' .. itemId .. ': missing sprite ' .. definition.imagePath)
   end
 
+  self.seen[itemId] = true
   table.insert(self.active, {
     definition = definition,
     x = x,
@@ -210,26 +228,35 @@ function Items:isLocked(definition)
   return self.lockedNames ~= nil and self.lockedNames[definition.name:lower()] == true
 end
 
+-- Every collectible appears once per run: ids in self.seen are skipped. Locked items are
+-- skipped too, unless that would leave nothing. Once the whole pool has been seen, the
+-- fallback (Mom's Jam) is handed out instead, as many times as needed.
 function Items:getPoolItem(pool)
   local poolItems = self.pools[pool] or {}
-  local availableItems = {}
+  local available, lockedAvailable = {}, {}
   for _, itemId in ipairs(poolItems) do
-    if self.definitions[itemId].image and not self:isLocked(self.definitions[itemId]) then
-      availableItems[#availableItems + 1] = itemId
-    end
-  end
-  if #availableItems == 0 then -- everything here is still locked: don't leave it empty
-    for _, itemId in ipairs(poolItems) do
-      if self.definitions[itemId].image then
-        availableItems[#availableItems + 1] = itemId
+    local definition = self.definitions[itemId]
+    if definition.image and not self.seen[itemId] then
+      if self:isLocked(definition) then
+        lockedAvailable[#lockedAvailable + 1] = itemId
+      else
+        available[#available + 1] = itemId
       end
     end
   end
-  if #availableItems == 0 then
-    error('No item definitions with loaded sprites are available in the "'
-      .. tostring(pool) .. '" pool.')
+  if #available == 0 then
+    available = lockedAvailable
   end
-  local itemId = availableItems[math.random(#availableItems)]
+  if #available == 0 then
+    local fallback = self.definitions[Items.FALLBACK_ITEM_ID]
+    if fallback and fallback.image then
+      return fallback -- not marked as seen: it may be handed out again
+    end
+    error('No unseen item definitions with loaded sprites are available in the "'
+      .. tostring(pool) .. '" pool, and the fallback item is missing.')
+  end
+  local itemId = available[math.random(#available)]
+  self.seen[itemId] = true
   return self.definitions[itemId]
 end
 
@@ -244,7 +271,11 @@ function Items:makeOffer(pool, x, y)
   }
 end
 
-function Items:acquire(definition, player)
+-- `spot` (optional) says where the item was picked up: { x, y }, plus `charge` (the
+-- saved cooldown of a previously dropped active) and `returning` (it was dropped by
+-- a swap, so it isn't counted as a newly collected item again). Without a spot, a
+-- swapped-out active lands at the player's feet.
+function Items:acquire(definition, player, spot)
   assert(definition, 'Cannot acquire an undefined item.')
   local before = {}
   if player then
@@ -255,14 +286,28 @@ function Items:acquire(definition, player)
     end
   end
   self.inventory[definition.id] = (self.inventory[definition.id] or 0) + 1
+  self.seen[definition.id] = true
 
   if definition.type == 'active' then
     assert(definition.image, 'Cannot equip active item without a loaded sprite: ' .. definition.name)
     assert(definition.activeAction, 'Active item is missing its behavior: ' .. definition.name)
+    local previous = self.heldActive
+    if previous then
+      local dropX = spot and spot.x or player and player.x
+      local dropY = spot and spot.y or player and player.y
+      assert(dropX and dropY, 'Cannot swap active items without a place to drop ' .. previous.name)
+      self:dropActive(previous, self.cooldownRemaining, dropX, dropY)
+    end
     self.heldActive = definition
-    self.cooldownRemaining = 0
+    self.cooldownRemaining = spot and spot.charge or 0
   elseif player then
     player:applyItem(definition)
+    if definition.healfull == 1 then
+      player.stats.health = player.stats.maxHealth
+    end
+    if definition.heal then
+      player.stats.health = math.min(player.stats.maxHealth, player.stats.health + definition.heal)
+    end
   end
 
   if player and definition.type == 'passive' then
@@ -272,6 +317,9 @@ function Items:acquire(definition, player)
         or stat == 'health' and player.stats.maxHealth
         or player.stats[stat]
       local delta = after and before[stat] and after - before[stat] or 0
+      if stat == 'speed' then
+        delta = delta / Items.SPEED_SCALE -- shown on the 1.00 scale
+      end
       if delta ~= 0 then
         changes[#changes + 1] = {
           label = display.label,
@@ -295,9 +343,44 @@ function Items:acquire(definition, player)
     end
   end
 
-  if self.onAcquired then
+  if self.onAcquired and not (spot and spot.returning) then
     self.onAcquired(definition)
   end
+end
+
+-- Leaves a swapped-out active item on the floor with its cooldown frozen as it was.
+function Items:dropActive(definition, charge, x, y)
+  local count = (self.inventory[definition.id] or 0) - 1
+  self.inventory[definition.id] = count > 0 and count or nil
+  self.active[#self.active + 1] = {
+    definition = definition,
+    x = x,
+    baseY = y,
+    timer = math.random() * 10,
+    charge = charge,
+    dropped = true,
+    grace = Items.SWAP_GRACE_TIME,
+    needsExit = true,
+  }
+end
+
+-- Floor items as plain data, for room changes and the run save.
+function Items.packFloorItem(item)
+  return {
+    id = item.definition.id, x = item.x, baseY = item.baseY, timer = item.timer,
+    charge = item.charge, dropped = item.dropped, grace = item.grace, needsExit = item.needsExit,
+  }
+end
+
+function Items:unpackFloorItem(entry)
+  local definition = self.definitions[entry.id]
+  if not definition then
+    return nil
+  end
+  return {
+    definition = definition, x = entry.x, baseY = entry.baseY, timer = entry.timer,
+    charge = entry.charge, dropped = entry.dropped, grace = entry.grace, needsExit = entry.needsExit,
+  }
 end
 
 function Items:rerollPassiveInventory(player, x, y)
@@ -349,6 +432,7 @@ function Items:rerollPassiveInventory(player, x, y)
   end
   for id, count in pairs(rerolledCounts) do
     self.inventory[id] = (self.inventory[id] or 0) + count
+    self.seen[id] = true
   end
 
   local stats = player.stats
@@ -387,18 +471,14 @@ end
 function Items:moveFloorItems(fromRoom, toRoom)
   local stored = {}
   for _, item in ipairs(self.active) do
-    stored[#stored + 1] = {
-      id = item.definition.id, x = item.x, baseY = item.baseY, timer = item.timer,
-    }
+    stored[#stored + 1] = Items.packFloorItem(item)
   end
   fromRoom.floorItems = #stored > 0 and stored or nil
   self.active = {}
   for _, entry in ipairs(toRoom.floorItems or {}) do
-    local definition = self.definitions[entry.id]
-    if definition then
-      self.active[#self.active + 1] = {
-        definition = definition, x = entry.x, baseY = entry.baseY, timer = entry.timer,
-      }
+    local item = self:unpackFloorItem(entry)
+    if item then
+      self.active[#self.active + 1] = item
     end
   end
   toRoom.floorItems = nil
@@ -429,14 +509,28 @@ function Items:update(dt, player, onPickup)
     local distanceY = player.y - item.baseY
     local pickupDistance = math.max(player.width, player.height) / 2 + 20
 
-    if distanceX * distanceX + distanceY * distanceY <= pickupDistance * pickupDistance then
-      self:acquire(item.definition, player)
+    if item.grace then
+      item.grace = item.grace - dt
+      if item.grace <= 0 then
+        item.grace = nil
+      end
+    end
+
+    if distanceX * distanceX + distanceY * distanceY > pickupDistance * pickupDistance then
+      item.needsExit = nil
+    elseif not item.grace and not item.needsExit then
+      -- Removed first: acquiring an active may add the old one to this list.
+      table.remove(self.active, index)
+      self:acquire(item.definition, player,
+        { x = item.x, y = item.baseY, charge = item.charge, returning = item.dropped })
       if onPickup then
         onPickup(item.definition)
       end
       self.pickupSound:stop()
       self.pickupSound:play()
-      table.remove(self.active, index)
+      if item.definition.type == 'active' then
+        break -- one swap per frame
+      end
     end
   end
 end
