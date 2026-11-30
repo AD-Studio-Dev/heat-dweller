@@ -5,6 +5,8 @@
 -- Same interface the old manager from pickups.lua had, so main.lua only swaps the constructor:
 --   bombs:place(player)  bombs:update(dt, ctx)  bombs:draw(camera, renderer)  bombs:clear()
 -- ctx (built in main.lua): player, walls (box blocks), bounds, targets(), damage(target, n), onExplode().
+local Sfx = require('sfx')
+
 local FlameBombs = {}
 FlameBombs.__index = FlameBombs
 
@@ -39,6 +41,7 @@ function FlameBombs:place(player)
     age = 0,
     burstAge = 0,
   }
+  Sfx.play('flame_place')
   return true
 end
 
@@ -47,6 +50,7 @@ local function clamp(value, low, high)
 end
 
 function FlameBombs:explode(bomb, ctx)
+  Sfx.play('flame_explode')
   local radius = FlameBombs.BLAST_RADIUS
   local bounds = ctx.bounds
   for _, target in ipairs(ctx.targets and ctx.targets() or {}) do

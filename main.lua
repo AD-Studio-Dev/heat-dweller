@@ -231,11 +231,14 @@ View.remote = require('remote').new()
 View.Pickups = require('pickups') -- Dollars / Flames / Screwdrivers and Flame bombs
 View.flames = require('flame_bombs').new() -- E key; replaces the bomb manager from pickups.lua
 View.fx = require('item_effects').new() -- Lollipop, Hand Mirror, Can of Beans, Caramel Apple
+View.Sfx = require('sfx') -- optional sound effects (missing files are skipped)
+View.SecretRooms = require('secret_rooms') -- burnable wall paintings and Secret Rooms
+View.secrets = View.SecretRooms.new()
 View.shopBuys = 0 -- items bought in the current floor's Shop while holding the Credit Card
 View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cleared
 
 -- A View field, not a local: main.lua is at Lua's 200-locals limit. Item ids used below.
-View.ITEM = { LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
+View.ITEM = { BURNT_COMPASS = 10, LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
   SPICY_CHIP = 32, FACE_CREAM = 34 }
 
 function View.owns(itemId)
@@ -323,6 +326,33 @@ end
 -- Screwdriver (tryRoomTransition spends it and sets room.shopUnlocked, which is saved).
 function View.shopDoorLocked(room)
   return not not (room and room.shop and (world.floorIndex or 1) >= 2 and not room.shopUnlocked)
+end
+
+-- The Shopkeeper stands under the SHOPKEEPER banner. In a Shop whose only door is
+-- the top one he stands lower, so Matthew doesn't arrive inside him and can walk
+-- around him to that door. `room.shopkeeperReact` (saved with the room, and there
+-- is one Shop per floor) is nil until the first purchase.
+View.SHOPKEEPER_FRAME_TIME = 0.08
+View.SHOPKEEPER_REACT_TIME = 4 * View.SHOPKEEPER_FRAME_TIME -- frames 2, 3, 4, 5
+
+function View.shopkeeperSpot(room)
+  return world.width / 2, room.connections.up and 196 or 156
+end
+
+function View.shopkeeperRect(room)
+  local x, y = View.shopkeeperSpot(room)
+  return { x = x - 28, y = y - 20, width = 56, height = 48, solid = true }
+end
+
+function View.shopkeeperFrame(room)
+  local elapsed = room.shopkeeperReact
+  if not elapsed then
+    return 1
+  end
+  if elapsed >= View.SHOPKEEPER_REACT_TIME then
+    return 6
+  end
+  return 2 + math.floor(elapsed / View.SHOPKEEPER_FRAME_TIME)
 end
 
 -- Tile floor ("Base + Decal"): each floor type can have a base tile at
@@ -1019,6 +1049,7 @@ local function resetPlayer()
           if shot then
             shot.fire = fireShots -- fire-themed art, see renderer.lua
             shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
+            shot.aimX, shot.aimY = dirX, dirY -- fire shots burn paintings they head into
             sweatProjectiles[#sweatProjectiles + 1] = shot
           end
         end
@@ -1071,6 +1102,7 @@ local function resetPlayerRunState()
 
   resetPlayer()
   View.fx:clear()
+  View.secrets:clearEffects()
   View.shopBuys, View.roomsClearedForCream = 0, 0
   sweatProjectiles = {}
   sweatSplashes = {}
@@ -1437,6 +1469,7 @@ local function initializeAudio()
     registerSfxSource(bossSource)
   end
   extraSfx.bonusPickup = createMenuTone(660, 990, 0.14)
+  View.Sfx.load(registerSfxSource)
 
   -- Looping 'stream' tracks for floors with their own song. A missing file falls back
   -- to the shared background track.
@@ -1698,12 +1731,7 @@ saveRun = function()
   end
   local activeItems = {}
   for _, item in ipairs(items.active) do
-    activeItems[#activeItems + 1] = {
-      id = item.definition.id,
-      x = item.x,
-      baseY = item.baseY,
-      timer = item.timer,
-    }
+    activeItems[#activeItems + 1] = Items.packFloorItem(item)
   end
 
   local bossFields = {
@@ -1937,14 +1965,9 @@ continueRun = function()
   end
   player.temporaryPlatform = snapshot.player.temporaryPlatform
   for _, entry in ipairs(snapshot.activeItems or {}) do
-    local definition = items.definitions[entry.id]
-    assert(definition, 'Save refers to unknown item id ' .. tostring(entry.id))
-    items.active[#items.active + 1] = {
-      definition = definition,
-      x = entry.x,
-      baseY = entry.baseY,
-      timer = entry.timer,
-    }
+    local floorItem = items:unpackFloorItem(entry)
+    assert(floorItem, 'Save refers to unknown item id ' .. tostring(entry.id))
+    items.active[#items.active + 1] = floorItem
   end
   for key, value in pairs(snapshot.inputBindings or {}) do
     input.bindings[key] = value
@@ -2090,6 +2113,7 @@ end
 local function updateSweatCombat(dt, targets)
   local walls = currentRoom and currentRoom.layout.walls or {}
   View.fx:snapshotSticky(sweatProjectiles)
+  View.secrets:snapshotShots(sweatProjectiles)
   SweatProjectile.updateAll(
     sweatProjectiles,
     sweatSplashes,
@@ -2100,6 +2124,7 @@ local function updateSweatCombat(dt, targets)
     player:getDamage()
   )
   View.fx:resolveSticky(sweatProjectiles, targets)
+  View.secrets:resolveShots(currentRoom, world)
 end
 
 -- Crawler and Lil' Snake only move; unlike the other enemies they never touched
@@ -2220,7 +2245,8 @@ end
 
 -- Called once, at the moment a combat room is cleared.
 function View.rollRoomReward()
-  local kind, count = View.Pickups.planRoomReward(rooms, currentRoom, nil, world.floorIndex)
+  local kind, count = View.Pickups.planRoomReward(
+    View.SecretRooms.ordinaryRooms(rooms), currentRoom, nil, world.floorIndex)
   if not kind then
     return
   end
@@ -2258,6 +2284,11 @@ function View.playPickupSound()
   end
 end
 
+-- Dollar pickups and Shop purchases. Returns false if dollar_pickup isn't installed.
+function View.playDollarSound()
+  return View.Sfx.play('dollar_pickup', 0.95, 1.05)
+end
+
 -- 'coin' and 'key' only come from runs saved before the new pickups.
 View.LEGACY_PICKUP_KINDS = { coin = 'dollar', key = 'screwdriver' }
 
@@ -2276,7 +2307,9 @@ function View.collectBonusPickup(pickup)
     View.Pickups.give(stats, kind)
     text = '+1 ' .. View.Pickups.label(kind)
   end
-  View.playPickupSound()
+  if kind ~= 'dollar' or not View.playDollarSound() then
+    View.playPickupSound()
+  end
   View.bonusPopups[#View.bonusPopups + 1] = { text = text, x = pickup.x, y = pickup.y - 30, life = 1.2 }
   return true
 end
@@ -2716,6 +2749,11 @@ function love.update(dt)
   -- walked straight through the box blocks.) Sweat shots and fire foam are unchanged:
   -- they still get layout.walls only.
   world.solidObstacles = currentRoom and Rooms.solidRects(currentRoom.layout) or {}
+  if currentRoom and currentRoom.shop then
+    local keeper = View.shopkeeperRect(currentRoom)
+    View.pushOutOfSolids(player, { keeper }) -- e.g. an older save made on this spot
+    world.solidObstacles[#world.solidObstacles + 1] = keeper
+  end
   if not lilSnake and currentRoom then
     for index = #world.floorHoles, 1, -1 do
       local hole = world.floorHoles[index]
@@ -3126,6 +3164,10 @@ function updateActiveEffects(dt)
       entry.price = View.shopPrice(entry.basePrice)
     end
   end
+  if currentRoom and currentRoom.shop and currentRoom.shopkeeperReact
+      and currentRoom.shopkeeperReact < View.SHOPKEEPER_REACT_TIME then
+    currentRoom.shopkeeperReact = currentRoom.shopkeeperReact + dt
+  end
   View.flames:update(dt, {
     player = player,
     walls = currentRoom and currentRoom.layout.walls,
@@ -3135,8 +3177,14 @@ function updateActiveEffects(dt)
       left = (world.wall or 0) + 16, right = world.width - (world.wall or 0) - 16,
       top = (world.wall or 0) + 16, bottom = world.height - (world.wall or 0) - 16,
     },
-    onExplode = function() triggerScreenShake(10) end,
+    onExplode = function(x, y)
+      triggerScreenShake(10)
+      View.secrets:burnAt(currentRoom, x, y, View.flames.BLAST_RADIUS * 0.8, world)
+    end,
   })
+  View.secrets:update(dt, rooms, currentRoom, doorsLocked, world, function(secretId)
+    seenRooms[secretId] = true
+  end)
 
   snowmanArmedTimer = math.max(0, snowmanArmedTimer - dt)
   for index = #activeFireZones, 1, -1 do
@@ -3292,7 +3340,8 @@ local function captureGameplayPauseFrame()
   world.camera.x, world.camera.y = cameraX, cameraY
   renderer:drawHud(player, items, rooms)
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
-  renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms)
+  renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
+    View.owns(View.ITEM.BURNT_COMPASS))
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
     renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach)
@@ -3392,7 +3441,8 @@ function View.drawRoomSlide()
   love.graphics.setBlendMode('alpha', 'alphamultiply')
   renderer:drawHud(player, items, rooms)
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
-  renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms)
+  renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
+    View.owns(View.ITEM.BURNT_COMPASS))
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -3553,7 +3603,8 @@ View.drawFrame = function()
 
   renderer:drawHud(player, items, rooms)
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
-  renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms)
+  renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
+    View.owns(View.ITEM.BURNT_COMPASS))
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
     renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach)
@@ -3820,7 +3871,7 @@ function love.keypressed(key)
     return
   end
 
-  if key == 'e' or input:isFlameKey(key) then
+  if key == 'e' then -- only E: Shift is left free (e.g. Win+Shift+S screenshots)
     if not isPickingUpItem then
       View.flames:place(player)
     end
@@ -4268,7 +4319,9 @@ function drawWorld()
 
     local doors = {}
     for _, direction in ipairs({ 'right', 'left', 'up', 'down' }) do
-      if currentRoom.connections[direction]
+      local secretDoor = currentRoom.doors and currentRoom.doors[direction]
+        and currentRoom.doors[direction].kind == 'secret' -- the open painting is the doorway
+      if currentRoom.connections[direction] and not secretDoor
           and not (currentRoom.boss and currentRoom.dealDirection == direction and not currentRoom.dealUnlocked) then
         local destination = rooms[currentRoom.connections[direction]]
         local locked = doorsLocked or (currentRoom.doors and currentRoom.doors[direction]
@@ -4297,6 +4350,13 @@ function drawWorld()
     end
 
     renderer:drawRoomFrame(Rooms.getWallTheme(world.floorType, currentRoom.roomType), frame, doors)
+
+    local compass = View.owns(View.ITEM.BURNT_COMPASS)
+    for _, painting in ipairs(currentRoom.paintings or {}) do
+      local paintingX, paintingY = View.SecretRooms.center(painting.wall, world.width, world.height)
+      renderer:drawWallPainting(painting, paintingX, paintingY, compass)
+    end
+    renderer:drawAsh(View.secrets.ash)
   end
   if ladder then
     drawLadder()
@@ -4633,6 +4693,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   View.remote:clearSwings()
   View.flames:clear()
   View.fx:clearRoom()
+  View.secrets:clearEffects()
   roomIndex = index
   currentRoom = rooms[roomIndex]
   currentRoom.explored = true
@@ -4664,6 +4725,12 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
       currentRoom.cultistOffer = items:makeOffer('cultistdeal', world.width / 2, world.height / 2)
     end
     cultistOffer = currentRoom.cultistOffer
+  end
+  if currentRoom.secret and not suppressRoomReward then -- stocked on the first visit only
+    View.SecretRooms.stock(currentRoom, world, function(x, y)
+      -- The run-unique pool: seen items don't repeat.
+      items:spawn(items:getPoolItem('secret').id, x, y)
+    end, View.addFloorPickup)
   end
   if currentRoom.itemRoom and not currentRoom.rewardSpawned and not suppressRoomReward then
     currentRoom.rewardSpawned = items:spawnFloorReward(world.width / 2, world.height / 2)
@@ -5819,8 +5886,10 @@ function tryShopPurchase()
         if View.owns(View.ITEM.CREDIT_CARD) then
           View.shopBuys = View.shopBuys + 1 -- billed when the next floor starts
         end
-        items:acquire(offer.definition, player)
+        items:acquire(offer.definition, player, { x = offer.x, y = offer.baseY })
         offer.purchased = true
+        View.playDollarSound()
+        currentRoom.shopkeeperReact = currentRoom.shopkeeperReact or 0
         pickupNotification = offer.definition
         pickupNotificationElapsed = 0
       end
@@ -5836,7 +5905,10 @@ function tryShopPurchase()
       end
       View.Pickups.give(player.stats, entry.kind)
       entry.purchased = true
-      View.playPickupSound()
+      if not View.playDollarSound() then
+        View.playPickupSound()
+      end
+      currentRoom.shopkeeperReact = currentRoom.shopkeeperReact or 0
     end
     return true
   end
@@ -5858,7 +5930,7 @@ function chooseCultistPrice(stat)
   else
     player.speed = math.max(40, player.speed - 15)
   end
-  items:acquire(cultistOffer.definition, player)
+  items:acquire(cultistOffer.definition, player, { x = cultistOffer.x, y = cultistOffer.baseY })
   cultistOffer.purchased = true
   pickupNotification = cultistOffer.definition
   pickupNotificationElapsed = 0
@@ -5904,6 +5976,9 @@ function drawSpecialRoomContents()
   end
 
   if currentRoom and currentRoom.shop then
+    local keeperX, keeperY = View.shopkeeperSpot(currentRoom)
+    renderer:drawShopkeeper(keeperX - world.camera.x, keeperY - world.camera.y,
+      View.shopkeeperFrame(currentRoom))
     for _, offer in ipairs(shopOffers or {}) do
       drawOffer(offer)
     end

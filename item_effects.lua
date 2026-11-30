@@ -2,6 +2,8 @@
 -- farts, Caramel Apple slow, and the poison / slow / launch statuses they use.
 -- main.lua owns one instance (View.fx). Nothing here knows about specific enemy types: a
 -- target is any table with x, y, alive (and optionally width, health, maxHealth).
+local Sfx = require('sfx')
+
 local ItemEffects = {}
 ItemEffects.__index = ItemEffects
 
@@ -16,6 +18,7 @@ local LOLLIPOP_LAUNCH_SPEED, LOLLIPOP_LAUNCH_TIME, LOLLIPOP_LAUNCH_DAMAGE = 1000
 local BIG_TARGET_HEALTH = 120 -- bosses: never stuck or knocked about, they just take damage
 
 local MIRROR_DURATION, MIRROR_OFFSET_X, MIRROR_SPREAD = 8, -96, 0.09
+local MIRROR_MUZZLE_FORWARD = 11 -- px the clone's shots start ahead of it, in the aim direction
 local STICKY_SLOW_TIME, STICKY_SLOW_FACTOR = 3, 0.5
 
 -- Spoiled Ice Cream: 3-4 friendly flies that orbit Matthew, then home in on enemies.
@@ -149,6 +152,7 @@ end
 
 function ItemEffects:spawnFart(x, y, ctx)
   self.clouds[#self.clouds + 1] = { x = x, y = y, time = 0, refresh = 0 }
+  Sfx.play('fart', 0.92, 1.10)
   for _, target in ipairs(ctx.targets()) do
     if target.alive then
       local dx, dy = target.x - x, target.y - y
@@ -268,8 +272,10 @@ function ItemEffects:onPlayerShot(dirX, dirY, spawn)
     return
   end
   local angle = math.atan2(dirY, dirX)
+  local startX = mirror.x + math.cos(angle) * MIRROR_MUZZLE_FORWARD
+  local startY = mirror.y + math.sin(angle) * MIRROR_MUZZLE_FORWARD
   for _, offset in ipairs({ -MIRROR_SPREAD, MIRROR_SPREAD }) do
-    spawn(mirror.x, mirror.y, math.cos(angle + offset), math.sin(angle + offset))
+    spawn(startX, startY, math.cos(angle + offset), math.sin(angle + offset))
   end
 end
 

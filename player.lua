@@ -61,7 +61,7 @@ function Player.new(config)
       maxHealth = 60, -- 3 full red hearts (20 HP = one heart, 10 HP = a half heart)
       health = 60,
       dollars = 0,
-      flames = 0,       -- bombs: placed with Shift (pickups.lua)
+      flames = 1,       -- bombs: placed with E (flame_bombs.lua); every run starts with one
       screwdrivers = 0, -- keys; nothing is locked yet
       luck = 0,
       fireRate = 0,

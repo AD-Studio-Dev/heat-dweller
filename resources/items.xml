@@ -112,7 +112,7 @@
     bob_speed="2.0"
     bob_height="3"
     damage="10"
-    firerate="-2.5"
+    firerate="-0.55"
 />
 
 <item 
@@ -147,14 +147,14 @@
 <item 
     id="10"
     name="Burnt Compass"
-    description="Reveals and opens secret rooms on the map!"
+    description="Reveals secret rooms on the map!"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
     image="resources/gfx/items/collectibles/collectibles_010_burntcompass.png"
     bob_speed="1.8"
     bob_height="4"
-    effect="Reveals the layout of the current room and opens any hidden doors."
+    effect="Marks the Secret Room on the minimap and makes its painting glow."
 />
 
 <item 
@@ -452,7 +452,7 @@
     shop_price="10"
     bob_speed="2.1"
     bob_height="3"
-    firerate="0.8"
+    firerate="0.35"
 />
 
 <item 
