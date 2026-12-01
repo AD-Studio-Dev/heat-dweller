@@ -211,6 +211,19 @@ local REMOTE_REST = { -- hand offset from Matthew's centre and resting tilt, per
   up = { x = -20, y = 6, angle = -0.3 },
 }
 
+-- Stella's hair is a separate sheet laid over her head: six 48x48 frames in a row, drawn
+-- at 2x around the centre of the head cell. Frame order: down, down blink, right, right
+-- blink, up, up blink (left is the right frame mirrored, like the head itself).
+local STELLA_HAIR_PATH = 'resources/gfx/characters/costumes/stella_hair.png'
+local STELLA_HAIR_CELL, STELLA_HAIR_FRAMES, STELLA_HAIR_SCALE = 48, 6, 2
+local STELLA_HAIR_BY_HEAD = {
+  head_forward = 1, head_forward_blink = 2,
+  head_right = 3, head_right_blink = 4,
+  head_back = 5, head_back_blink = 6,
+  -- Front-facing poses with no hair frame of their own.
+  pickup_head = 1, hurt_head = 1, death_head = 1,
+}
+
 function Renderer.new(atlas)
   LilSnake.load()
   local renderer = setmetatable({ atlas = atlas }, Renderer)
@@ -237,6 +250,16 @@ function Renderer.new(atlas)
   renderer.sweatImage:setFilter('nearest', 'nearest')
   renderer.fireSweatImage = loadOptionalImage(FIRE_SWEAT_PATH)
   renderer.stickySweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_sticky.png')
+  renderer.homingSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_homing.png')
+  renderer.stellaHairImage = loadOptionalImage(STELLA_HAIR_PATH)
+  renderer.stellaHairQuads = {}
+  if renderer.stellaHairImage then
+    for frame = 1, STELLA_HAIR_FRAMES do
+      renderer.stellaHairQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * STELLA_HAIR_CELL, 0, STELLA_HAIR_CELL, STELLA_HAIR_CELL,
+        renderer.stellaHairImage:getDimensions())
+    end
+  end
   renderer.minimapImage = loadOptionalImage(MINIMAP_PATH)
   renderer.minimapQuads = {}
   if renderer.minimapImage then
@@ -1874,21 +1897,78 @@ function Renderer:loadChargeBars()
   if ok then
     self.chargeEmptyFive = emptyFive
   end
+
+  -- Where the bar art sits inside its cell, so the drawn 6+ pip bar lines up with it.
+  local measured, box = pcall(function()
+    local sheet = love.image.newImageData(path)
+    local cellX, cellY = (18 % 8) * CHARGE_CELL, math.floor(18 / 8) * CHARGE_CELL
+    local left, top, right, bottom = CHARGE_CELL, CHARGE_CELL, -1, -1
+    for row = 0, CHARGE_CELL - 1 do
+      for column = 0, CHARGE_CELL - 1 do
+        local _, _, _, a = sheet:getPixel(cellX + column, cellY + row)
+        if a > 0 then
+          left, top = math.min(left, column), math.min(top, row)
+          right, bottom = math.max(right, column), math.max(bottom, row)
+        end
+      end
+    end
+    if right < left then
+      return nil
+    end
+    return { x = left, y = top, width = right - left + 1, height = bottom - top + 1 }
+  end)
+  if measured and type(box) == 'table' then
+    self.chargeBox = box
+  end
+end
+
+-- chargebarhud.png stops at 5 segments, so longer room bars are drawn in whole art pixels:
+-- `segments` stacked pips, filled from the bottom.
+function Renderer:drawPipBar(segments, charge, x, y)
+  local box = self.chargeBox or { x = 11, y = 7, width = 10, height = 18 }
+  -- outline (2) + one divider between pips
+  local pip = math.max(2, math.floor((box.height - 2 - (segments - 1)) / segments))
+  local height = segments * pip + (segments - 1) + 2
+  local width = math.max(4, math.min(box.width, 12))
+  local left = box.x + math.floor((box.width - width) / 2)
+  local top = box.y + math.floor((box.height - height) / 2)
+  local function block(column, row, blockWidth, blockHeight)
+    love.graphics.rectangle('fill', x + column * CHARGE_SCALE, y + row * CHARGE_SCALE,
+      blockWidth * CHARGE_SCALE, blockHeight * CHARGE_SCALE)
+  end
+  love.graphics.setColor(0.05, 0.035, 0.03, HUD_ALPHA)
+  block(left, top, width, height)
+  for index = 1, segments do
+    local row = top + height - 1 - index * pip - (index - 1)
+    if index <= charge then
+      love.graphics.setColor(0.36, 0.82, 0.3, HUD_ALPHA)
+    else
+      love.graphics.setColor(0.21, 0.19, 0.2, HUD_ALPHA)
+    end
+    block(left + 1, row, width - 2, pip)
+  end
+  love.graphics.setColor(1, 1, 1, HUD_ALPHA)
 end
 
 -- Draws the bar for `item` with its cell's top-left at (x, y), at 2x (64 px tall).
---  * Room-style cooldowns (1 - 5): the pre-segmented bar for (max, charge).
+--  * Room cooldowns: the pre-segmented bar for (max, charge); 6 and up are drawn as pips.
 --  * Timed cooldowns: empty bar (0/1) with the full bar (1/1) clipped in from the bottom.
 function Renderer:drawChargeBar(item, remaining, x, y)
-  if not self.chargeImage then
-    return
-  end
   local cooldown = item.cooldown or 0
   if cooldown <= 0 then
     return
   end
   love.graphics.setColor(1, 1, 1, HUD_ALPHA)
-  local isTimed = item.timedCooldown ~= nil or cooldown < 1 or cooldown > 5
+  local isTimed = item.timedCooldown ~= nil
+  local segments = math.max(1, math.floor(cooldown + 0.5))
+  local charge = math.max(0, math.min(segments, segments - math.ceil(remaining - 1e-6)))
+  if not isTimed and segments > 5 then
+    self:drawPipBar(segments, charge, x, y)
+    return
+  end
+  if not self.chargeImage then
+    return
+  end
   if isTimed then
     love.graphics.draw(self.chargeImage, self.chargeQuads[0], x, y, 0, CHARGE_SCALE, CHARGE_SCALE)
     local progress = math.max(0, math.min(1, (cooldown - remaining) / cooldown))
@@ -1902,8 +1982,6 @@ function Renderer:drawChargeBar(item, remaining, x, y)
     return
   end
 
-  local segments = math.floor(cooldown + 0.5)
-  local charge = math.max(0, math.min(segments, segments - math.ceil(remaining - 1e-6)))
   if segments == 5 then
     if charge == 0 then
       if self.chargeEmptyFive then
@@ -1948,8 +2026,16 @@ function Renderer:drawActiveItem(item, cooldownRemaining)
 
   love.graphics.setFont(self.smallFont)
   love.graphics.setColor(0.98, 0.82, 0.56, HUD_ALPHA)
+  local status = 'READY'
+  if remaining > 0 then
+    if item.timedCooldown then
+      status = string.format('%.1fs', remaining)
+    else -- rooms charged so far
+      status = string.format('%d/%d', math.max(0, cooldown - math.ceil(remaining - 1e-6)), cooldown)
+    end
+  end
   love.graphics.printf(
-    remaining > 0 and string.format('%.1fs', remaining) or 'READY',
+    status,
     x - 5,
     y + iconSize + 5,
     iconSize + 10,
@@ -2216,6 +2302,15 @@ function Renderer:drawPlayer(player, camera)
   if costumable then
     self:drawCostumeOverlays(player, headFrame, headX, headY, headScaleX, scale)
   end
+  if not skyForm and self.atlas.imagePath
+      and string.find(self.atlas.imagePath, 'stella', 1, true) then
+    local head = self.atlas:getFrame(headFrame)
+    if head then
+      local _, _, cellWidth, cellHeight = head.quad:getViewport()
+      self:drawStellaHair(headFrame, drawX + spriteSize / 2,
+        headY + cellHeight * scale / 2, headScaleX < 0)
+    end
+  end
 
   local pickupItem = player.pickupItem
   if pickupItem and pickupItem.image and not legacy then
@@ -2361,6 +2456,13 @@ end
 function Renderer:drawSweatProjectile(projectile, camera)
   local image = projectile.fire and self.fireSweatImage or self.sweatImage
   love.graphics.setColor(1, 1, 1, 1)
+  if projectile.homing then -- Unlit Candle: purple, over the normal and fire art
+    if self.homingSweatImage then
+      image = self.homingSweatImage
+    else
+      love.graphics.setColor(0.72, 0.38, 1, 1)
+    end
+  end
   if projectile.sticky then
     if self.stickySweatImage then
       image = self.stickySweatImage
@@ -2395,6 +2497,18 @@ function Renderer:drawSweatSplash(splash, camera)
     self.sweatSplashImage:getHeight() / 2
   )
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- (centerX, centerY) is the middle of the head cell on screen.
+function Renderer:drawStellaHair(headFrame, centerX, centerY, mirrored)
+  local frame = STELLA_HAIR_BY_HEAD[headFrame]
+  if not frame or not self.stellaHairImage then
+    return
+  end
+  love.graphics.draw(self.stellaHairImage, self.stellaHairQuads[frame],
+    snap(centerX), snap(centerY), 0,
+    mirrored and -STELLA_HAIR_SCALE or STELLA_HAIR_SCALE, STELLA_HAIR_SCALE,
+    STELLA_HAIR_CELL / 2, STELLA_HAIR_CELL / 2)
 end
 
 -- Draws every active costume sheet with the SAME frame (and therefore the same

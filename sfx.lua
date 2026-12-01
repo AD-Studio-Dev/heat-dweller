@@ -12,6 +12,8 @@ local FILES = {
   dollar_pickup = { 'dollar_pickup' },
   flame_place = { 'flame_place' },
   flame_explode = { 'flame_explode' },
+  oven_mitts_hiss = { 'moms_oven_mitts_hiss' },
+  mr_buh_pop = { 'mr_buh_pop' },
   fart = { 'fart', 'fart_2', 'fart_3', 'fart_4', 'fart_5' },
 }
 

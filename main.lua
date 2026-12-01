@@ -132,7 +132,8 @@ local screenShakeEnabled = true
 local openingCutscene
 local cutsceneFallbackTimer = 0
 local cutsceneFallbackDuration = 3
-local profile = { runsStarted = 0, bossesDefeated = 0, itemCounts = {} }
+local profile = { runsStarted = 0, bossesDefeated = 0, itemCounts = {},
+  unlocked_oven_mitts = false }
 local spiderSpawnTimer
 local bossIntroTimer
 local bossIntroType
@@ -232,6 +233,7 @@ View.Pickups = require('pickups') -- Dollars / Flames / Screwdrivers and Flame b
 View.flames = require('flame_bombs').new() -- E key; replaces the bomb manager from pickups.lua
 View.fx = require('item_effects').new() -- Lollipop, Hand Mirror, Can of Beans, Caramel Apple
 View.Sfx = require('sfx') -- optional sound effects (missing files are skipped)
+View.FlyArt = require('fly_art') -- the 32x16 enemy fly frames
 View.SecretRooms = require('secret_rooms') -- burnable wall paintings and Secret Rooms
 View.secrets = View.SecretRooms.new()
 View.shopBuys = 0 -- items bought in the current floor's Shop while holding the Credit Card
@@ -239,7 +241,14 @@ View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cl
 
 -- A View field, not a local: main.lua is at Lua's 200-locals limit. Item ids used below.
 View.ITEM = { BURNT_COMPASS = 10, LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
-  SPICY_CHIP = 32, FACE_CREAM = 34 }
+  SPICY_CHIP = 32, FACE_CREAM = 34, OVEN_MITTS = 38, MR_BUH = 39, UNLIT_CANDLE = 40 }
+
+-- Rebuilds which items pools may not offer. Mom's Oven Mitts is held back completely
+-- until profile.unlocked_oven_mitts is set (debug giving/spawning by id still works).
+function View.refreshItemLocks()
+  items.lockedNames = View.Progression.lockedItemNames(profile, View.achievements)
+  items.hardLocked = { [View.ITEM.OVEN_MITTS] = not profile.unlocked_oven_mitts or nil }
+end
 
 function View.owns(itemId)
   return items ~= nil and (items.inventory[itemId] or 0) > 0
@@ -270,8 +279,12 @@ function View.settleCreditCard()
   end
 end
 
--- Called whenever a (non-boss or boss) room is cleared. Face Cream: half a heart per 4.
+-- Called whenever a (non-boss or boss) room is cleared: charges a room-charged active
+-- item, and Face Cream heals half a heart per 4 rooms.
 function View.onRoomCleared()
+  if items then
+    items:chargeRoom()
+  end
   if View.owns(View.ITEM.FACE_CREAM) and player then
     View.roomsClearedForCream = (View.roomsClearedForCream or 0) + 1
     if View.roomsClearedForCream >= 4 then
@@ -647,6 +660,7 @@ local function loadProfile()
     end
   end
   View.Progression.restore(profile, savedProfile)
+  profile.unlocked_oven_mitts = savedProfile.unlocked_oven_mitts == true
   audioMusicVolume = math.max(0, math.min(1, tonumber(savedProfile.musicVolume) or audioMusicVolume))
   audioSfxVolume = math.max(0, math.min(1, tonumber(savedProfile.sfxVolume) or audioSfxVolume))
   screenShakeEnabled = savedProfile.screenShakeEnabled ~= false
@@ -726,7 +740,7 @@ end
 
 local function initializeItems()
   items = Items.new()
-  items.lockedNames = View.Progression.lockedItemNames(profile, View.achievements)
+  View.refreshItemLocks()
   items.pickupSound = registerSfxSource(items.pickupSound)
   items.onAcquired = function(definition)
     local entry
@@ -1048,6 +1062,7 @@ local function resetPlayer()
           local shot = SweatProjectile.new(x, y, dirX, dirY)
           if shot then
             shot.fire = fireShots -- fire-themed art, see renderer.lua
+            shot.homing = View.owns(View.ITEM.UNLIT_CANDLE) or nil -- purple, curves
             shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
             shot.aimX, shot.aimY = dirX, dirY -- fire shots burn paintings they head into
             sweatProjectiles[#sweatProjectiles + 1] = shot
@@ -1211,7 +1226,17 @@ local function recordWin(finished)
     finished = finished,
   }, View.runUnlocks)
   View.Progression.applyCharacters(profile, View.achievements, characters)
-  items.lockedNames = View.Progression.lockedItemNames(profile, View.achievements)
+  if world.floorIndex == View.Progression.ATTIC and selectedCharacter
+      and selectedCharacter.name == 'Matthew' and not profile.unlocked_oven_mitts then
+    profile.unlocked_oven_mitts = true
+    if not finished and player then -- the run goes on, so say so on screen
+      items.statNotifications[#items.statNotifications + 1] = {
+        x = player.x, y = player.y - 96, text = "Mom's Oven Mitts unlocked!",
+        positive = true, timer = 1.1, delay = 0,
+      }
+    end
+  end
+  View.refreshItemLocks()
   return awarded, saveProfile()
 end
 
@@ -1511,6 +1536,7 @@ local function initializeMenu()
   Atlas:load()
   Fly.load()
   AggressiveFly.load()
+  View.FlyArt.load()
   Breathless.load()
   Aimless.load()
   Linked.load()
@@ -1961,7 +1987,7 @@ continueRun = function()
     items.heldActive = items.definitions[snapshot.heldActiveItem]
     assert(items.heldActive and items.heldActive.type == 'active',
       'Save refers to unknown active item id ' .. tostring(snapshot.heldActiveItem))
-    items.cooldownRemaining = math.max(0, snapshot.activeItemCooldown or 0)
+    items.cooldownRemaining = items.normalizeCharge(items.heldActive, snapshot.activeItemCooldown)
   end
   player.temporaryPlatform = snapshot.player.temporaryPlatform
   for _, entry in ipairs(snapshot.activeItems or {}) do
@@ -2113,6 +2139,7 @@ end
 local function updateSweatCombat(dt, targets)
   local walls = currentRoom and currentRoom.layout.walls or {}
   View.fx:snapshotSticky(sweatProjectiles)
+  View.fx:steerHoming(sweatProjectiles, targets, dt)
   View.secrets:snapshotShots(sweatProjectiles)
   SweatProjectile.updateAll(
     sweatProjectiles,
@@ -2123,6 +2150,7 @@ local function updateSweatCombat(dt, targets)
     world,
     player:getDamage()
   )
+  View.fx:finishHoming(dt)
   View.fx:resolveSticky(sweatProjectiles, targets)
   View.secrets:resolveShots(currentRoom, world)
 end
@@ -2844,9 +2872,9 @@ function love.update(dt)
     for _, spawn in ipairs(View.big_broach:update(dt * View.fx:timeScale(View.big_broach), player, world.solidObstacles)) do
       if #enemies < 14 then
         if spawn.type == 'aggressivefly' then
-          table.insert(enemies, AggressiveFly:new(spawn.x, spawn.y))
+          table.insert(enemies, View.FlyArt.register(AggressiveFly:new(spawn.x, spawn.y), true))
         else
-          table.insert(enemies, Fly:new(spawn.x, spawn.y))
+          table.insert(enemies, View.FlyArt.register(Fly:new(spawn.x, spawn.y)))
         end
       end
     end
@@ -3046,9 +3074,42 @@ local function damageRoom(amount, centerX, centerY, radius, fractionOfHealth)
   end
 end
 
+-- Every list of enemy shots in the room. Acid and Stuffing shots are managed here; other
+-- enemy and boss modules are checked for a shot list under one of these field names.
+View.SHOT_LIST_FIELDS = { 'projectiles', 'tears', 'shots', 'bullets' }
+
+function View.enemyShotLists()
+  local lists, listed = { acidProjectiles }, { [acidProjectiles] = true }
+  local function addFrom(owner)
+    if not owner then
+      return
+    end
+    for _, field in ipairs(View.SHOT_LIST_FIELDS) do
+      local list = owner[field]
+      if type(list) == 'table' and not listed[list] then
+        listed[list] = true
+        lists[#lists + 1] = list
+      end
+    end
+  end
+  addFrom(stuffing)
+  addFrom(crawler)
+  addFrom(lilSnake)
+  addFrom(geometric)
+  addFrom(babyWidow)
+  addFrom(View.sogface)
+  addFrom(View.big_broach)
+  for _, enemy in ipairs(enemies) do
+    addFrom(enemy)
+  end
+  return lists
+end
+
 function View.fxContext()
   return {
     player = player,
+    hasBuh = View.owns(View.ITEM.MR_BUH),
+    enemyShots = View.enemyShotLists,
     targets = getLivingRoomTargets,
     damage = damageTarget,
     bounds = {
@@ -3057,6 +3118,51 @@ function View.fxContext()
     },
     pushOut = function(entity) View.pushOutOfSolids(entity, world.solidObstacles) end,
   }
+end
+
+-- The pool the current room's pedestals come from.
+function View.roomItemPool()
+  if currentRoom.shop then
+    return 'shop'
+  elseif currentRoom.cultistDeal then
+    return 'cultistdeal'
+  elseif currentRoom.secret then
+    return 'secret'
+  elseif currentRoom.itemRoom then
+    return 'treasure'
+  end
+  return 'floor_reward' -- boss rewards and anything lying in an ordinary room
+end
+
+-- Mom's Oven Mitts: every collectible pedestal in the room (floor items, including a
+-- swapped-out active, plus unbought shop and Cultist Deal offers) becomes a new item
+-- from the room's pool. Returns false if there was nothing to reroll.
+function View.rerollPedestals()
+  if not currentRoom then
+    return false
+  end
+  local pool = View.roomItemPool()
+  local count = 0
+  local function reroll(pedestal)
+    pedestal.definition = items:getPoolItem(pool)
+    View.fx:steamPuff(pedestal.x, pedestal.baseY)
+    count = count + 1
+  end
+  for _, pedestal in ipairs(items.active) do
+    reroll(pedestal)
+    -- A brand-new item: full charge, and it can't be grabbed from underfoot.
+    pedestal.charge, pedestal.dropped, pedestal.grace = nil, nil, nil
+    pedestal.needsExit = true
+  end
+  for _, offer in ipairs(shopOffers or {}) do
+    if not offer.purchased then
+      reroll(offer)
+    end
+  end
+  if cultistOffer and not cultistOffer.purchased then
+    reroll(cultistOffer)
+  end
+  return count > 0
 end
 
 function activateHeldItem()
@@ -3105,6 +3211,12 @@ function activateHeldItem()
       player.stats.health = 10
     end
     successful = true
+  elseif definition.activeAction == 'oven_mitts' then
+    successful = View.rerollPedestals()
+    if not successful then -- nothing to reroll: the charge is kept
+      View.Sfx.play('oven_mitts_hiss')
+      View.fx:steamPuff(player.x, player.y - 20)
+    end
   elseif definition.activeAction == 'duality' then
     successful = items:rerollPassiveInventory(player, player.x, player.y)
   elseif definition.activeAction == 'snowman' then
@@ -3297,10 +3409,12 @@ local function captureGameplayPauseFrame()
   drawActiveEffects(world.camera)
   drawSpecialRoomContents()
   for _, enemy in ipairs(enemies) do
-    if enemy.kind == 'fly' or enemy.selfDrawn then
-      enemy:draw(world.camera)
-    else
-      renderer:drawEnemy(enemy, world.camera)
+    if not View.FlyArt.draw(enemy, world.camera) then
+      if enemy.kind == 'fly' or enemy.selfDrawn then
+        enemy:draw(world.camera)
+      else
+        renderer:drawEnemy(enemy, world.camera)
+      end
     end
   end
   for _, projectile in ipairs(acidProjectiles) do
@@ -3331,7 +3445,7 @@ local function captureGameplayPauseFrame()
   if View.big_broach then
     View.big_broach:draw(world.camera)
   end
-  View.fx:drawUnder(world.camera, renderer)
+  View.fx:drawUnder(world.camera, renderer, player)
   renderer:drawPlayer(player, world.camera)
   View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
   View.drawRemoteLayer(world.camera)
@@ -3372,10 +3486,12 @@ function drawGameplayScene(shakeX, shakeY)
   drawActiveEffects(world.camera)
   drawSpecialRoomContents()
   for _, enemy in ipairs(enemies) do
-    if enemy.kind == 'fly' or enemy.selfDrawn then
-      enemy:draw(world.camera)
-    else
-      renderer:drawEnemy(enemy, world.camera)
+    if not View.FlyArt.draw(enemy, world.camera) then
+      if enemy.kind == 'fly' or enemy.selfDrawn then
+        enemy:draw(world.camera)
+      else
+        renderer:drawEnemy(enemy, world.camera)
+      end
     end
   end
   for _, projectile in ipairs(acidProjectiles) do
@@ -3406,7 +3522,7 @@ function drawGameplayScene(shakeX, shakeY)
   if View.big_broach then
     View.big_broach:draw(world.camera)
   end
-  View.fx:drawUnder(world.camera, renderer)
+  View.fx:drawUnder(world.camera, renderer, player)
   renderer:drawPlayer(player, world.camera)
   View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
   View.drawRemoteLayer(world.camera)
@@ -4635,9 +4751,9 @@ function spawnRoomEnemies(room)
     elseif definition.type == 'spider' then
       enemy = Spider.new(definition)
     elseif definition.type == 'aggressivefly' then
-      enemy = AggressiveFly:new(definition.x, definition.y)
+      enemy = View.FlyArt.register(AggressiveFly:new(definition.x, definition.y), true)
     elseif definition.type == 'fly' then
-      enemy = Fly:new(definition.x, definition.y)
+      enemy = View.FlyArt.register(Fly:new(definition.x, definition.y))
     elseif definition.type == 'centipede' then
       enemy = Centipede.new(definition)
     elseif definition.type == 'stationaryangel' then
@@ -4733,7 +4849,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     end, View.addFloorPickup)
   end
   if currentRoom.itemRoom and not currentRoom.rewardSpawned and not suppressRoomReward then
-    currentRoom.rewardSpawned = items:spawnFloorReward(world.width / 2, world.height / 2)
+    currentRoom.rewardSpawned = items:spawnTreasure(world.width / 2, world.height / 2)
   end
   spiderSpawnTimer = 0
   bossDefeated = currentRoom.cleared and currentRoom.boss or false

@@ -1,5 +1,6 @@
 -- Item effects that need their own state: Lollipop spin, Hand Mirror clone, Can of Beans
--- farts, Caramel Apple slow, and the poison / slow / launch statuses they use.
+-- farts, Caramel Apple slow, Spoiled Ice Cream flies, Mr. Buh, Unlit Candle homing, the
+-- Oven Mitts steam puff, and the poison / slow / launch statuses they use.
 -- main.lua owns one instance (View.fx). Nothing here knows about specific enemy types: a
 -- target is any table with x, y, alive (and optionally width, health, maxHealth).
 local Sfx = require('sfx')
@@ -22,10 +23,25 @@ local MIRROR_MUZZLE_FORWARD = 11 -- px the clone's shots start ahead of it, in t
 local STICKY_SLOW_TIME, STICKY_SLOW_FACTOR = 3, 0.5
 
 -- Spoiled Ice Cream: 3-4 friendly flies that orbit Matthew, then home in on enemies.
-local FLY_PATH = 'resources/gfx/effects/friendly_fly.png' -- 128x64: 4x2 grid, 6 frames of 32x32
-local FLY_CELL, FLY_FRAMES, FLY_COLUMNS, FLY_SCALE, FLY_FPS = 32, 6, 4, 2, 14
+local FLY_PATH = 'resources/gfx/effects/friendly_fly.png' -- 64x16: two 32x16 wing frames
+local FLY_CELL_WIDTH, FLY_CELL_HEIGHT, FLY_FRAMES, FLY_SCALE, FLY_FPS = 32, 16, 2, 2, 14
 local FLY_MAX, FLY_LIFETIME, FLY_ORBIT_RADIUS, FLY_ORBIT_SPEED = 8, 14, 64, 3
 local FLY_SIGHT, FLY_SPEED, FLY_TURN, FLY_DAMAGE_MULTIPLIER = 460, 420, 9, 2
+
+-- Mr. Buh: a blocker familiar that trails Matthew.
+local BUH_PATH = 'resources/gfx/effects/mr_buh.png' -- 512x32: frames 1-8 front, 9-16 back
+local BUH_CELL, BUH_FRAMES, BUH_SCALE, BUH_FPS = 32, 16, 2, 10
+local BUH_TRAIL, BUH_LIFT, BUH_FOLLOW = 54, 10, 6 -- px behind, px up, how quickly he catches up
+local BUH_BOB_HEIGHT, BUH_BOB_SPEED = 4, 3.2
+local BUH_BLOCK_RADIUS, BUH_SHOT_RADIUS = 24, 8 -- the second is for shots without a radius
+local BUH_HITS, BUH_REGROW_TIME, BUH_SMALL_SCALE = 3, 6, 0.2
+local BUH_BLAST_RADIUS, BUH_KNOCK_SPEED, BUH_KNOCK_TIME = 60, 600, 0.2
+local BUH_RING_TIME = 0.3
+
+-- Unlit Candle: sweat curves toward the nearest enemy.
+local HOMING_RANGE, HOMING_TURN = 340, 5 -- px, radians per second
+
+local STEAM_TIME = 0.7
 
 local FACING = { left = { -1, 0 }, right = { 1, 0 }, up = { 0, -1 }, down = { 0, 1 } }
 
@@ -46,6 +62,10 @@ function ItemEffects.new()
     stickySnapshot = {},
     flies = {},
     bursts = {},
+    buh = nil,
+    rings = {},
+    puffs = {},
+    homingSnapshot = {},
   }, ItemEffects)
 end
 
@@ -55,6 +75,12 @@ function ItemEffects:clearRoom()
   self.clouds = {}
   self.lollipop = nil
   self.stickySnapshot = {}
+  self.homingSnapshot = {}
+  self.rings = {}
+  self.puffs = {}
+  if self.buh then
+    self.buh.snap = true -- reappears beside Matthew; blocks taken and size carry over
+  end
 end -- (friendly flies follow Matthew from room to room)
 
 function ItemEffects:clear()
@@ -65,6 +91,10 @@ function ItemEffects:clear()
   self.stickySnapshot = {}
   self.flies = {}
   self.bursts = {}
+  self.buh = nil
+  self.rings = {}
+  self.puffs = {}
+  self.homingSnapshot = {}
 end
 
 local function statusOf(self, target)
@@ -390,12 +420,223 @@ local function updateFlies(self, dt, ctx)
 end
 
 ----------------------------------------------------------------------
+-- Mr. Buh
+----------------------------------------------------------------------
+
+local function buhHome(player)
+  local direction = FACING[player.facing or 'down'] or FACING.down
+  return player.x - direction[1] * BUH_TRAIL, player.y - direction[2] * BUH_TRAIL - BUH_LIFT
+end
+
+function ItemEffects:buhScale()
+  local buh = self.buh
+  if not buh or not buh.regrow then
+    return BUH_SCALE
+  end
+  return BUH_SMALL_SCALE + (BUH_SCALE - BUH_SMALL_SCALE) * math.min(1, buh.regrow / BUH_REGROW_TIME)
+end
+
+local function buhDrawY(buh)
+  return buh.y + math.sin(buh.time * BUH_BOB_SPEED) * BUH_BOB_HEIGHT
+end
+
+-- Calls visit(list, index, shot) for every live enemy shot, last first (safe to remove).
+local function eachEnemyShot(lists, visit)
+  for _, list in ipairs(lists) do
+    for index = #list, 1, -1 do
+      local shot = list[index]
+      if type(shot) == 'table' and type(shot.x) == 'number' and type(shot.y) == 'number'
+          and shot.alive ~= false then
+        visit(list, index, shot)
+      end
+    end
+  end
+end
+
+local function destroyShot(list, index, shot)
+  shot.alive = false
+  table.remove(list, index)
+end
+
+-- Third block: a bang that shoves nearby enemies away and wipes nearby shots.
+function ItemEffects:popBuh(ctx, x, y)
+  local buh = self.buh
+  buh.hits = 0
+  buh.regrow = 0
+  self.rings[#self.rings + 1] = { x = x, y = y, time = 0 }
+  Sfx.play('mr_buh_pop', 0.95, 1.05)
+  eachEnemyShot(ctx.enemyShots(), function(list, index, shot)
+    if (shot.x - x) ^ 2 + (shot.y - y) ^ 2 <= BUH_BLAST_RADIUS * BUH_BLAST_RADIUS then
+      destroyShot(list, index, shot)
+    end
+  end)
+  for _, target in ipairs(ctx.targets()) do
+    if target.alive then
+      local dx, dy = target.x - x, target.y - y
+      local reach = BUH_BLAST_RADIUS + halfSize(target)
+      local distance = math.sqrt(dx * dx + dy * dy)
+      if distance <= reach then
+        if distance < 1 then
+          dx, dy, distance = 0, -1, 1
+        end
+        self:launch(target, dx / distance, dy / distance, BUH_KNOCK_SPEED, BUH_KNOCK_TIME)
+      end
+    end
+  end
+end
+
+local function updateBuh(self, dt, ctx)
+  if not ctx.hasBuh then
+    self.buh = nil
+    return
+  end
+  local player = ctx.player
+  local homeX, homeY = buhHome(player)
+  if not self.buh then
+    self.buh = { x = homeX, y = homeY, time = 0, hits = 0 }
+  end
+  local buh = self.buh
+  buh.time = buh.time + dt
+  if buh.snap then
+    buh.snap = nil
+    buh.x, buh.y = homeX, homeY
+  else
+    local blend = 1 - math.exp(-BUH_FOLLOW * dt)
+    buh.x = buh.x + (homeX - buh.x) * blend
+    buh.y = buh.y + (homeY - buh.y) * blend
+  end
+  clampToBounds(buh, ctx.bounds)
+  buh.facingUp = player.facing == 'up'
+
+  if buh.regrow then -- re-inflating: too floppy to block anything
+    buh.regrow = buh.regrow + dt
+    if buh.regrow >= BUH_REGROW_TIME then
+      buh.regrow = nil
+    end
+    return
+  end
+  if not ctx.enemyShots then
+    return
+  end
+  local x, y = buh.x, buhDrawY(buh)
+  local popped = false
+  eachEnemyShot(ctx.enemyShots(), function(list, index, shot)
+    if popped then
+      return
+    end
+    local reach = BUH_BLOCK_RADIUS + (tonumber(shot.radius) or BUH_SHOT_RADIUS)
+    if (shot.x - x) ^ 2 + (shot.y - y) ^ 2 <= reach * reach then
+      destroyShot(list, index, shot)
+      buh.hits = buh.hits + 1
+      buh.flash = 0.15
+      popped = buh.hits >= BUH_HITS
+    end
+  end)
+  if buh.flash then
+    buh.flash = buh.flash - dt
+    if buh.flash <= 0 then
+      buh.flash = nil
+    end
+  end
+  if popped then
+    buh.flash = nil
+    self:popBuh(ctx, x, y)
+  end
+end
+
+----------------------------------------------------------------------
+-- Unlit Candle homing
+----------------------------------------------------------------------
+
+-- Sweat movement lives in sweat_projectile.lua, so homing doesn't depend on how that
+-- module stores velocity. Around its update, steerHoming() shifts each shot by the
+-- difference between the curved step and the module's own straight step, so the module's
+-- hit tests run on the curved position. finishHoming() measures the module's step again.
+function ItemEffects:steerHoming(projectiles, targets, dt)
+  local snapshot = {}
+  for _, shot in ipairs(projectiles) do
+    if shot.homing then
+      local shiftX, shiftY = 0, 0
+      local state = shot.homingState
+      if state and state.stepX and dt > 0 then
+        local best, bestDistance
+        for _, target in ipairs(targets) do
+          if target.alive then
+            local distance = (target.x - shot.x) ^ 2 + (target.y - shot.y) ^ 2
+            if distance <= HOMING_RANGE * HOMING_RANGE
+                and (not bestDistance or distance < bestDistance) then
+              best, bestDistance = target, distance
+            end
+          end
+        end
+        local straight = math.atan2(state.stepY, state.stepX)
+        if best then
+          local wanted = math.atan2(best.y - shot.y, best.x - shot.x)
+          local difference = (wanted - (straight + state.turned) + math.pi) % (math.pi * 2) - math.pi
+          local limit = HOMING_TURN * dt
+          state.turned = state.turned + math.max(-limit, math.min(limit, difference))
+        end
+        local speed = math.sqrt(state.stepX ^ 2 + state.stepY ^ 2) -- px per second
+        local heading = straight + state.turned
+        shiftX = (math.cos(heading) * speed - state.stepX) * dt
+        shiftY = (math.sin(heading) * speed - state.stepY) * dt
+        shot.x, shot.y = shot.x + shiftX, shot.y + shiftY
+        if shot.aimX then -- the direction secret_rooms.lua reads for fire shots
+          shot.aimX, shot.aimY = math.cos(heading), math.sin(heading)
+        end
+      end
+      snapshot[#snapshot + 1] = { shot = shot, x = shot.x, y = shot.y }
+    end
+  end
+  self.homingSnapshot = snapshot
+end
+
+function ItemEffects:finishHoming(dt)
+  if dt > 0 then
+    for _, entry in ipairs(self.homingSnapshot) do
+      local shot = entry.shot
+      local stepX, stepY = (shot.x - entry.x) / dt, (shot.y - entry.y) / dt
+      if stepX * stepX + stepY * stepY > 1 then
+        local state = shot.homingState
+        if not state then
+          state = { turned = 0, baseAngle = shot.angle or 0 }
+          shot.homingState = state
+        end
+        state.stepX, state.stepY = stepX, stepY
+        shot.angle = state.baseAngle + state.turned -- point the sprite along the curve
+      end
+    end
+  end
+  self.homingSnapshot = {}
+end
+
+----------------------------------------------------------------------
+-- Mom's Oven Mitts
+----------------------------------------------------------------------
+
+function ItemEffects:steamPuff(x, y)
+  self.puffs[#self.puffs + 1] = { x = x, y = y, time = 0 }
+end
+
+local function age(list, dt, lifetime)
+  for index = #list, 1, -1 do
+    list[index].time = list[index].time + dt
+    if list[index].time >= lifetime then
+      table.remove(list, index)
+    end
+  end
+end
+
+----------------------------------------------------------------------
 -- Update
 ----------------------------------------------------------------------
 
 -- ctx: player, targets() -> list, damage(target, n), bounds{left,right,top,bottom},
--- pushOut(entity) (optional).
+-- pushOut(entity) (optional), hasBuh, enemyShots() -> list of enemy shot lists.
 function ItemEffects:update(dt, ctx)
+  updateBuh(self, dt, ctx)
+  age(self.rings, dt, BUH_RING_TIME)
+  age(self.puffs, dt, STEAM_TIME)
   if self.lollipop then updateLollipop(self, dt, ctx) end
   if self.mirror then updateMirror(self, dt, ctx) end
   if #self.flies > 0 or #self.bursts > 0 then updateFlies(self, dt, ctx) end
@@ -484,14 +725,62 @@ function ItemEffects:loadFlyImage()
     local width, height = self.flyImage:getDimensions()
     for frame = 1, FLY_FRAMES do
       self.flyQuads[frame] = love.graphics.newQuad(
-        ((frame - 1) % FLY_COLUMNS) * FLY_CELL, math.floor((frame - 1) / FLY_COLUMNS) * FLY_CELL,
-        FLY_CELL, FLY_CELL, width, height)
+        (frame - 1) * FLY_CELL_WIDTH, 0, FLY_CELL_WIDTH, FLY_CELL_HEIGHT, width, height)
     end
   end
 end
 
--- Under the player: the mirror clone and the fart clouds.
-function ItemEffects:drawUnder(camera, renderer)
+function ItemEffects:loadBuhImage()
+  if self.buhLoaded then
+    return
+  end
+  self.buhLoaded = true
+  if love.filesystem.getInfo(BUH_PATH) then
+    self.buhImage = love.graphics.newImage(BUH_PATH)
+    self.buhImage:setFilter('nearest', 'nearest')
+    self.buhQuads = {}
+    local width, height = self.buhImage:getDimensions()
+    for frame = 1, BUH_FRAMES do
+      self.buhQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * BUH_CELL, 0, BUH_CELL, BUH_CELL, width, height)
+    end
+  end
+end
+
+-- Frames 1-8 face the camera (also used sideways), frames 9-16 face away.
+function ItemEffects:buhFrame()
+  local buh = self.buh
+  local half = BUH_FRAMES / 2
+  return (buh.facingUp and half or 0) + 1 + math.floor(buh.time * BUH_FPS) % half
+end
+
+-- He is drawn under Matthew while farther from the camera than him, over him otherwise.
+function ItemEffects:drawBuh(camera, player, inFront)
+  local buh = self.buh
+  if not buh or (buh.y > player.y) ~= inFront then
+    return
+  end
+  self:loadBuhImage()
+  local x, y = math.floor(buh.x - camera.x), math.floor(buhDrawY(buh) - camera.y)
+  local scale = self:buhScale() -- fractional only while he re-inflates
+  love.graphics.setColor(0, 0, 0, 0.25)
+  love.graphics.ellipse('fill', x, math.floor(buh.y - camera.y) + 30, 9 * scale, 3 * scale)
+  love.graphics.setColor(1, buh.flash and 0.55 or 1, buh.flash and 0.55 or 1, 1)
+  if self.buhImage then
+    local image, quad = self.buhImage, self.buhQuads[self:buhFrame()]
+    -- pixelgrid.lua rounds scales to whole numbers; the inflation needs the real value.
+    local pixelGrid = package.loaded.pixelgrid
+    local draw = buh.regrow and type(pixelGrid) == 'table' and pixelGrid.raw
+      and pixelGrid.raw.draw or love.graphics.draw
+    draw(image, quad, x, y, 0, scale, scale, BUH_CELL / 2, BUH_CELL / 2)
+  else
+    love.graphics.circle('fill', x, y, 12 * scale)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Under the player: the mirror clone, the fart clouds and (when behind him) Mr. Buh.
+function ItemEffects:drawUnder(camera, renderer, player)
   self:loadImages()
   if self.fartImage then
     for _, cloud in ipairs(self.clouds) do
@@ -510,12 +799,36 @@ function ItemEffects:drawUnder(camera, renderer)
     mirror.proxy.ghostAlpha = (remaining < 1 and math.floor(remaining * 10) % 2 == 0) and 0.2 or 0.5
     renderer:drawPlayer(mirror.proxy, camera)
   end
+  if player then
+    self:drawBuh(camera, player, false)
+  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
 -- Over everything: poison / slow marks and the spinning Lollipop.
 function ItemEffects:drawOver(camera, player, lollipopImage)
   local time = love.timer.getTime()
+  self:drawBuh(camera, player, true)
+  for _, ring in ipairs(self.rings) do -- Mr. Buh's air blast
+    local progress = ring.time / BUH_RING_TIME
+    local x, y = math.floor(ring.x - camera.x), math.floor(ring.y - camera.y)
+    love.graphics.setColor(1, 1, 1, (1 - progress) * 0.9)
+    love.graphics.setLineWidth(4)
+    love.graphics.circle('line', x, y, 10 + (BUH_BLAST_RADIUS - 10) * progress)
+    love.graphics.setLineWidth(1)
+    love.graphics.setColor(1, 1, 1, (1 - progress) * 0.25)
+    love.graphics.circle('fill', x, y, 10 + (BUH_BLAST_RADIUS - 10) * progress)
+  end
+  for _, puff in ipairs(self.puffs) do -- steam: three rising, widening blobs
+    local progress = puff.time / STEAM_TIME
+    love.graphics.setColor(0.93, 0.94, 0.96, (1 - progress) * 0.75)
+    for index = -1, 1 do
+      love.graphics.circle('fill',
+        math.floor(puff.x - camera.x + index * (10 + 16 * progress)),
+        math.floor(puff.y - camera.y - 12 - 34 * progress - (index == 0 and 10 or 0)),
+        6 + 7 * progress)
+    end
+  end
   for target, entry in pairs(self.status) do
     if target.alive then
       local x = math.floor(target.x - camera.x)
@@ -535,12 +848,13 @@ function ItemEffects:drawOver(camera, player, lollipopImage)
   for _, fly in ipairs(self.flies) do
     local x, y = math.floor(fly.x - camera.x), math.floor(fly.y - camera.y)
     love.graphics.setColor(0, 0, 0, 0.25)
-    love.graphics.ellipse('fill', x, y + 22, 14, 5)
+    love.graphics.ellipse('fill', x, y + 20, 14, 5)
     love.graphics.setColor(1, 1, 1, (FLY_LIFETIME - fly.age) < 1.5 and 0.6 or 1)
     if self.flyImage then
       local frame = 1 + math.floor(fly.frameTime * FLY_FPS) % FLY_FRAMES
       love.graphics.draw(self.flyImage, self.flyQuads[frame], x, y, 0,
-        fly.facingLeft and -FLY_SCALE or FLY_SCALE, FLY_SCALE, FLY_CELL / 2, FLY_CELL / 2)
+        fly.facingLeft and -FLY_SCALE or FLY_SCALE, FLY_SCALE,
+        FLY_CELL_WIDTH / 2, FLY_CELL_HEIGHT / 2)
     else
       love.graphics.circle('fill', x, y, 8)
     end

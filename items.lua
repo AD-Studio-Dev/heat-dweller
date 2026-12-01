@@ -17,6 +17,7 @@ local activeActions = {
   lollipop = true,
   hand_mirror = true,
   ice_cream = true,
+  oven_mitts = true,
 }
 -- A dropped active item can't be picked up again for this long, and not until
 -- the player has stepped off it (so standing still never swaps back and forth).
@@ -150,6 +151,9 @@ local function parseItemDefinitions(xml)
       if type(item.cooldown) ~= 'number' or item.cooldown < 0 then
         error('Active item ' .. item.id .. ' must define a non-negative cooldown.')
       end
+      if not item.timedCooldown then
+        item.cooldown = math.ceil(item.cooldown) -- rooms are counted in whole numbers
+      end
     end
     if next(item.effects) == nil then
       item.effects = nil
@@ -179,6 +183,8 @@ function Items.new()
     cooldownRemaining = 0,
     statNotifications = {},
     seen = {}, -- item ids that have spawned or been picked up this run: one appearance each
+    -- ids kept out of every pool until unlocked (set by main.lua), even as a last resort
+    hardLocked = {},
   }, Items)
   self.notificationFont = love.graphics.newFont('resources/font/smallfont.ttf', 18)
   self.pickupSound = love.audio.newSource('resources/sfx/find_item.wav', 'static')
@@ -228,15 +234,32 @@ function Items:isLocked(definition)
   return self.lockedNames ~= nil and self.lockedNames[definition.name:lower()] == true
 end
 
+function Items:getPoolItemIds(pool)
+  if pool ~= 'treasure' then
+    return self.pools[pool] or {}
+  end
+  -- The item room (Forgotten Cache) draws from the 'treasure' pool plus 'floor_reward'.
+  local ids, listed = {}, {}
+  for _, name in ipairs({ 'floor_reward', 'treasure' }) do
+    for _, itemId in ipairs(self.pools[name] or {}) do
+      if not listed[itemId] then
+        listed[itemId] = true
+        ids[#ids + 1] = itemId
+      end
+    end
+  end
+  return ids
+end
+
 -- Every collectible appears once per run: ids in self.seen are skipped. Locked items are
 -- skipped too, unless that would leave nothing. Once the whole pool has been seen, the
 -- fallback (Mom's Jam) is handed out instead, as many times as needed.
 function Items:getPoolItem(pool)
-  local poolItems = self.pools[pool] or {}
+  local poolItems = self:getPoolItemIds(pool)
   local available, lockedAvailable = {}, {}
   for _, itemId in ipairs(poolItems) do
     local definition = self.definitions[itemId]
-    if definition.image and not self.seen[itemId] then
+    if definition.image and not self.seen[itemId] and not self.hardLocked[itemId] then
       if self:isLocked(definition) then
         lockedAvailable[#lockedAvailable + 1] = itemId
       else
@@ -299,7 +322,8 @@ function Items:acquire(definition, player, spot)
       self:dropActive(previous, self.cooldownRemaining, dropX, dropY)
     end
     self.heldActive = definition
-    self.cooldownRemaining = spot and spot.charge or 0
+    -- A new active starts fully charged; a swapped one keeps the charge it was left with.
+    self.cooldownRemaining = Items.normalizeCharge(definition, spot and spot.charge or 0)
   elseif player then
     player:applyItem(definition)
     if definition.healfull == 1 then
@@ -345,6 +369,24 @@ function Items:acquire(definition, player, spot)
 
   if self.onAcquired and not (spot and spot.returning) then
     self.onAcquired(definition)
+  end
+end
+
+-- `remaining` is what is left before the item is ready: seconds for timedcooldown items,
+-- whole rooms for cooldown items (older saves may hold fractions of a second).
+function Items.normalizeCharge(definition, remaining)
+  remaining = math.max(0, tonumber(remaining) or 0)
+  if definition.timedCooldown then
+    return remaining
+  end
+  return math.min(definition.cooldown or 0, math.ceil(remaining - 1e-6))
+end
+
+-- A combat room was cleared: the held room-charged active gains one charge.
+function Items:chargeRoom()
+  local held = self.heldActive
+  if held and not held.timedCooldown and self.cooldownRemaining > 0 then
+    self.cooldownRemaining = math.max(0, Items.normalizeCharge(held, self.cooldownRemaining) - 1)
   end
 end
 
@@ -484,13 +526,20 @@ function Items:moveFloorItems(fromRoom, toRoom)
   toRoom.floorItems = nil
 end
 
+function Items:spawnTreasure(x, y)
+  local definition = self:getPoolItem('treasure')
+  return self:spawn(definition.id, x, y)
+end
+
 function Items:spawnFloorReward(x, y)
   local definition = self:getPoolItem('floor_reward')
   return self:spawn(definition.id, x, y)
 end
 
 function Items:update(dt, player, onPickup)
-  self.cooldownRemaining = math.max(0, self.cooldownRemaining - dt)
+  if self.heldActive and self.heldActive.timedCooldown then -- seconds; others charge by rooms
+    self.cooldownRemaining = math.max(0, self.cooldownRemaining - dt)
+  end
   for index = #self.statNotifications, 1, -1 do
     local notification = self.statNotifications[index]
     notification.delay = math.max(0, notification.delay - dt)

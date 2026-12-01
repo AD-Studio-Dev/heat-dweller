@@ -452,7 +452,7 @@
     shop_price="10"
     bob_speed="2.1"
     bob_height="3"
-    firerate="0.35"
+    firerate="0.18"
 />
 
 <item 
@@ -545,6 +545,51 @@
     active_action="ice_cream"
     active_effect="Spawns 3-4 friendly flies that chase down nearby enemies and burst on impact for damage."
     cooldown="2"
+/>
+
+<item 
+    id="38"
+    name="Mom&apos;s Oven Mitts"
+    description="Too hot to handle - toss it back in the oven!"
+    type="Active"
+    quality="4"
+    itempool="treasure,shop,secret"
+    image="resources/gfx/items/collectibles/collectibles_038_ovenmitts.png"
+    shop_price="12"
+    bob_speed="1.8"
+    bob_height="4"
+    active_action="oven_mitts"
+    active_effect="Rerolls every item pedestal in the room into a new item from that room&apos;s pool."
+    cooldown="6"
+/>
+
+<item 
+    id="39"
+    name="Mr. Buh"
+    description="He&apos;s got your back!"
+    type="Passive"
+    quality="2"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_039_mrbuh.png"
+    shop_price="9"
+    bob_speed="2.0"
+    bob_height="4"
+    effect="A floating friend that blocks enemy shots. After 3 blocks he pops, blasting nearby enemies and shots away, then re-inflates."
+/>
+
+<item 
+    id="40"
+    name="Unlit Candle"
+    description="Ignite the dark..."
+    type="Passive"
+    quality="3"
+    itempool="cultistdeal"
+    image="resources/gfx/items/collectibles/collectibles_040_unlitcandle.png"
+    bob_speed="1.8"
+    bob_height="4"
+    flames="1"
+    damage="1.5"
+    effect="Sweat turns purple and homes in on the nearest enemy."
 />
 
 </items>
