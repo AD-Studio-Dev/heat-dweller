@@ -11,7 +11,6 @@ local activeActions = {
   charger = true,
   duality = true,
   snowman = true,
-  cultist_oath = true,
   bread = true,
   mallet = true,
   lollipop = true,

@@ -4,16 +4,19 @@ Fly.__index = Fly
 local Wet = require('wet')
 
 Fly.imagePath = 'resources/gfx/monsters/fly.png'
+-- fly.png is 64x32: a 2x2 grid of 32x16 frames. The top row is this fly's two wing
+-- frames, the bottom row the Aggressive Fly's. Appearing reuses the wings while fading in.
+Fly.FRAME_WIDTH, Fly.FRAME_HEIGHT, Fly.SCALE = 32, 16, 2
 Fly.frames = {
   appear = {
-    { x = 0, y = 0, w = 32, h = 32, duration = 0.1 },
-    { x = 32, y = 0, w = 32, h = 32, duration = 0.1 },
-    { x = 64, y = 0, w = 32, h = 32, duration = 0.1 },
-    { x = 96, y = 0, w = 32, h = 32, duration = 0.1 },
+    { x = 0, y = 0, w = 32, h = 16, duration = 0.1 },
+    { x = 32, y = 0, w = 32, h = 16, duration = 0.1 },
+    { x = 0, y = 0, w = 32, h = 16, duration = 0.1 },
+    { x = 32, y = 0, w = 32, h = 16, duration = 0.1 },
   },
   idle = {
-    { x = 0, y = 32, w = 32, h = 32, duration = 0.035 },
-    { x = 32, y = 32, w = 32, h = 32, duration = 0.035 },
+    { x = 0, y = 0, w = 32, h = 16, duration = 0.035 },
+    { x = 32, y = 0, w = 32, h = 16, duration = 0.035 },
   },
 }
 
@@ -208,19 +211,36 @@ function Fly:update(dt, player, world)
   end
 end
 
+-- Draws one fly frame (shared with the Aggressive Fly). The art faces right; it is
+-- mirrored while the fly moves left, and fades in while appearing.
+function Fly:drawFrame(image, quad, camera)
+  camera = camera or { x = 0, y = 0 }
+  local screenX = math.floor(self.x - camera.x)
+  local screenY = math.floor(self.y - camera.y)
+  if (self.velocityX or 0) < -5 then
+    self.facingLeft = true
+  elseif (self.velocityX or 0) > 5 then
+    self.facingLeft = false
+  end
+  local alpha = 1
+  if self.state == 'appearing' then
+    alpha = math.min(1, 0.25 * (self.animationFrame or 1))
+  end
+  love.graphics.setColor(0, 0, 0, 0.25 * alpha)
+  love.graphics.ellipse('fill', screenX, screenY + 20, 14, 5)
+  love.graphics.setColor(1, 1, 1, alpha)
+  love.graphics.draw(image, quad, screenX, screenY, 0,
+    self.facingLeft and -Fly.SCALE or Fly.SCALE, Fly.SCALE,
+    Fly.FRAME_WIDTH / 2, Fly.FRAME_HEIGHT / 2)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 function Fly:draw(camera)
   if not self.alive then
     return
   end
-
-  camera = camera or { x = 0, y = 0 }
-  local screenX = math.floor(self.x - camera.x)
-  local screenY = math.floor(self.y - camera.y)
-
   local frame = Fly.frames[self.animationName][self.animationFrame]
-  love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.draw(Fly.image, frame.quad, screenX, screenY, 0, 1.25, 1.25, 16, 16)
-  love.graphics.setColor(1, 1, 1, 1)
+  self:drawFrame(Fly.image, frame.quad, camera)
 end
 
 return Fly

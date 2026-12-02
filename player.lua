@@ -131,7 +131,8 @@ end
 
 -- Final per-hit damage: (base + flat bonuses) * multipliers.
 function Player:getDamage()
-  local damage = self.stats.damage
+  -- bonusDamage / bonusSpeed: temporary boosts (Cultist Oath's Floor Rage, cultist.lua)
+  local damage = self.stats.damage + (self.bonusDamage or 0)
   for name, evolution in pairs(Player.EVOLUTIONS) do
     if self.evolutions[name] then
       damage = damage + (evolution.damageBonus or 0)
@@ -143,6 +144,10 @@ function Player:getDamage()
     end
   end
   return damage
+end
+
+function Player:getSpeed()
+  return self.speed + (self.bonusSpeed or 0)
 end
 
 function Player:takeDamage(amount, damageClass, floorType)
@@ -275,8 +280,9 @@ function Player:update(dt, input, world)
   if directionLength > 0 then
     directionX = directionX / directionLength
     directionY = directionY / directionLength
-    targetVx = directionX * self.speed
-    targetVy = directionY * self.speed
+    local speed = self:getSpeed()
+    targetVx = directionX * speed
+    targetVy = directionY * speed
   end
 
   -- Smoothly slide (interpolate) velocity toward target velocity for the drift effect

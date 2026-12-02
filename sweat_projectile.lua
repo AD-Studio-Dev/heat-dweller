@@ -6,6 +6,28 @@ local projectileRadius = 7
 local maxRange = 540
 local splashDuration = 0.13
 
+-- A shot flagged `pierce` keeps flying through targets and hits each one once. Targets
+-- are remembered by `pierceKey` when the caller rebuilds their tables every frame.
+local function alreadyHit(hit, target)
+  return hit ~= nil and hit[target.pierceKey or target] == true
+end
+
+-- Targets with getHitbox() (centre x, centre y, half width, half height) are hit where
+-- their sprite is drawn. Everything else keeps the circle around x, y.
+local function touchesTarget(x, y, target)
+  if type(target.getHitbox) == 'function' then
+    local centerX, centerY, halfWidth, halfHeight = target:getHitbox()
+    local dx = x - math.max(centerX - halfWidth, math.min(x, centerX + halfWidth))
+    local dy = y - math.max(centerY - halfHeight, math.min(y, centerY + halfHeight))
+    return dx * dx + dy * dy <= projectileRadius * projectileRadius
+  end
+  local dx = target.x - x
+  local dy = target.y - y
+  local targetRadius = math.max(target.width or 40, target.height or 40) / 2
+  local hitRadius = targetRadius + projectileRadius
+  return dx * dx + dy * dy <= hitRadius * hitRadius
+end
+
 function SweatProjectile.new(x, y, directionX, directionY)
   local length = math.sqrt(directionX * directionX + directionY * directionY)
   if length == 0 then
@@ -42,19 +64,13 @@ local function hitsWall(x, y, walls, world)
   return false
 end
 
-local function collidingTarget(x, y, targets)
+local function collidingTarget(x, y, targets, hit)
   for _, target in ipairs(targets) do
-    if target.alive then
+    if target.alive and not alreadyHit(hit, target) then
       local passThrough = target.projectilePassThroughWhenInvulnerable
         and target.isInvulnerable and target:isInvulnerable()
-      if not passThrough then
-        local dx = target.x - x
-        local dy = target.y - y
-        local targetRadius = math.max(target.width or 40, target.height or 40) / 2
-        local hitRadius = targetRadius + projectileRadius
-        if dx * dx + dy * dy <= hitRadius * hitRadius then
-          return target
-        end
+      if not passThrough and touchesTarget(x, y, target) then
+        return target
       end
     end
   end
@@ -62,6 +78,31 @@ end
 
 local function spawnSplash(splashes, x, y)
   splashes[#splashes + 1] = { x = x, y = y, elapsed = 0 }
+end
+
+local function strike(projectile, target, damage, defeated)
+  local defeatedTarget
+  if target.takeDamage then
+    defeatedTarget = target:takeDamage(damage)
+  else
+    target.health = math.max(0, target.health - damage)
+    if target.onDamaged then
+      target.onDamaged()
+    end
+    if target.health == 0 then
+      target.alive = false
+      defeatedTarget = true
+    end
+  end
+  if defeatedTarget then
+    defeated[#defeated + 1] = target
+    if target.onDeath then
+      target.onDeath()
+    end
+  else
+    -- Shove the enemy along the shot's direction; smaller enemies fly farther.
+    Knockback.apply(target, projectile.vx, projectile.vy)
+  end
 end
 
 function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, world, damage)
@@ -74,6 +115,9 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
     local stepCount = math.max(1, math.ceil(speed * dt / 5))
     local step = dt / stepCount
     local impactTarget
+    if projectile.spinRate then
+      projectile.spin = (projectile.spin or 0) + projectile.spinRate * dt
+    end
 
     for _ = 1, stepCount do
       local moveX = projectile.vx * step
@@ -82,32 +126,27 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
       projectile.y = projectile.y + moveY
       projectile.distance = projectile.distance + math.sqrt(moveX * moveX + moveY * moveY)
       local hitWall = hitsWall(projectile.x, projectile.y, walls, world)
-      impactTarget = collidingTarget(projectile.x, projectile.y, targets)
+      if projectile.pierce then
+        -- Hit everything touched here for the first time and fly on; only walls stop it.
+        local target = not hitWall
+          and collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets)
+        while target do
+          projectile.hitTargets = projectile.hitTargets or {}
+          projectile.hitTargets[target.pierceKey or target] = true
+          strike(projectile, target, damage, defeated)
+          if projectile.onPierce then
+            projectile.onPierce(target)
+          end
+          spawnSplash(splashes, projectile.x, projectile.y)
+          target = collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets)
+        end
+      else
+        impactTarget = collidingTarget(projectile.x, projectile.y, targets)
+      end
 
       if hitWall or impactTarget then
         if impactTarget and not hitWall then
-          local defeatedTarget
-          if impactTarget.takeDamage then
-            defeatedTarget = impactTarget:takeDamage(damage)
-          else
-            impactTarget.health = math.max(0, impactTarget.health - damage)
-            if impactTarget.onDamaged then
-              impactTarget.onDamaged()
-            end
-            if impactTarget.health == 0 then
-              impactTarget.alive = false
-              defeatedTarget = true
-            end
-          end
-          if defeatedTarget then
-            defeated[#defeated + 1] = impactTarget
-            if impactTarget.onDeath then
-              impactTarget.onDeath()
-            end
-          else
-            -- Shove the enemy along the shot's direction; smaller enemies fly farther.
-            Knockback.apply(impactTarget, projectile.vx, projectile.vy)
-          end
+          strike(projectile, impactTarget, damage, defeated)
         end
         spawnSplash(splashes, projectile.x, projectile.y)
         break

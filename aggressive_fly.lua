@@ -10,13 +10,10 @@ local AggressiveFly = {}
 AggressiveFly.__index = AggressiveFly
 setmetatable(AggressiveFly, { __index = Fly }) -- everything not overridden comes from Fly
 
--- Sprite sheet: 128 x 64, 32 x 32 cells. Change SHEET_PATH if your file is named differently.
-local SHEET_PATH = 'resources/gfx/monsters/aggressivefly.png'
-local SHEET_W, SHEET_H = 128, 64
-local CELL = 32
-local FRAME_COUNT = 6 -- 4 on the top row, 2 on the bottom
+-- Uses the bottom row of fly.png (see fly.lua): two 32x16 wing frames.
+local FRAME_COUNT = 2
+local ROW_Y = 16
 local FPS = 14
-local SPRITE_SCALE = 2
 
 local image
 local quads = {}
@@ -25,12 +22,12 @@ function AggressiveFly.load()
   if image then
     return
   end
-  image = love.graphics.newImage(SHEET_PATH)
-  image:setFilter('nearest', 'nearest')
-  for index = 0, FRAME_COUNT - 1 do
-    quads[index + 1] = love.graphics.newQuad(
-      (index % 4) * CELL, math.floor(index / 4) * CELL, CELL, CELL, SHEET_W, SHEET_H
-    )
+  Fly.load()
+  image = Fly.image
+  local imageWidth, imageHeight = image:getDimensions()
+  for index = 1, FRAME_COUNT do
+    quads[index] = love.graphics.newQuad((index - 1) * Fly.FRAME_WIDTH, ROW_Y,
+      Fly.FRAME_WIDTH, Fly.FRAME_HEIGHT, imageWidth, imageHeight)
   end
 end
 
@@ -69,14 +66,8 @@ function AggressiveFly:draw(camera)
   if not self.alive then
     return
   end
-  camera = camera or { x = 0, y = 0 }
   local frame = math.floor(self.animationTime * FPS) % FRAME_COUNT + 1
-  love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.draw(
-    image, quads[frame],
-    math.floor(self.x - camera.x), math.floor(self.y - camera.y),
-    0, SPRITE_SCALE, SPRITE_SCALE, CELL / 2, CELL / 2
-  )
+  self:drawFrame(image, quads[frame], camera)
 end
 
 return AggressiveFly

@@ -74,4 +74,51 @@ function Sfx.play(name, lowPitch, highPitch)
   return true
 end
 
+-- Ambient loops: one shared source each, so they never stack. They aren't registered
+-- with the volume slider (that would override their own level); setLoop() applies it.
+local LOOPS = {
+  fly_buzz = { path = FOLDER .. 'fly_buzz.wav', volume = 0.14 },
+}
+local loops = {}
+
+local function loopSource(name)
+  local loop = loops[name]
+  if loop == nil then
+    loop = false -- missing or unreadable: tried once only
+    local spec = LOOPS[name]
+    if spec and love.filesystem.getInfo(spec.path) then
+      local ok, source = pcall(love.audio.newSource, spec.path, 'static')
+      if ok and source then
+        source:setLooping(true)
+        loop = { source = source, volume = spec.volume, playing = false }
+      else
+        print('Could not load ' .. spec.path .. ': ' .. tostring(source))
+      end
+    end
+    loops[name] = loop
+  end
+  return loop or nil
+end
+
+-- Call every frame: plays the loop while `active`, stops it otherwise.
+-- `sfxVolume` is the player's SFX volume setting (0-1).
+function Sfx.setLoop(name, active, sfxVolume)
+  local loop = loopSource(name)
+  if not loop then
+    return false
+  end
+  if active then
+    loop.source:setVolume(loop.volume * (sfxVolume or 1))
+    -- isPlaying() restarts it if something else paused or stopped all audio
+    if not loop.playing or not loop.source:isPlaying() then
+      loop.source:play()
+      loop.playing = true
+    end
+  elseif loop.playing then
+    loop.source:stop()
+    loop.playing = false
+  end
+  return true
+end
+
 return Sfx

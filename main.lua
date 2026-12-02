@@ -55,7 +55,7 @@ local FLOOR_PALETTES = {
   bedroom = { base = { 0.19, 0.13, 0.22 }, tile = { 0.27, 0.18, 0.3 } },
   attic = { base = { 0.2, 0.16, 0.11 }, tile = { 0.29, 0.23, 0.15 } },
   roof = { base = { 0.13, 0.19, 0.25 }, tile = { 0.18, 0.27, 0.35 } },
-  sky = { base = { 0.13, 0.24, 0.32 }, tile = { 0.19, 0.34, 0.43 } },
+  sky = { base = { 0.784, 0.886, 0.980 }, tile = { 0.863, 0.933, 1.0 } }, -- #c8e2fa / #dceeff
 }
 local saveRun
 local continueRun
@@ -165,6 +165,7 @@ local debugBosses = {
   { name = 'The Stuffing', type = 'stuffing', floorIndex = 4 },
   { name = 'Sogface', type = 'sogface', floorIndex = 1 },
   { name = 'Big Broach', type = 'big_broach', floorIndex = 3 },
+  { name = 'Malice', type = 'malice', floorIndex = 5 },
 }
 local characters = {
   {
@@ -233,7 +234,10 @@ View.Pickups = require('pickups') -- Dollars / Flames / Screwdrivers and Flame b
 View.flames = require('flame_bombs').new() -- E key; replaces the bomb manager from pickups.lua
 View.fx = require('item_effects').new() -- Lollipop, Hand Mirror, Can of Beans, Caramel Apple
 View.Sfx = require('sfx') -- optional sound effects (missing files are skipped)
-View.FlyArt = require('fly_art') -- the 32x16 enemy fly frames
+View.Outdoors = require('outdoors') -- Roof / Sky: brick floor, wind, open-air walls
+View.Cultist = require('cultist') -- Cultist Deal chance and Cultist Oath
+View.cult = View.Cultist.new()
+View.Attic = require('attic_enemies') -- Malice, her shadow minions and Dread
 View.SecretRooms = require('secret_rooms') -- burnable wall paintings and Secret Rooms
 View.secrets = View.SecretRooms.new()
 View.shopBuys = 0 -- items bought in the current floor's Shop while holding the Credit Card
@@ -241,7 +245,8 @@ View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cl
 
 -- A View field, not a local: main.lua is at Lua's 200-locals limit. Item ids used below.
 View.ITEM = { BURNT_COMPASS = 10, LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
-  SPICY_CHIP = 32, FACE_CREAM = 34, OVEN_MITTS = 38, MR_BUH = 39, UNLIT_CANDLE = 40 }
+  SPICY_CHIP = 32, FACE_CREAM = 34, OVEN_MITTS = 38, MR_BUH = 39, UNLIT_CANDLE = 40,
+  SCYTHE = 20 }
 
 -- Rebuilds which items pools may not offer. Mom's Oven Mitts is held back completely
 -- until profile.unlocked_oven_mitts is set (debug giving/spawning by id still works).
@@ -414,6 +419,8 @@ local function loadTileAssets()
     end
   end
 
+  floorTileImages.roof = View.Outdoors.makeBrickImage() or floorTileImages.roof -- #7a4942 bricks
+
   cloudImage = nil
   if love.filesystem.getInfo(CLOUD_IMAGE_PATH) then
     cloudImage = love.graphics.newImage(CLOUD_IMAGE_PATH)
@@ -546,6 +553,32 @@ local function registerSfxSource(source)
   return source
 end
 
+-- Holding Tab expands the minimap (and only while playing).
+function View.tabHeld()
+  return love.keyboard.isDown('tab') == true and gameState == 'playing'
+end
+
+-- One shared buzz while any enemy fly is alive in the room being played.
+View.FLY_KINDS = { fly = true, aggressivefly = true, aggressive_fly = true }
+
+function View.updateFlyBuzz()
+  local buzzing = false
+  if gameState == 'playing' then
+    for _, enemy in ipairs(enemies or {}) do
+      if enemy.alive and View.FLY_KINDS[enemy.kind] then
+        buzzing = true
+        break
+      end
+    end
+  end
+  View.Sfx.setLoop('fly_buzz', buzzing, audioSfxVolume)
+end
+
+function View.updateFrameExtras()
+  if player then View.cult:sync(player) end
+  View.updateFlyBuzz()
+end
+
 local function hardStopMusicSources()
   local sources = {
     menuMusic,
@@ -583,6 +616,28 @@ local function restoreBossMusicVolumes()
   if bossLoopMusic then bossLoopMusic:setVolume(audioMusicVolume) end
 end
 
+-- This floor's Cultist Deal chance (0-1): live until the boss room's roll, then fixed.
+function View.dealChance()
+  for _, room in ipairs(rooms or {}) do
+    if room.boss and room.dealChance then
+      return room.dealChance
+    end
+  end
+  return View.cult:chance(View.owns)
+end
+
+function View.rollCultistDeal(bossRoom)
+  if not bossRoom.boss then
+    return false
+  end
+  if bossRoom.dealChance == nil then
+    if player then View.cult:sync(player) end
+    bossRoom.dealChance = View.cult:chance(View.owns)
+    bossRoom.dealGranted = love.math.random() < bossRoom.dealChance
+  end
+  return bossRoom.dealGranted
+end
+
 local function unlockBossRoom()
   if not currentRoom then
     return
@@ -592,8 +647,11 @@ local function unlockBossRoom()
   View.onRoomCleared()
   doorsLocked = false
 
-  -- The Cultist Deal appears only now that the boss is beaten.
-  local dealRoom, dealDirection = Rooms.spawnCultistDeal(rooms, currentRoom)
+  -- The Cultist Deal can only appear now that the boss is beaten. Rolled once per floor.
+  local dealRoom, dealDirection
+  if View.rollCultistDeal(currentRoom) then
+    dealRoom, dealDirection = Rooms.spawnCultistDeal(rooms, currentRoom)
+  end
   if dealRoom and not currentRoom.dealUnlocked then
     seenRooms[dealRoom.id] = true -- puts its cross on the minimap
     renderer:playDoorAppear(currentRoom.id, dealDirection)
@@ -666,15 +724,30 @@ local function loadProfile()
   screenShakeEnabled = savedProfile.screenShakeEnabled ~= false
 end
 
+-- The Sky floor's angel costumes: same frame layout as each character's own sheet.
+-- Matthew falls back to his old angel sprite if the new file is missing.
+View.ANGEL_SHEETS = { -- a View field: main.lua is at Lua's local-variable limit
+  Matthew = { 'resources/gfx/characters/costumes/matthew_angel.png',
+    'resources/gfx/characters/character_001_matthew-angel.png' },
+  Stella = { 'resources/gfx/characters/costumes/stella_angel.png' },
+}
+
 local function updatePlayerSpriteForFloor()
-  if not renderer or not selectedCharacter or selectedCharacter.name ~= 'Matthew' then
+  local angelPaths = selectedCharacter and View.ANGEL_SHEETS[selectedCharacter.name]
+  if not renderer or not angelPaths then
     return
   end
 
   local standardPath = selectedCharacter.spriteSheetPath or 'resources/gfx/characters/characters_001_matthew.png'
-  local activePath = world and world.floorType == 'sky'
-      and 'resources/gfx/characters/character_001_matthew-angel.png'
-      or standardPath
+  local activePath = standardPath
+  if world and world.floorType == 'sky' then
+    for _, path in ipairs(angelPaths) do
+      if love.filesystem.getInfo(path) then
+        activePath = path
+        break
+      end
+    end
+  end
 
   if love.filesystem.getInfo(activePath) then
     renderer:setCharacter(activePath)
@@ -1064,6 +1137,14 @@ local function resetPlayer()
             shot.fire = fireShots -- fire-themed art, see renderer.lua
             shot.homing = View.owns(View.ITEM.UNLIT_CANDLE) or nil -- purple, curves
             shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
+            shot.blood = View.cult.rage or nil -- Cultist Oath's Floor Rage
+            if View.owns(View.ITEM.SCYTHE) then -- spinning, piercing (sweat_projectile.lua)
+              shot.scythe, shot.pierce = true, true
+              shot.spin, shot.spinRate = 0, 14
+              if shot.sticky then
+                shot.onPierce = function(target) View.fx:applySlow(target) end
+              end
+            end
             shot.aimX, shot.aimY = dirX, dirY -- fire shots burn paintings they head into
             sweatProjectiles[#sweatProjectiles + 1] = shot
           end
@@ -1091,6 +1172,7 @@ local function resetPlayer()
   player.getDamage = function(self, ...)
     return baseGetDamage(self, ...) + (selectedCharacter and selectedCharacter.damageBonus or 0)
   end
+  View.cult:attach(player, View.owns)
   player.onDamaged = function()
     if matthewHurtSounds and #matthewHurtSounds > 0 then
       local hurtSound = matthewHurtSounds[math.random(#matthewHurtSounds)]
@@ -1115,6 +1197,7 @@ local function resetPlayerRunState()
   runSeed = nil
   autosaveTimer = 0
 
+  View.cult = View.Cultist.new()
   resetPlayer()
   View.fx:clear()
   View.secrets:clearEffects()
@@ -1135,6 +1218,7 @@ local function resetPlayerRunState()
   stuffing = nil
   View.sogface = nil
   View.big_broach = nil
+  View.malice = nil
   View.runBosses = nil
   babyWidow = nil
   acidProjectiles = {}
@@ -1217,6 +1301,37 @@ local function itemTotal()
   return total
 end
 
+View.UNLOCK_BANNER_TIME = 5
+
+-- Beating the Attic as Matthew unlocks Mom's Oven Mitts, permanently. Saves at once and
+-- shows the banner the first time only. Returns true when it has just been unlocked.
+function View.unlockOvenMitts()
+  if profile.unlocked_oven_mitts or not selectedCharacter or selectedCharacter.name ~= 'Matthew' then
+    return false
+  end
+  profile.unlocked_oven_mitts = true
+  View.refreshItemLocks()
+  saveProfile()
+  local definition = items.definitions[View.ITEM.OVEN_MITTS]
+  View.unlockBanner = {
+    time = 0, duration = View.UNLOCK_BANNER_TIME, heading = 'NEW ITEM UNLOCKED',
+    name = definition and definition.name or "Mom's Oven Mitts",
+    note = 'It can now appear in your runs.',
+    image = definition and definition.image,
+  }
+  return true
+end
+
+function View.updateUnlockBanner(dt)
+  local banner = View.unlockBanner
+  if banner and (gameState == 'playing' or gameState == 'victory') then
+    banner.time = banner.time + dt
+    if banner.time >= banner.duration then
+      View.unlockBanner = nil
+    end
+  end
+end
+
 -- Counts an Attic / Roof / Sky win and applies everything it unlocks.
 local function recordWin(finished)
   local awarded = View.Progression.recordWin(profile, {
@@ -1226,15 +1341,8 @@ local function recordWin(finished)
     finished = finished,
   }, View.runUnlocks)
   View.Progression.applyCharacters(profile, View.achievements, characters)
-  if world.floorIndex == View.Progression.ATTIC and selectedCharacter
-      and selectedCharacter.name == 'Matthew' and not profile.unlocked_oven_mitts then
-    profile.unlocked_oven_mitts = true
-    if not finished and player then -- the run goes on, so say so on screen
-      items.statNotifications[#items.statNotifications + 1] = {
-        x = player.x, y = player.y - 96, text = "Mom's Oven Mitts unlocked!",
-        positive = true, timer = 1.1, delay = 0,
-      }
-    end
+  if world.floorIndex == View.Progression.ATTIC then
+    View.unlockOvenMitts() -- normally already done when Malice died
   end
   View.refreshItemLocks()
   return awarded, saveProfile()
@@ -1280,7 +1388,7 @@ local function victorySummary()
       { 'Items', tostring(itemTotal()) },
       { 'Health', string.format('%g / %g', stats.health, stats.maxHealth) },
       { 'Damage', string.format('%.1f', player:getDamage()) },
-      { 'Speed', string.format('%.2f', player.speed / 350) },
+      { 'Speed', string.format('%.2f', player:getSpeed() / 350) },
       { 'Dollars', tostring(stats.dollars) },
       { 'Flames', tostring(stats.flames) },
       { 'Screwdrivers', tostring(stats.screwdrivers) },
@@ -1536,13 +1644,14 @@ local function initializeMenu()
   Atlas:load()
   Fly.load()
   AggressiveFly.load()
-  View.FlyArt.load()
+  View.Attic.load()
   Breathless.load()
   Aimless.load()
   Linked.load()
   ladderImage = love.graphics.newImage('resources/gfx/grid/boss_ladder.png')
   ladderImage:setFilter('nearest', 'nearest')
   renderer = Renderer.new(Atlas)
+  renderer.cultistDealChance = View.dealChance -- HUD stat
   renderer.debugKeysEnabled = DEBUG_KEYS
   menuSwitchSound = createMenuTone(1050, 760, 0.065)
   menuSelectSound = createMenuTone(620, 980, 0.11)
@@ -1641,6 +1750,7 @@ function love.load()
   stuffing = nil
   View.sogface = nil
   View.big_broach = nil
+  View.malice = nil
   babyWidow = nil
   acidProjectiles = {}
   screenShakeTime = 0
@@ -1746,6 +1856,11 @@ local function restoreOffer(snapshot)
   }
 end
 
+function View.packCultist()
+  View.cult:sync(player)
+  return View.cult:pack()
+end
+
 saveRun = function()
   if not currentRoom or not rooms or #rooms == 0 then
     return false, 'There is no active run to save.'
@@ -1846,6 +1961,7 @@ saveRun = function()
     end)(),
     activeItems = activeItems,
     heldActiveItem = items.heldActive and items.heldActive.id or nil,
+    cultist = View.packCultist(),
     activeItemCooldown = items.cooldownRemaining,
     activeFireZones = copySaveData(activeFireZones),
     snowmanArmedTimer = snowmanArmedTimer,
@@ -1866,6 +1982,11 @@ saveRun = function()
       'stateElapsed', 'animationTime', 'facing', 'targetX', 'targetY', 'dashDirX',
       'dashDirY', 'dashSpeed', 'contactCooldown',
     }),
+    malice = saveEntity(View.malice, {
+      'x', 'y', 'health', 'maxHealth', 'alive', 'state', 'stateTimer', 'attack',
+      'animationTime', 'age', 'started', 'targetX', 'targetY',
+    }),
+    shadowMinions = View.Attic.packMinions(enemies),
     lilSnakeTrail = lilSnake and copySaveData(lilSnake.trail) or nil,
     babyWidow = saveEntity(babyWidow, minionFields),
     acidProjectiles = {},
@@ -1957,6 +2078,7 @@ continueRun = function()
   if selectedCharacter.spriteSheetPath then
     renderer:setCharacter(selectedCharacter.spriteSheetPath)
   end
+  updatePlayerSpriteForFloor() -- the Sky's angel costume, now the character is known
   autosaveTimer = 0
 
   initializeItems()
@@ -1964,11 +2086,13 @@ continueRun = function()
   View.remote.hits = math.max(0, tonumber(snapshot.remoteHits) or 0)
   View.remote:refreshEmpowered()
   View.runStart = nil
+  View.cult = View.Cultist.new()
   resetPlayer()
   for stat, value in pairs(snapshot.player.stats or {}) do
     player.stats[stat] = value
   end
   View.Pickups.migrateStats(player.stats)
+  View.cult:restore(snapshot.cultist, player)
   for field, value in pairs(snapshot.player) do
     if field == 'speed' or field == 'facing'
         or field == 'damageInvulnerabilityTimer' then
@@ -1983,7 +2107,11 @@ continueRun = function()
   for _, id in ipairs(snapshot.seenItems or {}) do
     items.seen[id] = true
   end
-  if snapshot.heldActiveItem then
+  local heldDefinition = items.definitions[snapshot.heldActiveItem or false]
+  -- Cultist Oath used to be an active: older saves held it in the active slot. It stays
+  -- in the inventory, which is all a passive needs.
+  if snapshot.heldActiveItem
+      and not (heldDefinition and heldDefinition.id == View.Cultist.ITEM_OATH) then
     items.heldActive = items.definitions[snapshot.heldActiveItem]
     assert(items.heldActive and items.heldActive.type == 'active',
       'Save refers to unknown active item id ' .. tostring(snapshot.heldActiveItem))
@@ -2018,6 +2146,7 @@ continueRun = function()
   restoreEntity(stuffing, snapshot.stuffing)
   restoreEntity(View.sogface, snapshot.sogface)
   restoreEntity(View.big_broach, snapshot.big_broach)
+  restoreEntity(View.malice, snapshot.malice)
   if geometric then
     geometric:restoreRuntimeState()
     geometric.onScreenShake = function(strength)
@@ -2033,8 +2162,14 @@ continueRun = function()
     restoreEntity(babyWidow, snapshot.babyWidow)
   end
   for index, enemySnapshot in ipairs(snapshot.enemies or {}) do
-    restoreEntity(enemies[index], enemySnapshot)
+    local enemy = enemies[index]
+    -- Skip a mismatch (the list shifts as enemies die), so one kind never takes
+    -- another's state.
+    if enemy and (not enemy.kind or not enemySnapshot.kind or enemy.kind == enemySnapshot.kind) then
+      restoreEntity(enemy, enemySnapshot)
+    end
   end
+  View.Attic.restoreMinions(snapshot.shadowMinions, enemies)
   acidProjectiles = {}
   activeFireZones = snapshot.activeFireZones or {}
   snowmanArmedTimer = snapshot.snowmanArmedTimer or 0
@@ -2130,7 +2265,7 @@ continueRun = function()
     end
     startBasementMusic()
   end
-  renderer:updateBossHealth(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach, 0)
+  renderer:updateBossHealth(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice, 0)
   mainMenu.hasSave = true
   mainMenu.message = nil
   return true
@@ -2631,6 +2766,7 @@ function View.updateRunStart(dt)
 end
 
 function love.update(dt)
+  View.updateFrameExtras()
   View.updateMusicDuck(dt)
   -- Every death path ends in gameState 'game_over'; play the death sound once
   -- on the way in (re-armed when a new run starts).
@@ -2651,6 +2787,7 @@ function love.update(dt)
       mainMenu:updateTransition(dt)
     end
   end
+  View.updateUnlockBanner(dt)
   if gameState == 'victory' then
     View.victoryScreen:update(dt)
     return
@@ -2829,6 +2966,9 @@ function love.update(dt)
   if View.sogface then
     foamTargets[#foamTargets + 1] = View.sogface
   end
+  if View.malice and View.malice.alive then
+    foamTargets[#foamTargets + 1] = View.malice
+  end
   if View.big_broach then
     foamTargets[#foamTargets + 1] = View.big_broach
     for _, fly in ipairs(View.big_broach:getFlyTargets()) do
@@ -2872,12 +3012,15 @@ function love.update(dt)
     for _, spawn in ipairs(View.big_broach:update(dt * View.fx:timeScale(View.big_broach), player, world.solidObstacles)) do
       if #enemies < 14 then
         if spawn.type == 'aggressivefly' then
-          table.insert(enemies, View.FlyArt.register(AggressiveFly:new(spawn.x, spawn.y), true))
+          table.insert(enemies, AggressiveFly:new(spawn.x, spawn.y))
         else
-          table.insert(enemies, View.FlyArt.register(Fly:new(spawn.x, spawn.y)))
+          table.insert(enemies, Fly:new(spawn.x, spawn.y))
         end
       end
     end
+  end
+  if View.malice then -- adds the minions she summons to `enemies`
+    View.malice:update(dt * View.fx:timeScale(View.malice), player, world, enemies)
   end
   if babyWidow then
     local spiderCount = babyWidow:update(dt * View.fx:timeScale(babyWidow), player)
@@ -2938,7 +3081,7 @@ function love.update(dt)
   end
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach
+  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss then
     renderer:updateBossHealth(activeBoss, dt)
   else
@@ -3014,6 +3157,19 @@ function love.update(dt)
   end
 end
 
+-- Boss parts may be new tables on every call (`again` is a second call to compare).
+-- Those get a pierceKey, so a piercing shot can't hit the same part every frame.
+function View.addPartTargets(targets, name, parts, again)
+  for index, part in ipairs(parts) do
+    if part.alive ~= false then
+      if again[index] ~= part then
+        part.pierceKey = name .. index
+      end
+      targets[#targets + 1] = part
+    end
+  end
+end
+
 local function getLivingRoomTargets()
   local targets = {}
   for _, enemy in ipairs(enemies) do
@@ -3022,17 +3178,15 @@ local function getLivingRoomTargets()
   if crawler and crawler.alive then targets[#targets + 1] = crawler end
   if lilSnake and lilSnake.alive then targets[#targets + 1] = lilSnake end
   if geometric then
-    for _, target in ipairs(geometric:getTargets()) do
-      targets[#targets + 1] = target
-    end
+    View.addPartTargets(targets, 'geometric', geometric:getTargets(), geometric:getTargets())
   end
   if stuffing and stuffing.alive then targets[#targets + 1] = stuffing end
   if View.sogface and View.sogface.alive then targets[#targets + 1] = View.sogface end
+  if View.malice and View.malice.alive then targets[#targets + 1] = View.malice end
   if View.big_broach and View.big_broach.alive then
     targets[#targets + 1] = View.big_broach
-    for _, fly in ipairs(View.big_broach:getFlyTargets()) do
-      if fly.alive then targets[#targets + 1] = fly end
-    end
+    View.addPartTargets(targets, 'broachFly', View.big_broach:getFlyTargets(),
+      View.big_broach:getFlyTargets())
   end
   if babyWidow and babyWidow.alive then targets[#targets + 1] = babyWidow end
   return targets
@@ -3099,6 +3253,7 @@ function View.enemyShotLists()
   addFrom(babyWidow)
   addFrom(View.sogface)
   addFrom(View.big_broach)
+  addFrom(View.malice)
   for _, enemy in ipairs(enemies) do
     addFrom(enemy)
   end
@@ -3221,14 +3376,6 @@ function activateHeldItem()
     successful = items:rerollPassiveInventory(player, player.x, player.y)
   elseif definition.activeAction == 'snowman' then
     snowmanArmedTimer = 8
-    successful = true
-  elseif definition.activeAction == 'cultist_oath' then
-    damageRoom(player:getDamage(), 0, 0)
-    player.stats.health = math.max(0, player.stats.health - 20)
-    if player.stats.health <= 0 then
-      gameState = 'game_over'
-      hardStopMusicSources()
-    end
     successful = true
   elseif definition.activeAction == 'bread' then
     if math.random() < 0.5 then
@@ -3409,12 +3556,10 @@ local function captureGameplayPauseFrame()
   drawActiveEffects(world.camera)
   drawSpecialRoomContents()
   for _, enemy in ipairs(enemies) do
-    if not View.FlyArt.draw(enemy, world.camera) then
-      if enemy.kind == 'fly' or enemy.selfDrawn then
-        enemy:draw(world.camera)
-      else
-        renderer:drawEnemy(enemy, world.camera)
-      end
+    if enemy.kind == 'fly' or enemy.selfDrawn then
+      enemy:draw(world.camera)
+    else
+      renderer:drawEnemy(enemy, world.camera)
     end
   end
   for _, projectile in ipairs(acidProjectiles) do
@@ -3445,6 +3590,9 @@ local function captureGameplayPauseFrame()
   if View.big_broach then
     View.big_broach:draw(world.camera)
   end
+  if View.malice then
+    View.malice:draw(world.camera)
+  end
   View.fx:drawUnder(world.camera, renderer, player)
   renderer:drawPlayer(player, world.camera)
   View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
@@ -3455,10 +3603,10 @@ local function captureGameplayPauseFrame()
   renderer:drawHud(player, items, rooms)
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
   renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
-    View.owns(View.ITEM.BURNT_COMPASS))
+    View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach)
+    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
     renderer:drawPickupNotification(pickupNotification, pickupNotificationElapsed, pickupNotificationDuration)
@@ -3486,12 +3634,10 @@ function drawGameplayScene(shakeX, shakeY)
   drawActiveEffects(world.camera)
   drawSpecialRoomContents()
   for _, enemy in ipairs(enemies) do
-    if not View.FlyArt.draw(enemy, world.camera) then
-      if enemy.kind == 'fly' or enemy.selfDrawn then
-        enemy:draw(world.camera)
-      else
-        renderer:drawEnemy(enemy, world.camera)
-      end
+    if enemy.kind == 'fly' or enemy.selfDrawn then
+      enemy:draw(world.camera)
+    else
+      renderer:drawEnemy(enemy, world.camera)
     end
   end
   for _, projectile in ipairs(acidProjectiles) do
@@ -3521,6 +3667,9 @@ function drawGameplayScene(shakeX, shakeY)
   end
   if View.big_broach then
     View.big_broach:draw(world.camera)
+  end
+  if View.malice then
+    View.malice:draw(world.camera)
   end
   View.fx:drawUnder(world.camera, renderer, player)
   renderer:drawPlayer(player, world.camera)
@@ -3558,7 +3707,7 @@ function View.drawRoomSlide()
   renderer:drawHud(player, items, rooms)
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
   renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
-    View.owns(View.ITEM.BURNT_COMPASS))
+    View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -3607,6 +3756,7 @@ View.drawFrame = function()
     View.victoryScreen:draw(
       { title = mainMenu.titleFont, big = renderer.bigFont, small = renderer.smallFont },
       mainMenu.stageBackground)
+    renderer:drawUnlockBanner(View.unlockBanner)
     return
   end
 
@@ -3720,10 +3870,10 @@ View.drawFrame = function()
   renderer:drawHud(player, items, rooms)
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
   renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
-    View.owns(View.ITEM.BURNT_COMPASS))
+    View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach)
+    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
     renderer:drawPickupNotification(
@@ -3732,6 +3882,7 @@ View.drawFrame = function()
       pickupNotificationDuration
     )
   end
+  renderer:drawUnlockBanner(View.unlockBanner)
   if gameState == 'paused' then
     mainMenu:drawPause(input, items)
   elseif gameState == 'item_selector' then
@@ -4167,12 +4318,19 @@ function drawWorld()
   local baseRed = isShop and 0.16 or isCultistDeal and 0.13 or palette.base[1]
   local baseGreen = isShop and 0.22 or isCultistDeal and 0.08 or palette.base[2]
   local baseBlue = isShop and 0.12 or isCultistDeal and 0.16 or palette.base[3]
-  love.graphics.setColor(baseRed, baseGreen, baseBlue)
-  love.graphics.rectangle('fill', 0, 0, world.width, world.height)
-
   local floorType = world.floorType
+  local openAir = View.Outdoors.isOpenAir(floorType) -- no perimeter walls: floor shows to the edge
+  love.graphics.setColor(baseRed, baseGreen, baseBlue)
+  if openAir then
+    love.graphics.rectangle('fill', -View.ROOM_OFFSET_X - 64, -View.ROOM_OFFSET_Y - 64,
+      View.CANVAS_WIDTH + 128, View.CANVAS_HEIGHT + 128)
+  else
+    love.graphics.rectangle('fill', 0, 0, world.width, world.height)
+  end
+
   local animationTime = love.timer.getTime()
   if floorType == 'sky' then
+    View.Outdoors.drawSkyGlow(world, animationTime)
     for index = 1, 8 do
       local cloudX = (index * 183 + animationTime * 12 - camera.x * 0.3) % (world.width + 240) - 120
       local cloudY = 100 + (index * 137) % (world.height - 200)
@@ -4205,8 +4363,9 @@ function drawWorld()
     local imageWidth, imageHeight = floorTileImage:getDimensions()
     local scaleX, scaleY = tileSize / imageWidth, tileSize / imageHeight
     love.graphics.setColor(tint[1], tint[2], tint[3], 1)
-    for y = 0, world.height - 1, tileSize do
-      for x = 0, world.width - 1, tileSize do
+    local reach = openAir and tileSize or 0 -- open air: tiles run on past the room's edge
+    for y = -reach, world.height - 1 + reach, tileSize do
+      for x = -reach, world.width - 1 + reach, tileSize do
         love.graphics.draw(floorTileImage, x, y, 0, scaleX, scaleY)
       end
     end
@@ -4225,6 +4384,9 @@ function drawWorld()
       )
     end
     love.graphics.setColor(1, 1, 1, 1)
+    if floorType == 'roof' then
+      View.Outdoors.drawWind(world, animationTime)
+    end
   else
     for x = 0, world.width, tileSize do
       for y = 0, world.height, tileSize do
@@ -4362,6 +4524,8 @@ function drawWorld()
           love.graphics.rectangle('fill', rafterX, decoration.y, 22, 78)
         end
       elseif style == 'roof_edge' then
+        -- The Roof is open air now: no dark edge strips (the old ones sat on the walls).
+      elseif style == 'roof_edge_old' then
         love.graphics.setColor(0.12, 0.16, 0.21, 0.75)
         love.graphics.rectangle('fill', 0, 0, 26, world.height)
         love.graphics.rectangle('fill', world.width - 26, 0, 26, world.height)
@@ -4431,6 +4595,8 @@ function drawWorld()
       innerHeight = world.height - wall * 2,
       doorLength = View.DOOR_LENGTH,
       roomId = currentRoom.id,
+      floorType = world.floorType, -- Roof and Sky have their own door sheets
+      openAir = View.Outdoors.isOpenAir(world.floorType),
     }
 
     local doors = {}
@@ -4610,6 +4776,9 @@ function startBossDeathSequence(boss)
   end
   bossDefeated = true
   isAudioLocked = false
+  if boss.kind == 'malice' then
+    View.unlockOvenMitts() -- saved now, even before the stairs or Victory Chest
+  end
   profile.bossesDefeated = profile.bossesDefeated + 1
   saveProfile()
   refreshMenuExtras()
@@ -4691,6 +4860,8 @@ function updateBossDeathSequence(dt, boss)
         View.sogface = nil
       elseif View.big_broach == boss then
         View.big_broach = nil
+      elseif View.malice == boss then
+        View.malice = nil
       end
       startFloorMusic()
     end
@@ -4712,7 +4883,7 @@ function areAllRoomEnemiesDefeated()
   end
 
   -- A boss variable stays set while it is alive and during its death sequence.
-  if crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach then
+  if crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice then
     return false
   end
   return not babyWidow or not babyWidow.alive
@@ -4720,7 +4891,7 @@ end
 
 -- True while a boss is alive or still playing its death sequence.
 function bossBattleOngoing()
-  return (crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach) ~= nil
+  return (crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice) ~= nil
 end
 
 local function attachGeometricFeedback(boss)
@@ -4737,6 +4908,7 @@ function spawnRoomEnemies(room)
   stuffing = nil
   View.sogface = nil
   View.big_broach = nil
+  View.malice = nil
   babyWidow = nil
 
   if room.cleared then
@@ -4751,9 +4923,9 @@ function spawnRoomEnemies(room)
     elseif definition.type == 'spider' then
       enemy = Spider.new(definition)
     elseif definition.type == 'aggressivefly' then
-      enemy = View.FlyArt.register(AggressiveFly:new(definition.x, definition.y), true)
+      enemy = AggressiveFly:new(definition.x, definition.y)
     elseif definition.type == 'fly' then
-      enemy = View.FlyArt.register(Fly:new(definition.x, definition.y))
+      enemy = Fly:new(definition.x, definition.y)
     elseif definition.type == 'centipede' then
       enemy = Centipede.new(definition)
     elseif definition.type == 'stationaryangel' then
@@ -4784,6 +4956,10 @@ function spawnRoomEnemies(room)
       View.big_broach.onScreenShake = function(strength)
         triggerScreenShake(strength)
       end
+    elseif definition.type == 'malice' then
+      View.malice = View.Attic.Malice.new(world)
+    elseif definition.type == 'dread' then
+      enemy = View.Attic.Dread.new(definition)
     elseif definition.type == 'breathless' then
       enemy = Breathless.new(definition)
     elseif definition.type == 'panicker' then
@@ -4810,6 +4986,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   View.flames:clear()
   View.fx:clearRoom()
   View.secrets:clearEffects()
+  View.Sfx.setLoop('fly_buzz', false) -- restarts next frame if the new room has flies
   roomIndex = index
   currentRoom = rooms[roomIndex]
   currentRoom.explored = true
@@ -4817,6 +4994,9 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   seenRooms[roomIndex] = true
   for _, connectedId in pairs(currentRoom.connections) do
     seenRooms[connectedId] = true
+  end
+  if View.Outdoors.isOpenAir(world.floorType) and currentRoom.layout then
+    currentRoom.layout.walls = {} -- boxes made before the floor went open-air (old saves)
   end
   roomRewardSpawned = currentRoom.cleared
   doorsLocked = not currentRoom.cleared
@@ -5774,7 +5954,7 @@ function resumeGameAudio()
     end
 
     local bossEncounterActive = currentRoom and currentRoom.boss and not currentRoom.cleared
-    local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss and (crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach))
+    local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss and (crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice))
     if bossBattleActive or gameState == 'boss_intro' then
       if skyMusic then
         skyMusic:stop()
@@ -5804,7 +5984,7 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
     return
   end
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach
+  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
     if bossMusicPhase == 'active_start' then
@@ -5880,6 +6060,7 @@ loadFloor = function(floorIndex)
   bossMusicPhase = nil
   backgroundMusic:stop()
 
+  View.cult:endFloor(player) -- Floor Rage ends and its HP comes back
   world.floorIndex = floorIndex
   world.floorType = nextFloorType
   world.roomType = nextFloorType
@@ -5911,6 +6092,7 @@ loadFloor = function(floorIndex)
   geometric = nil
   View.sogface = nil
   View.big_broach = nil
+  View.malice = nil
   babyWidow = nil
   acidProjectiles = {}
   ladder = nil
@@ -6074,7 +6256,7 @@ function drawSpecialRoomContents()
     end
   end
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach
+  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice
   if activeBoss and activeBoss.deathSequence then
     local progress = 1 - activeBoss.deathSequence.timer / activeBoss.deathSequence.duration
     local radius = 18 + progress * 110

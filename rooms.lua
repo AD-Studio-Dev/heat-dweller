@@ -245,6 +245,12 @@ local function makeLayout(random, floorType)
 
   limitBoxDensity(layout, floorType)
 
+  -- Open air: no cardboard boxes on the Roof or in the Sky. The random draws above still
+  -- happen, so every other roll of a seeded floor is unchanged.
+  if floorType == 'roof' or floorType == 'sky' then
+    layout.walls = {}
+  end
+
   return layout
 end
 
@@ -659,6 +665,31 @@ local function addDecoyPaintings(random, rooms)
   end
 end
 
+-- Dread haunts the Attic on top of a room's usual enemies: each combat room has a chance
+-- of one (never two), and every Attic floor has at least one.
+local DREAD_ROOM_CHANCE = 0.25
+
+local function addDread(random, rooms)
+  local candidates, placed = {}, 0
+  local function place(room)
+    local x, y = randomSpawn(random, room.layout)
+    room.enemies[#room.enemies + 1] = { type = 'dread', x = x, y = y }
+    placed = placed + 1
+  end
+  for _, room in ipairs(rooms) do
+    if room.roomType == 'combat' and not room.cleared and #room.enemies > 0 then
+      if random() < DREAD_ROOM_CHANCE then
+        place(room)
+      else
+        candidates[#candidates + 1] = room
+      end
+    end
+  end
+  if placed == 0 and #candidates > 0 then
+    place(candidates[random(1, #candidates)])
+  end
+end
+
 -- `excludedBosses` (optional set, e.g. { crawler = true }) lists bosses already used earlier
 -- in this run; the boss pool skips them so a boss never repeats within one run.
 function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
@@ -718,6 +749,8 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     bossTypes = { 'geometric', 'big_broach' }
   elseif floorType == 'bedroom' then
     bossTypes = { 'stuffing', 'big_broach' }
+  elseif floorType == 'attic' then
+    bossTypes = { 'malice' }
   else
     bossTypes = { 'geometric' }
   end
@@ -740,6 +773,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     stuffing = 'The Stuffing',
     sogface = 'Sogface Lair',
     big_broach = 'Big Broach Nest',
+    malice = "Malice's Rafters",
   }
   bossRoom.name = bossNames[bossRoom.bossType]
   bossRoom.boss = true
@@ -793,6 +827,9 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   -- Last, so the rest of the floor rolls exactly as it did before for a given seed.
   addSecretRoom(random, rooms, occupied, bossRoom, floorType)
   addDecoyPaintings(random, rooms)
+  if floorType == 'attic' then
+    addDread(random, rooms)
+  end
 
   return rooms
 end

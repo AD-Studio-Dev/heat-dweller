@@ -142,7 +142,7 @@ end
 function ItemEffects:snapshotSticky(projectiles)
   local snapshot = {}
   for _, projectile in ipairs(projectiles) do
-    if projectile.sticky then
+    if projectile.sticky and not projectile.pierce then -- piercing shots slow via onPierce
       snapshot[#snapshot + 1] = { projectile = projectile, x = projectile.x, y = projectile.y }
     end
   end
@@ -561,7 +561,9 @@ function ItemEffects:steerHoming(projectiles, targets, dt)
       if state and state.stepX and dt > 0 then
         local best, bestDistance
         for _, target in ipairs(targets) do
-          if target.alive then
+          -- a piercing shot doesn't circle back to something it has already hit
+          if target.alive
+              and not (shot.hitTargets and shot.hitTargets[target.pierceKey or target]) then
             local distance = (target.x - shot.x) ^ 2 + (target.y - shot.y) ^ 2
             if distance <= HOMING_RANGE * HOMING_RANGE
                 and (not bestDistance or distance < bestDistance) then

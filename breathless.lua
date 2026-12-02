@@ -95,7 +95,7 @@ end
 function Breathless.new(config)
   config = config or {}
   buildQuads()
-  local health = config.health or 10
+  local health = config.health or 15
   local kind = config.kind or 'breathless'
   return setmetatable({
     kind = kind,

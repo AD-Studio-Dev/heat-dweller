@@ -276,15 +276,13 @@
     id="19"
     name="Cultist Oath"
     description="I pledge myself to the cult!"
-    type="Active"
+    type="Passive"
     quality="2"
     itempool="cultistdeal"
     image="resources/gfx/items/collectibles/collectibles_019_cultistoath.png"
     bob_speed="1.7"
     bob_height="4"
-    active_action="cultist_oath"
-    active_effect="Upon using the item, deal mass damage to all monsters in the room, but lose 1 heart of health. If you have less than 1 heart of health, you will have no hearts available (die in one hit) for the rest of the current floor."
-    cooldown="5"
+    effect="The first hit you take on each floor starts a Floor Rage: you drop to 2 hearts (half a heart if lower), sweat blood and gain +2 Damage and +0.20 Speed. Your health returns on the next floor."
 />
 
 <item 
@@ -297,7 +295,8 @@
     image="resources/gfx/items/collectibles/collectibles_020_scythe.png"
     bob_speed="1.9"
     bob_height="3"
-    effect="Split monsters in half. These halves will have half the health of the original enemy and will be 50% slower. This item does not work on bosses or mini-bosses."
+    damage="1.5"
+    effect="Sweat becomes spinning scythes that pierce through enemies."
 />
 
 <item 

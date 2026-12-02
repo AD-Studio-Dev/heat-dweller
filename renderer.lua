@@ -100,6 +100,13 @@ local function buildHeartQuads(image)
   return quads
 end
 local HUD_ALPHA = 0.88
+-- Left-side stat column: whole numbers, see-through, and dropped below the counters.
+local STAT_ALPHA = 0.7
+local STAT_COLUMN_DROP = 32
+
+local function roundStat(value)
+  return math.floor((tonumber(value) or 0) + 0.5)
+end
 
 -- pickuphud.png: 32 x 16, two 16 x 16 frames.
 local PICKUP_HUD_PATH = 'resources/gfx/ui/hud/pickuphud.png'
@@ -134,7 +141,11 @@ local DOOR_SHEET_PATHS = {
   itemroom = 'resources/gfx/grid/doors_004_itemroomdoor.png',
   shoproom = 'resources/gfx/grid/doors_005_shoproomdoor.png',
   cultist = 'resources/gfx/grid/doors_006_cultistdealdoor.png',
+  roof = 'resources/gfx/grid/doors_008_the_roof.png',
+  sky = 'resources/gfx/grid/doors_007_the_sky_door.png',
 }
+-- Regular doors on these floors use their own sheet (boss, shop, item and deal doors don't).
+local DOOR_SHEET_FOR_FLOOR = { roof = 'roof', sky = 'sky' }
 -- Which sheet each kind of door uses (kind comes from main.lua's door list).
 local DOOR_SHEET_FOR_KIND = {
   normal = 'normal', boss = 'boss', deal = 'cultist', shop = 'shoproom', item = 'itemroom',
@@ -251,6 +262,8 @@ function Renderer.new(atlas)
   renderer.fireSweatImage = loadOptionalImage(FIRE_SWEAT_PATH)
   renderer.stickySweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_sticky.png')
   renderer.homingSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_homing.png')
+  renderer.bloodSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_blood_red.png')
+  renderer.scytheImage = loadOptionalImage('resources/gfx/items/collectibles/collectibles_020_scythe.png')
   renderer.stellaHairImage = loadOptionalImage(STELLA_HAIR_PATH)
   renderer.stellaHairQuads = {}
   if renderer.stellaHairImage then
@@ -418,6 +431,7 @@ function Renderer.new(atlas)
     damage = love.graphics.newImage('resources/gfx/ui/hud/damage_stat.png'),
     range = love.graphics.newImage('resources/gfx/ui/hud/range_stat.png'),
     luck = loadOptionalImage('resources/gfx/ui/hud/luck_stat.png'),
+    cultistDeal = loadOptionalImage('resources/gfx/ui/hud/cultist_deal_stat.png'),
   }
   for _, image in pairs(renderer.statImages) do
     image:setFilter('nearest', 'nearest')
@@ -503,7 +517,8 @@ function Renderer:drawBossHealthBarSprite(boss)
   local x = math.floor((love.graphics.getWidth() - drawWidth) / 2)
   local y = math.floor(love.graphics.getHeight() - drawHeight - 28)
 
-  local label = boss.kind == 'big_broach' and 'BIG BROACH'
+  local label = boss.kind == 'malice' and 'MALICE'
+    or boss.kind == 'big_broach' and 'BIG BROACH'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and "LIL' SNAKE"
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
@@ -551,7 +566,8 @@ function Renderer:drawBossHealthBar(boss)
   local x = panelX + nameWidth + 8
   local height = 18
   local y = love.graphics.getHeight() - 56
-  local label = boss.kind == 'big_broach' and 'BIG BROACH'
+  local label = boss.kind == 'malice' and 'MALICE'
+    or boss.kind == 'big_broach' and 'BIG BROACH'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and "LIL' SNAKE"
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
@@ -578,6 +594,15 @@ function Renderer:drawBossHealthBar(boss)
   local portraitX = panelX + width - iconSize
   local portraitY = y + (height - iconSize) / 2
   love.graphics.setColor(1, 1, 1, 1)
+  if boss.kind == 'malice' then -- her portrait is the idle frame of her sheet
+    local image, quad = require('attic_enemies').malicePortrait()
+    if image then
+      local _, _, frameWidth, frameHeight = quad:getViewport()
+      love.graphics.draw(image, quad, math.floor(portraitX), math.floor(portraitY), 0,
+        iconSize / frameHeight, iconSize / frameHeight, (frameHeight - frameWidth) / -2, 0)
+    end
+    return
+  end
   love.graphics.draw(
     portrait,
     math.floor(portraitX),
@@ -1262,7 +1287,10 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
 
   -- Resolve the boss art. Name images exist for every boss except Big Broach.
   local portrait, portraitQuad, nameImage, nameText, subtitle
-  if bossType == 'geometric' then
+  if bossType == 'malice' then
+    portrait, portraitQuad = require('attic_enemies').malicePortrait()
+    nameText = 'MALICE'
+  elseif bossType == 'geometric' then
     portrait, nameImage, nameText = self.geometricPortrait, self.geometricNameImage, 'THE GEOMETRIC'
   elseif bossType == 'big_broach' then
     portrait, nameText = require('big_broach').getPortrait(), 'BIG BONED'
@@ -1524,7 +1552,10 @@ end
 -- opening animation when it goes from locked to unlocked. Returns false when no
 -- sheet is loaded so the caller can fall back to the procedural door.
 local function drawDoorSprite(self, door, frame)
-  local sheet = self.doorSheets[DOOR_SHEET_FOR_KIND[door.kind or 'normal']]
+  local kindSheet = DOOR_SHEET_FOR_KIND[door.kind or 'normal']
+  local floorSheet = kindSheet == 'normal' and DOOR_SHEET_FOR_FLOOR[frame.floorType] or nil
+  local sheet = (floorSheet and self.doorSheets[floorSheet])
+    or self.doorSheets[kindSheet]
     or (door.kind == 'deal' and self.doorSheets.boss) -- until the cultist art is in place
     or self.doorSheets.normal
   if not sheet then
@@ -1649,7 +1680,9 @@ function Renderer:drawRoomFrame(theme, frame, doors)
   local geometries = {}
   for index, side in ipairs(WALL_SIDES) do
     geometries[side] = bandGeometry(frame, side)
-    drawWallBand(theme, geometries[side], side, index)
+    if not frame.openAir then -- the Roof and the Sky have no perimeter walls
+      drawWallBand(theme, geometries[side], side, index)
+    end
   end
 
   -- Mitred corner seams.
@@ -1664,8 +1697,10 @@ function Renderer:drawRoomFrame(theme, frame, doors)
       frame.innerX + frame.innerWidth, frame.innerY + frame.innerHeight,
     },
   }
-  for _, corner in ipairs(corners) do
-    love.graphics.line(corner[1], corner[2], corner[3], corner[4])
+  if not frame.openAir then
+    for _, corner in ipairs(corners) do
+      love.graphics.line(corner[1], corner[2], corner[3], corner[4])
+    end
   end
 
   for _, door in ipairs(doors or {}) do
@@ -1673,7 +1708,7 @@ function Renderer:drawRoomFrame(theme, frame, doors)
   end
 
   -- Optional themed glow (embers, sky light) that gently pulses over the stone.
-  if theme.glow then
+  if theme.glow and not frame.openAir then
     local pulse = 0.75 + 0.25 * math.sin(love.timer.getTime() * 3)
     love.graphics.setColor(theme.glow[1], theme.glow[2], theme.glow[3], theme.glow[4] * pulse)
     for _, side in ipairs(WALL_SIDES) do
@@ -1681,9 +1716,9 @@ function Renderer:drawRoomFrame(theme, frame, doors)
     end
   end
 
-  -- Soft contact shadow the walls throw onto the floor.
+  -- Soft contact shadow the walls throw onto the floor (no walls, no shadow).
   local ix, iy, iw, ih = frame.innerX, frame.innerY, frame.innerWidth, frame.innerHeight
-  for step = 0, 7 do
+  for step = 0, frame.openAir and -1 or 7 do
     local alpha = 0.34 * (1 - step / 8)
     local offset = step * 3
     love.graphics.setColor(0, 0, 0, alpha)
@@ -1797,13 +1832,19 @@ function Renderer:drawHud(player, items)
   -- Stats: a column hugging the left wall, vertically centred. Icon against the
   -- wall edge, value right of it, so the block stays inside the 64 px wall band.
   local stats = {
-    { value = function() return tostring(math.floor(player:getDamage())) end, image = self.statImages.damage },
-    { value = function() return formatSpeed(player.speed) end, image = self.statImages.speed },
-    { value = function() return formatStat(player:getAttackSpeed()) end, image = self.statImages.attackSpeed },
-    { value = function() return tostring(math.max(1, math.floor(112 / 112))) end, image = self.statImages.range },
-    { value = function() return formatStat(player.stats.luck or 0) end, image = self.statImages.luck },
-    { value = function() return tostring(player.stats.defense or 0) end, image = self.statImages.defense },
+    { value = function() return tostring(roundStat(player:getDamage())) end, image = self.statImages.damage },
+    { value = function() return tostring(roundStat(player:getSpeed() / SPEED_SCALE)) end, image = self.statImages.speed },
+    { value = function() return tostring(roundStat(player:getAttackSpeed())) end, image = self.statImages.attackSpeed },
+    { value = function() return tostring(math.max(1, roundStat(112 / 112))) end, image = self.statImages.range },
+    { value = function() return tostring(roundStat(player.stats.luck)) end, image = self.statImages.luck },
+    { value = function() return tostring(roundStat(player.stats.defense)) end, image = self.statImages.defense },
   }
+  if self.cultistDealChance then -- set by main.lua: this floor's chance, 0-1
+    stats[#stats + 1] = {
+      value = function() return roundStat(self.cultistDealChance() * 100) .. '%' end,
+      image = self.statImages.cultistDeal,
+    }
+  end
   -- Icons are drawn at their native 32 x 32 (STAT_ICON_SCALE), never shrunk. Rows
   -- without art (e.g. defense) are left out so the column stays vertically centred.
   local visibleStats = {}
@@ -1814,16 +1855,16 @@ function Renderer:drawHud(player, items)
   end
   local statRowHeight = STAT_ICON_SIZE + 4
   local statX = 4
-  local statY = snap((screenHeight - #visibleStats * statRowHeight) / 2)
+  local statY = snap((screenHeight - #visibleStats * statRowHeight) / 2) + STAT_COLUMN_DROP
   love.graphics.setFont(self.statFont)
   for _, stat in ipairs(visibleStats) do
-    love.graphics.setColor(1, 1, 1, HUD_ALPHA)
+    love.graphics.setColor(1, 1, 1, STAT_ALPHA)
     love.graphics.draw(stat.image, statX, statY, 0, STAT_ICON_SCALE, STAT_ICON_SCALE)
     printShadowed(
       stat.value(),
       snap(statX + STAT_ICON_SIZE + 2),
       snap(statY + (STAT_ICON_SIZE - self.statFont:getHeight()) / 2),
-      HUD_ALPHA
+      STAT_ALPHA
     )
     statY = statY + statRowHeight
   end
@@ -2046,6 +2087,45 @@ function Renderer:drawActiveItem(item, cooldownRemaining)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- A one-off "unlocked" card that drops in from the top and fades out.
+-- banner: { time, duration, heading, name, note, image }
+function Renderer:drawUnlockBanner(banner)
+  if not banner then
+    return
+  end
+  local remaining = banner.duration - banner.time
+  local alpha = math.max(0, math.min(1, banner.time / 0.25, remaining / 0.5))
+  local drop = 1 - math.min(1, banner.time / 0.35)
+  local width, height = 520, 104
+  local x = math.floor((love.graphics.getWidth() - width) / 2)
+  local y = math.floor(150 - 60 * drop * drop)
+
+  love.graphics.setColor(0.07, 0.035, 0.03, 0.95 * alpha)
+  love.graphics.rectangle('fill', x, y, width, height, 6, 6)
+  love.graphics.setColor(0.93, 0.74, 0.33, alpha)
+  love.graphics.setLineWidth(3)
+  love.graphics.rectangle('line', x, y, width, height, 6, 6)
+  love.graphics.setLineWidth(1)
+
+  local textX = x + 20
+  if banner.image then
+    love.graphics.setColor(1, 1, 1, alpha)
+    love.graphics.draw(banner.image, x + 20, y + 20, 0, 2, 2) -- 32 px art at 2x
+    textX = x + 100
+  end
+  local textWidth = x + width - textX - 16
+  love.graphics.setFont(self.smallFont)
+  love.graphics.setColor(0.93, 0.74, 0.33, alpha)
+  love.graphics.printf(banner.heading, textX, y + 12, textWidth, 'center')
+  love.graphics.setFont(self.bigFont)
+  love.graphics.setColor(1, 0.96, 0.88, alpha)
+  love.graphics.printf(banner.name, textX, y + 36, textWidth, 'center')
+  love.graphics.setFont(self.smallFont)
+  love.graphics.setColor(0.82, 0.75, 0.62, alpha)
+  love.graphics.printf(banner.note, textX, y + 76, textWidth, 'center')
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 function Renderer:drawPickupNotification(item, elapsed, duration)
   if not item then
     return
@@ -2109,7 +2189,8 @@ local MINIMAP_FALLBACK_COLORS = {
 
 local function drawMinimapSprite(self, name, x, y, size)
   if self.minimapImage then
-    love.graphics.draw(self.minimapImage, self.minimapQuads[name], x, y, 0, MINIMAP_SCALE, MINIMAP_SCALE)
+    local scale = size / MINIMAP_CELL -- always a whole number: 2 normally, 3 expanded
+    love.graphics.draw(self.minimapImage, self.minimapQuads[name], x, y, 0, scale, scale)
     return
   end
   -- Missing sheet: plain squares (a smaller one for a room's icon).
@@ -2187,11 +2268,75 @@ function Renderer:drawAsh(flakes)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- Holding Tab: every room found so far, larger, on the right of the screen, see-through
+-- and with no box or border behind it, so the room stays visible underneath.
+local EXPANDED_ALPHA, EXPANDED_CURRENT_ALPHA = 0.5, 0.6
+local EXPANDED_MAX_WIDTH, EXPANDED_MARGIN = 640, 24
+
+function Renderer:drawExpandedMinimap(rooms, currentRoomId, seenRooms, exploredRooms, showSecret)
+  local hidden = {}
+  for _, room in ipairs(rooms) do
+    if room.boss and room.dealRoomId and not room.dealUnlocked then
+      hidden[room.dealRoomId] = true
+    end
+  end
+  local shown, minX, maxX, minY, maxY = {}, math.huge, -math.huge, math.huge, -math.huge
+  for _, room in ipairs(rooms) do
+    local explored = exploredRooms[room.id] or room.id == currentRoomId
+    local known = explored or seenRooms[room.id]
+    if room.secret then
+      known = explored or room.discovered or showSecret
+    end
+    if known and not hidden[room.id] then
+      shown[#shown + 1] = { room = room, explored = explored }
+      minX, maxX = math.min(minX, room.gridX), math.max(maxX, room.gridX)
+      minY, maxY = math.min(minY, room.gridY), math.max(maxY, room.gridY)
+    end
+  end
+  if #shown == 0 then
+    return
+  end
+
+  local screenWidth, screenHeight = love.graphics.getDimensions()
+  local columns, rows = maxX - minX + 1, maxY - minY + 1
+  local scale = MINIMAP_SCALE + 1 -- bigger than the corner map, whole numbers only
+  while scale > 1 and (columns * MINIMAP_CELL * scale > EXPANDED_MAX_WIDTH
+      or rows * MINIMAP_CELL * scale > screenHeight - EXPANDED_MARGIN * 2) do
+    scale = scale - 1
+  end
+  local cell = MINIMAP_CELL * scale
+  local left = screenWidth - EXPANDED_MARGIN - columns * cell
+  local top = math.floor((screenHeight - rows * cell) / 2)
+
+  for _, entry in ipairs(shown) do
+    local room = entry.room
+    local x = math.floor(left + (room.gridX - minX) * cell)
+    local y = math.floor(top + (room.gridY - minY) * cell)
+    local isCurrent = room.id == currentRoomId
+    local alpha = isCurrent and EXPANDED_CURRENT_ALPHA or EXPANDED_ALPHA
+    if entry.explored then
+      love.graphics.setColor(1, 1, 1, alpha)
+    else
+      love.graphics.setColor(0.6, 0.6, 0.6, alpha) -- seen from next door, not visited
+    end
+    drawMinimapSprite(self, isCurrent and 'current' or 'room', x, y, cell)
+    if MINIMAP_ICON_TYPES[room.roomType] then
+      love.graphics.setColor(1, 1, 1, alpha)
+      drawMinimapSprite(self, room.roomType, x, y, cell)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 -- `showSecret` (Burnt Compass) puts an undiscovered Secret Room on the map.
-function Renderer:drawMinimap(rooms, currentRoomId, seenRooms, exploredRooms, showSecret)
+-- `expanded` (Tab held) draws the whole discovered floor instead of the corner window.
+function Renderer:drawMinimap(rooms, currentRoomId, seenRooms, exploredRooms, showSecret, expanded)
   local current = rooms and rooms[currentRoomId]
   if not current then
     return
+  end
+  if expanded then
+    return self:drawExpandedMinimap(rooms, currentRoomId, seenRooms, exploredRooms, showSecret)
   end
 
   local panelX, panelY, panelWidth, panelHeight, cellSize = self:getMinimapLayout()
@@ -2260,8 +2405,10 @@ function Renderer:drawPlayer(player, camera)
     drawY = math.floor(centerY + PLAYER_FEET_OFFSET - PLAYER_FEET_ROW * scale)
   end
   local facingLeft = player.facing == 'left'
+  -- The Sky's angel costumes (matthew_angel.png, stella_angel.png; the old
+  -- character_001_matthew-angel.png too) float and bob.
   local skyForm = self.atlas and self.atlas.imagePath
-    and string.find(self.atlas.imagePath, 'matthew-angel.png', 1, true)
+    and string.find(self.atlas.imagePath, 'angel', 1, true)
 
   if skyForm then
     local bobAmplitude = 2.4
@@ -2302,8 +2449,8 @@ function Renderer:drawPlayer(player, camera)
   if costumable then
     self:drawCostumeOverlays(player, headFrame, headX, headY, headScaleX, scale)
   end
-  if not skyForm and self.atlas.imagePath
-      and string.find(self.atlas.imagePath, 'stella', 1, true) then
+  if self.atlas.imagePath
+      and string.find(self.atlas.imagePath, 'stella', 1, true) then -- hair stays on her angel form
     local head = self.atlas:getFrame(headFrame)
     if head then
       local _, _, cellWidth, cellHeight = head.quad:getViewport()
@@ -2454,9 +2601,33 @@ function Renderer:drawFireFoam(player, camera, beam)
 end
 
 function Renderer:drawSweatProjectile(projectile, camera)
+  if projectile.scythe and self.scytheImage then -- Scythe: spins in flight, 1x
+    if projectile.homing then
+      love.graphics.setColor(0.72, 0.38, 1, 1)
+    elseif projectile.sticky then
+      love.graphics.setColor(0.9, 0.6, 0.25, 1)
+    else
+      love.graphics.setColor(1, 1, 1, 1)
+    end
+    love.graphics.draw(self.scytheImage, snap(projectile.x - camera.x),
+      snap(projectile.y - camera.y), projectile.spin or 0, 1, 1, 16, 16)
+    love.graphics.setColor(1, 1, 1, 1)
+    return
+  end
   local image = projectile.fire and self.fireSweatImage or self.sweatImage
   love.graphics.setColor(1, 1, 1, 1)
-  if projectile.homing then -- Unlit Candle: purple, over the normal and fire art
+  if projectile.blood then -- Cultist Oath's Floor Rage, over the normal and fire art
+    if self.bloodSweatImage then
+      image = self.bloodSweatImage
+    else
+      image = self.sweatImage
+    end
+    if projectile.homing then
+      love.graphics.setColor(0.72, 0.38, 1, 1)
+    elseif not self.bloodSweatImage then
+      love.graphics.setColor(0.8, 0.08, 0.08, 1)
+    end
+  elseif projectile.homing then -- Unlit Candle: purple, over the normal and fire art
     if self.homingSweatImage then
       image = self.homingSweatImage
     else
