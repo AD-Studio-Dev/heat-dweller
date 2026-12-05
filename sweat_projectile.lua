@@ -94,6 +94,10 @@ local function strike(projectile, target, damage, defeated)
       defeatedTarget = true
     end
   end
+  -- Per-shot hit effects (Caramel Apple slow, Kitchen Knife bleed), piercing or not.
+  if projectile.onHit then
+    projectile.onHit(target)
+  end
   if defeatedTarget then
     defeated[#defeated + 1] = target
     if target.onDeath then

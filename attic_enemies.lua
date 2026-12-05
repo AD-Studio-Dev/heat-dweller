@@ -462,7 +462,7 @@ end
 -- Malice
 ----------------------------------------------------------------------
 
-local MALICE_HEALTH = 1900
+local MALICE_HEALTH = 620
 local MALICE_CONTACT_RADIUS = 60
 local MALICE_DRIFT_SPEED = 80
 local MALICE_DRIFT_LOW, MALICE_DRIFT_HIGH = 1.6, 2.6

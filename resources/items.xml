@@ -14,7 +14,7 @@
 <item 
     id="1"
     name="Burnt Chilli"
-    description="Smells like my dad!"
+    description="Smells like dad"
     type="Passive"
     quality="4"
     itempool="shop,secret,event"
@@ -23,13 +23,13 @@
     bob_speed="2.0"
     bob_height="3"
     damage="3"
-    health="2"
+    health="20"
 />
 
 <item 
     id="2"
     name="Light Bulb"
-    description="Shine bright like a diamond! All stats up!"
+    description="All stats up"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -39,14 +39,16 @@
     bob_height="4"
     speed="0.5"
     damage="0.5"
-    health="0.5"
+    health="10"
+    luck="1"
+    firerate="0.1"
     sizeup="1"
 />
 
 <item 
     id="3"
     name="Wet Sock"
-    description="Super Slippery!"
+    description="Speed Up + DMG Down"
     type="Passive"
     quality="1"
     itempool="event,secret"
@@ -60,7 +62,7 @@
 <item 
     id="4"
     name="Dead Spider"
-    description="The webs are all over my face! RUN!"
+    description="Speed up + DMG down"
     type="Passive"
     quality="0"
     itempool="event,secret"
@@ -74,7 +76,7 @@
 <item 
     id="5"
     name="Mysterious Key"
-    description="Opens doors to the unknown..."
+    description="Luck up"
     type="Passive"
     quality="0"
     itempool="secret,floor_reward"
@@ -87,7 +89,7 @@
 <item 
     id="6"
     name="Playdough"
-    description="Create something new!"
+    description="Mold your path"
     type="Active"
     quality="?"
     itempool="shop,secret,event"
@@ -96,14 +98,14 @@
     bob_speed="1.2"
     bob_height="6"
     active_action="playdough_platform"
-    active_effect="Hold to create a temporary platform. Can be used in the air."
+    active_effect="Create a temporary playdough platform under you for 12 seconds. You can&apos;t be hurt while standing on it."
     timedcooldown="240"
 />
 
 <item 
     id="7"
     name="Playdough Shotgun"
-    description="BANG BANG BANG!"
+    description="DMG up + sweat rate down"
     type="Passive"
     quality="4"
     itempool="shop,secret,event"
@@ -118,7 +120,7 @@
 <item 
     id="8"
     name="Playdough Cake"
-    description="Yummy yummy!"
+    description="Yummy yummy"
     type="Active"
     quality="1"
     itempool="secret,event"
@@ -133,7 +135,7 @@
 <item 
     id="9"
     name="Playdough Shield"
-    description="Reflected!"
+    description="Right back at ya'"
     type="Passive"
     quality="3"
     itempool="secret,event,floor_reward,shop"
@@ -141,13 +143,13 @@
     shop_price="11"
     bob_speed="1.5"
     bob_height="5"
-    effect="Reflects projectiles for 5 seconds after taking damage. 20% chance to natrually block damage."
+    effect="Reflects projectiles for 5 seconds after taking damage. 20% chance to naturally block damage."
 />
 
 <item 
     id="10"
     name="Burnt Compass"
-    description="Reveals secret rooms on the map!"
+    description="The path is lit"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -160,20 +162,21 @@
 <item 
     id="11"
     name="Charred Key"
-    description="I could've found this on my own.."
+    description="+2 Screwdrivers"
     type="Passive"
     quality="0"
     itempool="secret,event"
     image="resources/gfx/items/collectibles/collectibles_011_charredkey.png"
     bob_speed="2.4"
     bob_height="3"
-    effect="+2 Keys"
+    screwdrivers="2"
+    effect="+2 Screwdrivers."
 />
 
 <item 
     id="12"
     name="Molotov"
-    description="Burn the world!"
+    description="Dad used to use these..."
     type="Active"
     quality="2"
     itempool="secret,event,shop"
@@ -189,7 +192,7 @@
 <item 
     id="13"
     name="Charger"
-    description="Whip energy into your foes!"
+    description="Shock therapy"
     type="Active"
     quality="2"
     itempool="secret,event"
@@ -197,14 +200,14 @@
     bob_speed="2.0"
     bob_height="3"
     active_action="charger"
-    active_effect="Electrocute enemies for 50% of their health while doing leaving you with half a heart of health. Kills user if you have less than half a heart of health."
+    active_effect="Electrocute enemies for 50% of their health while leaving you with half a heart of health. Kills user if you have less than half a heart of health."
     timedcooldown="45"
 />
 
 <item 
     id="14"
     name="Duality"
-    description="Whats this do?"
+    description="What's this do?"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -219,20 +222,20 @@
 <item 
     id="15"
     name="Garlic"
-    description="Bad breath is the best defense!"
+    description="Bad breath"
     type="Passive"
     quality="2"
     itempool="secret,event"
     image="resources/gfx/items/collectibles/collectibles_015_garlic.png"
     bob_speed="2.1"
     bob_height="3"
-    effect="Breathe on enemies and posion them for 5 seconds, dealing rapid tick damage which concludes to 5 damage per second."
+    effect="Breathe on enemies and poison them for 5 seconds, dealing rapid tick damage which concludes to 5 damage per second."
 />
 
 <item 
     id="16"
     name="Snowman"
-    description="Why is this thing still here? It doesn't even make sense!"
+    description="Why is this here?"
     type="Active"
     quality="1"
     itempool="secret,event"
@@ -240,14 +243,14 @@
     bob_speed="1.6"
     bob_height="4"
     active_action="snowman"
-    active_effect="When taking damage, create a snowman familiar that shoots weak snowballs for 5 seconds."
+    active_effect="After use, the next hit you take within 8 seconds creates a snowman familiar that shoots weak snowballs for 5 seconds."
     cooldown="5"
 />
 
 <item 
     id="17"
     name="Utensils"
-    description="Time to eat!"
+    description="Time to eat"
     type="Passive"
     quality="3"
     itempool="secret,event,floor_reward,shop"
@@ -255,13 +258,13 @@
     shop_price="9"
     bob_speed="2.0"
     bob_height="3"
-    effect="Upon killing an enemy, there is a 20% chance to drop a random heart pickup. If you have full health, there is a 50% chance to drop a random heart or pocket item instead. (I.E Toxic Heart, Candy, etc.)"
+    effect="Upon killing an enemy, there is a 20% chance to drop a heart pickup. If you have full health, the chance is 50% and the heart waits on the floor until you need it."
 />
 
 <item 
     id="18"
     name="Kitchen Knife"
-    description="Ima stab u! >:D"
+    description="Stabby"
     type="Passive"
     quality="3"
     itempool="secret,event,floor_reward,shop"
@@ -269,13 +272,13 @@
     shop_price="11"
     bob_speed="2.0"
     bob_height="3"
-    effect="When firing tears, there is a 20% chance to shoot a knife tear that does 3 damage and has a high chance to cause bleeding, dealing 1 damage per second for 5 seconds."
+    effect="When firing sweat, there is a 20% chance to throw a knife instead. Knives deal your normal damage and always cause bleeding, dealing 1 damage per second for 5 seconds."
 />
 
 <item 
     id="19"
     name="Cultist Oath"
-    description="I pledge myself to the cult!"
+    description="Pledged to the cult"
     type="Passive"
     quality="2"
     itempool="cultistdeal"
@@ -288,7 +291,7 @@
 <item 
     id="20"
     name="Scythe"
-    description="SWING SWING! Hahaha!"
+    description="Swing swing!"
     type="Passive"
     quality="2"
     itempool="cultistdeal"
@@ -302,7 +305,7 @@
 <item 
     id="21"
     name="Bread"
-    description="Hopefully not stale!"
+    description="Hopefully not stale"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -317,20 +320,23 @@
 <item 
     id="22"
     name="Chicken Leg"
-    description="Chicken wing, chicken wing, hot dog and baloney!"
+    description="HP + Speed up"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
     image="resources/gfx/items/collectibles/collectibles_022_chickenleg.png"
     bob_speed="2.1"
     bob_height="3"
-    effect="Heal matthew 1 heart and gain a 0.3 speed boost for the rest of the floor. If you have full health, gain 1 heart container instead."
+    health="20"
+    heal="20"
+    speed="0.30"
+    effect="Adds a full heart container, heals a heart, and gives +0.30 Speed."
 />
 
 <item 
     id="23"
     name="Fire Extinguisher"
-    description="THE FOAM IS IN MY MOUTH!"
+    description="Powerful foam laser"
     type="Passive"
     quality="4"
     itempool="secret,event,shop"
@@ -338,15 +344,15 @@
     shop_price="13"
     bob_speed="1.4"
     bob_height="5"
-    effect="Replace Matthew's tears with a continuous stream of foam that does 15x Matthew's damage per second and has a high chance to cause the wet status effect, slowing monsters by 50% for 5 seconds."
+    effect="Replace Matthew's sweat with 0.63-second bursts of foam. Each burst deals 9x Matthew's damage across 9 hits and soaks monsters with the wet status effect, slowing them by 50% for 5 seconds. Recharges at Matthew's sweat rate."
     damage="2"
-    health="-1"
+    health="-20"
 />
 
 <item 
     id="24"
     name="Mallet"
-    description="Smash smash smash! Ouch!"
+    description="Smash... ouch"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -354,27 +360,27 @@
     bob_speed="1.8"
     bob_height="4"
     active_action="mallet"
-    active_effect="25% chance to do 25% of your damage to all monsters in the room. 75% chance to do leave you with half a heart. If you have less than half a heart of health, you will have no hearts available (die in one hit) for the rest of the current floor. Chance for sucessful hits scale with luck."
+    active_effect="25% chance to do 25% of your damage to all monsters in the room. 75% chance to leave you with half a heart. If you have less than half a heart of health, you will have no hearts available (die in one hit) for the rest of the current floor. Chance for successful hits scale with luck."
     cooldown="5"
 />
 
 <item 
     id="25"
     name="Monocle"
-    description="Mm... fancy!"
+    description="Mm... fancy"
     type="Passive"
     quality="1"
     itempool="secret,event"
     image="resources/gfx/items/collectibles/collectibles_025_monocle.png"
     bob_speed="2.2"
     bob_height="3"
-    effect="10% chance to reflect block damage from an attack. Chance to block scales with luck."
+    effect="10% chance to block and reflect damage from an attack back at the nearest enemy. Chance to block scales with luck."
 />
 
 <item 
     id="26"
     name="Lollipop"
-    description="Round and round we go!"
+    description="Round and round"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -389,7 +395,7 @@
 <item 
     id="27"
     name="Credit Card"
-    description="Swipe now, pay later!"
+    description="Swipe now, pay later"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -403,7 +409,7 @@
 <item 
     id="28"
     name="Can of Beans"
-    description="Magical fruit!"
+    description="Magical fruit"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -429,7 +435,7 @@
 <item 
     id="30"
     name="Caramel Apple"
-    description="Sticky sweet!"
+    description="Sticky sweet"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -443,7 +449,7 @@
 <item 
     id="31"
     name="Cold Sweat"
-    description="Keep your cool!"
+    description="Sweat rate up"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -457,7 +463,7 @@
 <item 
     id="32"
     name="Spicy Chip"
-    description="Hot hot hot!"
+    description="DMG up + fire sweat"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -472,7 +478,7 @@
 <item 
     id="33"
     name="Mom&apos;s Jam"
-    description="Made with love!"
+    description="HP up + Full heal"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -488,7 +494,7 @@
 <item 
     id="34"
     name="Face Cream"
-    description="Glow up!"
+    description="Glow up"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -501,7 +507,7 @@
 <item 
     id="35"
     name="Hand Mirror"
-    description="Mirror, mirror!"
+    description="Mirror, mirror"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -516,7 +522,7 @@
 <item 
     id="36"
     name="Sushi"
-    description="Fresh off the boat!"
+    description="HP + stats up"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -534,7 +540,7 @@
 <item 
     id="37"
     name="Spoiled Ice Cream"
-    description="It's been in the freezer too long..."
+    description="Left in the freezer"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -549,7 +555,7 @@
 <item 
     id="38"
     name="Mom&apos;s Oven Mitts"
-    description="Too hot to handle - toss it back in the oven!"
+    description="Too hot to handle"
     type="Active"
     quality="4"
     itempool="treasure,shop,secret"

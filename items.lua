@@ -29,7 +29,7 @@ Items.SPEED_SCALE = 350
 local statDisplay = {
   damage = { label = 'Damage', precision = 1 },
   speed = { label = 'Speed', precision = 2 },
-  health = { label = 'Max Health', precision = 1 },
+  health = { label = 'Max Hearts', precision = 1, scale = 1 / 20 }, -- 20 HP = one heart
   luck = { label = 'Luck', precision = 1 },
   screwdrivers = { label = 'Screwdrivers', precision = 0 },
   flames = { label = 'Flames', precision = 0 },
@@ -343,6 +343,7 @@ function Items:acquire(definition, player, spot)
       if stat == 'speed' then
         delta = delta / Items.SPEED_SCALE -- shown on the 1.00 scale
       end
+      delta = delta * (display.scale or 1)
       if delta ~= 0 then
         changes[#changes + 1] = {
           label = display.label,

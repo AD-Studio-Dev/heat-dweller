@@ -246,7 +246,12 @@ View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cl
 -- A View field, not a local: main.lua is at Lua's 200-locals limit. Item ids used below.
 View.ITEM = { BURNT_COMPASS = 10, LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
   SPICY_CHIP = 32, FACE_CREAM = 34, OVEN_MITTS = 38, MR_BUH = 39, UNLIT_CANDLE = 40,
-  SCYTHE = 20 }
+  SCYTHE = 20, KITCHEN_KNIFE = 18, FIRE_EXTINGUISHER = 23, PLAYDOUGH_SHIELD = 9, GARLIC = 15,
+  UTENSILS = 17, MONOCLE = 25 }
+-- Bread / Mallet can leave Matthew with no hearts: a sliver of HP, so the next hit kills.
+-- It lasts until he heals or the next floor starts (then he has half a heart again).
+View.FRAGILE_HP = 1
+View.KNIFE_CHANCE = 0.20 -- Kitchen Knife: share of sweat shots thrown as a bleeding knife
 
 -- Rebuilds which items pools may not offer. Mom's Oven Mitts is held back completely
 -- until profile.unlocked_oven_mitts is set (debug giving/spawning by id still works).
@@ -257,6 +262,56 @@ end
 
 function View.owns(itemId)
   return items ~= nil and (items.inventory[itemId] or 0) > 0
+end
+
+-- Monocle (10% + 2% per Luck, at most 50%) blocks a hit and reflects it; Playdough Shield
+-- blocks 20%. Returns blocked, reflect.
+function View.rollBlock()
+  if View.owns(View.ITEM.MONOCLE)
+      and math.random() < math.min(0.5, 0.10 + math.max(0, player.stats.luck) * 0.02) then
+    return true, true
+  end
+  if View.owns(View.ITEM.PLAYDOUGH_SHIELD) and math.random() < 0.2 then
+    return true, false
+  end
+  return false, false
+end
+
+-- Monocle: the blocked hit's damage (in HP, as Player:takeDamage counts it) goes to the
+-- nearest enemy.
+function View.reflectHit(amount, damageClass)
+  local hp = damageClass == 'boss' and 20 or 10
+  local numeric = tonumber(amount)
+  if numeric then
+    hp = numeric <= 1 and numeric * 20 or numeric
+  end
+  local nearest, nearestDistance
+  for _, target in ipairs(View.livingTargets()) do
+    local distance = (target.x - player.x) ^ 2 + (target.y - player.y) ^ 2
+    if distance <= 480 * 480 and (not nearestDistance or distance < nearestDistance) then
+      nearest, nearestDistance = target, distance
+    end
+  end
+  if nearest then
+    View.damage(nearest, math.max(10, hp))
+  end
+end
+
+-- Utensils: a heart can drop where an enemy dies (20%, or 50% at full health). Hearts
+-- wait on the floor until Matthew needs them. Monsters never drop Dollars, Flames or
+-- Screwdrivers.
+function View.onEnemyKilled(enemy)
+  if not View.owns(View.ITEM.UTENSILS) or not currentRoom or not player
+      or type(enemy.x) ~= 'number' or type(enemy.y) ~= 'number' then
+    return
+  end
+  local chance = player.stats.health >= player.stats.maxHealth and 0.5 or 0.2
+  if math.random() < chance then
+    local margin = (world.wall or 0) + 32
+    View.addFloorPickup('heart',
+      math.max(margin, math.min(world.width - margin, enemy.x)),
+      math.max(margin, math.min(world.height - margin, enemy.y)))
+  end
 end
 
 -- Shop price after the Credit Card's 50% cut (never below $1).
@@ -1129,6 +1184,10 @@ local function resetPlayer()
     speed = 350,
     currentFloorType = world.floorType,
     onShootSweat = function(directionX, directionY)
+      -- Fire Extinguisher: the foam stream (firefoam.lua) replaces sweat completely.
+      if View.owns(View.ITEM.FIRE_EXTINGUISHER) then
+        return
+      end
       if selectedCharacter and (selectedCharacter.name == 'Matthew' or selectedCharacter.name == 'Stella') then
         local fireShots = player:hasEvolution('burnt_chilli') or View.owns(View.ITEM.SPICY_CHIP)
         local function spawnSweat(x, y, dirX, dirY, sticky)
@@ -1138,11 +1197,17 @@ local function resetPlayer()
             shot.homing = View.owns(View.ITEM.UNLIT_CANDLE) or nil -- purple, curves
             shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
             shot.blood = View.cult.rage or nil -- Cultist Oath's Floor Rage
+            -- Kitchen Knife: thrown as the knife sprite, normal hit damage plus bleed
+            shot.knife = (View.owns(View.ITEM.KITCHEN_KNIFE)
+              and math.random() < View.KNIFE_CHANCE) or nil
             if View.owns(View.ITEM.SCYTHE) then -- spinning, piercing (sweat_projectile.lua)
               shot.scythe, shot.pierce = true, true
               shot.spin, shot.spinRate = 0, 14
-              if shot.sticky then
-                shot.onPierce = function(target) View.fx:applySlow(target) end
+            end
+            if shot.sticky or shot.knife then -- called on every hit, piercing or not
+              shot.onHit = function(target)
+                if shot.sticky then View.fx:applySlow(target) end
+                if shot.knife then View.fx:applyBleed(target) end
               end
             end
             shot.aimX, shot.aimY = dirX, dirY -- fire shots burn paintings they head into
@@ -1173,6 +1238,30 @@ local function resetPlayer()
     return baseGetDamage(self, ...) + (selectedCharacter and selectedCharacter.damageBonus or 0)
   end
   View.cult:attach(player, View.owns)
+  -- Monocle / Playdough Shield blocks, and the Shield's reflect window after a real hit.
+  -- Wrapped after the Cultist Oath, so a blocked hit never starts a Floor Rage.
+  local guardedTakeDamage = player.takeDamage
+  player.takeDamage = function(self, amount, damageClass, ...)
+    if self.damageInvulnerabilityTimer <= 0 and self.stats.health > 0 then
+      local blocked, reflect = View.rollBlock()
+      if blocked then
+        self.damageInvulnerabilityDuration = 1
+        self.damageInvulnerabilityTimer = 1
+        if reflect then
+          View.reflectHit(amount, damageClass)
+        end
+        View.bonusPopups[#View.bonusPopups + 1] = {
+          text = reflect and 'REFLECTED' or 'BLOCKED', x = self.x, y = self.y - 40, life = 0.9,
+        }
+        return false
+      end
+    end
+    local hurt = guardedTakeDamage(self, amount, damageClass, ...)
+    if hurt and View.owns(View.ITEM.PLAYDOUGH_SHIELD) then
+      View.fx:startShield()
+    end
+    return hurt
+  end
   player.onDamaged = function()
     if matthewHurtSounds and #matthewHurtSounds > 0 then
       local hurtSound = matthewHurtSounds[math.random(#matthewHurtSounds)]
@@ -2947,7 +3036,7 @@ function love.update(dt)
       player:shootSweat(attackDirection)
     end
   end
-  player.foamEquipped = (items.inventory[23] or 0) > 0 and not View.hasRemote()
+  player.foamEquipped = View.owns(View.ITEM.FIRE_EXTINGUISHER) and not View.hasRemote()
   local foamTargets = {}
   if crawler then
     foamTargets[#foamTargets + 1] = crawler
@@ -2985,7 +3074,9 @@ function love.update(dt)
     dt,
     player,
     player.foamEquipped,
-    input:getHeldAttackDirection(),
+    -- keys aim directly; holding the mouse aims the way shootSweat turned Matthew
+    input:getHeldAttackDirection()
+      or (love.mouse.isDown(1) and not View.hasRemote() and player.facing) or nil,
     foamTargets,
     world,
     currentRoom and currentRoom.layout.walls or {}
@@ -3069,6 +3160,9 @@ function love.update(dt)
   for index = #enemies, 1, -1 do
     local enemy = enemies[index]
     if not enemy or not enemy.alive or type(enemy.update) ~= 'function' then
+      if enemy and enemy.alive == false then
+        View.onEnemyKilled(enemy)
+      end
       table.remove(enemies, index)
     end
   end
@@ -3215,6 +3309,8 @@ local function damageTarget(target, amount)
   end
 end
 
+View.livingTargets, View.damage = getLivingRoomTargets, damageTarget -- for View.reflectHit
+
 local function damageRoom(amount, centerX, centerY, radius, fractionOfHealth)
   for _, target in ipairs(getLivingRoomTargets()) do
     local dx, dy = target.x - centerX, target.y - centerY
@@ -3264,6 +3360,14 @@ function View.fxContext()
   return {
     player = player,
     hasBuh = View.owns(View.ITEM.MR_BUH),
+    hasGarlic = View.owns(View.ITEM.GARLIC),
+    reflectShot = function(dirX, dirY) -- Playdough Shield
+      local shot = SweatProjectile.new(player.x, player.y, dirX, dirY)
+      if shot then
+        shot.aimX, shot.aimY = math.cos(shot.angle), math.sin(shot.angle)
+        sweatProjectiles[#sweatProjectiles + 1] = shot
+      end
+    end,
     enemyShots = View.enemyShotLists,
     targets = getLivingRoomTargets,
     damage = damageTarget,
@@ -3358,7 +3462,7 @@ function activateHeldItem()
     successful = true
   elseif definition.activeAction == 'charger' then
     damageRoom(0, 0, 0, nil, 0.5)
-    if player.stats.health <= 10 then
+    if player.stats.health < 10 then -- no hearts left (View.FRAGILE_HP): the shock kills
       player.stats.health = 0
       gameState = 'game_over'
       hardStopMusicSources()
@@ -3382,10 +3486,10 @@ function activateHeldItem()
       player.stats.health = player.stats.maxHealth
       player.damageInvulnerabilityTimer = math.max(player.damageInvulnerabilityTimer, 5)
     else
-      player.stats.health = math.max(0, player.stats.health - 20)
+      -- Losing the last heart leaves no hearts (die in one hit) for the rest of the floor.
+      player.stats.health = player.stats.health - 20
       if player.stats.health <= 0 then
-        gameState = 'game_over'
-        hardStopMusicSources()
+        player.stats.health = View.FRAGILE_HP
       end
     end
     successful = true
@@ -3399,12 +3503,10 @@ function activateHeldItem()
     local successChance = math.min(1, 0.25 + math.max(0, player.stats.luck) * 0.02)
     if math.random() < successChance then
       damageRoom(player:getDamage() * 0.25, 0, 0)
-    elseif player.stats.health <= 10 then
-      player.stats.health = 0
-      gameState = 'game_over'
-      hardStopMusicSources()
+    elseif player.stats.health >= 10 then
+      player.stats.health = 10 -- left with half a heart
     else
-      player.stats.health = 10
+      player.stats.health = View.FRAGILE_HP -- less than that: no hearts (die in one hit)
     end
     successful = true
   end
@@ -6080,6 +6182,9 @@ loadFloor = function(floorIndex)
     end
   end
   View.settleCreditCard()
+  if player and player.stats.health > 0 and player.stats.health < 10 then
+    player.stats.health = 10 -- Bread / Mallet's no-hearts state ends with the floor
+  end
   rooms = Rooms.generate(nil, nextFloorType, runSeed + floorIndex, floorIndex, View.runBosses)
   items.active = {} -- nothing on the old floor's ground comes along
   roomIndex = 1

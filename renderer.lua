@@ -188,6 +188,24 @@ local PAINTING_FALLBACK_COLORS = { -- plain stand-ins if a file is missing
 }
 local GLOW_PERIOD = 2.4 -- seconds per Burnt Compass pulse
 
+-- Fire Extinguisher foam: fire_foam.png is 160x64. Columns 1-4 are 32x64 stream frames
+-- (the stream runs top to bottom); column 5 holds the 32x32 contact splash above the
+-- 32x16 start cap (rounded top, flat bottom). Drawn at 2x like sweat.
+local FOAM_PATH = 'resources/gfx/effects/fire_foam.png'
+local FOAM_CELL, FOAM_BODY_HEIGHT, FOAM_CAP_HEIGHT = 32, 64, 16
+local FOAM_BODY_FRAMES, FOAM_FRAME_TIME, FOAM_SCALE = 4, 0.06, 2
+-- rotate() turns the sheet's "down" (+y) to face each way.
+local FOAM_DIRECTIONS = {
+  right = { x = 1, y = 0, angle = -math.pi / 2 },
+  left = { x = -1, y = 0, angle = math.pi / 2 },
+  down = { x = 0, y = 1, angle = 0 },
+  up = { x = 0, y = -1, angle = math.pi },
+}
+-- Mouth position inside the 32x32 head cell (matthew_mouth_open.png; 'up' is the top
+-- of the regular back head, since the mouth is hidden).
+local FOAM_MOUTH = { down = { 16, 17 }, right = { 26, 16.5 }, left = { 6, 16.5 }, up = { 16, 6 } }
+local MOUTH_OPEN_PATH = 'resources/gfx/characters/costumes/matthew_mouth_open.png'
+
 local function loadOptionalImage(path)
   if not love.filesystem.getInfo(path) then
     print('Missing image: ' .. path)
@@ -257,13 +275,13 @@ function Renderer.new(atlas)
   renderer.sweatSplashImage = love.graphics.newImage('resources/gfx/effects/sweat_splash.png')
   renderer.missingUnknownImage = love.graphics.newImage('resources/gfx/ui/mainmenu/characterselect_missing.png')
   renderer.missingUnknownImage:setFilter('nearest', 'nearest')
-  renderer.fireFoamImage = love.graphics.newImage('resources/gfx/effects/fire_extinguisher_foam.png')
   renderer.sweatImage:setFilter('nearest', 'nearest')
   renderer.fireSweatImage = loadOptionalImage(FIRE_SWEAT_PATH)
   renderer.stickySweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_sticky.png')
   renderer.homingSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_homing.png')
   renderer.bloodSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_blood_red.png')
   renderer.scytheImage = loadOptionalImage('resources/gfx/items/collectibles/collectibles_020_scythe.png')
+  renderer.knifeImage = loadOptionalImage('resources/gfx/items/collectibles/collectibles_018_kitchenknife.png')
   renderer.stellaHairImage = loadOptionalImage(STELLA_HAIR_PATH)
   renderer.stellaHairQuads = {}
   if renderer.stellaHairImage then
@@ -299,18 +317,32 @@ function Renderer.new(atlas)
     renderer.costumeImages[costume.evolution] = loadOptionalImage(costume.path)
   end
   renderer.sweatSplashImage:setFilter('nearest', 'nearest')
-  renderer.fireFoamImage:setFilter('nearest', 'nearest')
-  local fireFoamJson, fireFoamReadError = love.filesystem.read('resources/gfx/effects/fire_extinguisher_foam.json')
-  if not fireFoamJson then
-    error('Unable to read fire_extinguisher_foam.json: ' .. tostring(fireFoamReadError))
+  -- Fire Extinguisher foam sheet (loadOptionalImage sets 'nearest' filtering).
+  renderer.foamImage = loadOptionalImage(FOAM_PATH)
+  if renderer.foamImage then
+    local sheetWidth, sheetHeight = renderer.foamImage:getDimensions()
+    renderer.foamBodyQuads = {}
+    for frame = 1, FOAM_BODY_FRAMES do
+      renderer.foamBodyQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * FOAM_CELL, 0, FOAM_CELL, FOAM_BODY_HEIGHT, sheetWidth, sheetHeight)
+    end
+    renderer.foamCropQuad = love.graphics.newQuad(0, 0, FOAM_CELL, FOAM_BODY_HEIGHT,
+      sheetWidth, sheetHeight)
+    -- Right column, bottom up: the 32x16 start cap, then the 32x32 splash above it.
+    local sideX = FOAM_BODY_FRAMES * FOAM_CELL
+    renderer.foamCapQuad = love.graphics.newQuad(sideX, sheetHeight - FOAM_CAP_HEIGHT,
+      FOAM_CELL, FOAM_CAP_HEIGHT, sheetWidth, sheetHeight)
+    renderer.foamContactQuad = love.graphics.newQuad(sideX,
+      sheetHeight - FOAM_CAP_HEIGHT - FOAM_CELL, FOAM_CELL, FOAM_CELL, sheetWidth, sheetHeight)
   end
-  local fireFoamData = Json.decode(fireFoamJson)
-  renderer.fireFoamQuads = {}
-  for name, frame in pairs(fireFoamData.frames) do
-    local rect = frame.frame
-    renderer.fireFoamQuads[name] = love.graphics.newQuad(
-      rect.x, rect.y, rect.w, rect.h, renderer.fireFoamImage:getDimensions()
-    )
+  -- Matthew's open-mouth heads while foaming: front (frame 1) and side (frame 2).
+  renderer.mouthOpenImage = loadOptionalImage(MOUTH_OPEN_PATH)
+  if renderer.mouthOpenImage then
+    local mouthWidth, mouthHeight = renderer.mouthOpenImage:getDimensions()
+    renderer.mouthOpenQuads = {
+      front = love.graphics.newQuad(0, 0, 32, 32, mouthWidth, mouthHeight),
+      side = love.graphics.newQuad(32, 0, 32, 32, mouthWidth, mouthHeight),
+    }
   end
   renderer.matthewPortrait = love.graphics.newImage('resources/gfx/ui/boss/playericon_001_matthew.png')
   renderer.crawlerPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_crawler.png')
@@ -1787,7 +1819,7 @@ function Renderer:drawHud(player, items)
   for index = 1, heartCount do
     local heartValue = health - (index - 1) * HP_PER_HEART
     slots[#slots + 1] = heartValue >= HP_PER_HEART and quads.red.full
-      or heartValue > 0 and quads.red.half
+      or heartValue >= HP_PER_HEART / 2 and quads.red.half -- below that: no hearts (Bread / Mallet)
       or quads.empty
   end
   for _, extra in ipairs(EXTRA_HEARTS) do
@@ -2444,10 +2476,23 @@ function Renderer:drawPlayer(player, camera)
   if costumable then
     self:drawCostumeOverlays(player, bodyFrame, bodyX, drawY, bodyScaleX, scale)
   end
+  -- Fire Extinguisher burst (firefoam.lua sets foamBurstDirection): Matthew's mouth is
+  -- open, front frame for down, side frame for left/right. Up keeps the back head.
+  local foaming = player.foamBurstDirection
   local headScaleX, headX = mirrorX(legacy and facingLeft or player:isHeadMirrored())
-  self:drawFrame(headFrame, headX, headY, headScaleX, scale)
-  if costumable then
-    self:drawCostumeOverlays(player, headFrame, headX, headY, headScaleX, scale)
+  local mouthOpen = costumable and not legacy and self.mouthOpenImage and foaming
+    and foaming ~= 'up' and not player:isDead() and not player.pickupItem
+  if mouthOpen then
+    local side = foaming == 'left' or foaming == 'right'
+    local mouthScaleX, mouthX = mirrorX(foaming == 'left')
+    love.graphics.draw(self.mouthOpenImage,
+      side and self.mouthOpenQuads.side or self.mouthOpenQuads.front,
+      snap(mouthX), snap(headY), 0, mouthScaleX, scale)
+  else
+    self:drawFrame(headFrame, headX, headY, headScaleX, scale)
+    if costumable then
+      self:drawCostumeOverlays(player, headFrame, headX, headY, headScaleX, scale)
+    end
   end
   if self.atlas.imagePath
       and string.find(self.atlas.imagePath, 'stella', 1, true) then -- hair stays on her angel form
@@ -2536,71 +2581,106 @@ function Renderer:drawRemote(player, camera, remote, image)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- Fire Extinguisher foam (fire_foam.png, vertical sheet; see FOAM_* above). The sheet's
+-- "down" is the beam's forward, so it is rotated to beam.direction. The 32x16 start cap
+-- sits in Matthew's mouth (rounded end back into the mouth, flat edge into the stream),
+-- the 4 body frames animate along the stream, and the 32x32 splash marks contact.
+-- beam.widthScale (1 -> 0 over the burst's last 0.15 s) thins the cap and the stream.
 function Renderer:drawFireFoam(player, camera, beam)
   if not player or not camera or not player.foamEquipped or not beam
-      or type(beam.distance) ~= 'number' or beam.distance <= 0 then
+      or type(beam.distance) ~= 'number' or not self.foamImage then
+    return
+  end
+  local direction = FOAM_DIRECTIONS[beam.direction]
+  if not direction then
+    return
+  end
+  local widthScale = math.max(0, math.min(1, beam.widthScale or 1))
+  if widthScale <= 0 then
     return
   end
 
-  local directions = {
-    right = { angle = 0, handX = 18, handY = 8 },
-    down = { angle = math.pi / 2, handX = 8, handY = 18 },
-    left = { angle = math.pi, handX = -18, handY = 8 },
-    up = { angle = -math.pi / 2, handX = 8, handY = -18 },
-  }
-  local direction = directions[beam.direction]
-  local spread = self.fireFoamQuads and self.fireFoamQuads['Foam Spread']
-  local contact = self.fireFoamQuads and self.fireFoamQuads['Foam Contact']
-  if not direction or not self.fireFoamImage or not spread then
-    return
-  end
+  -- The ray runs from Matthew's centre; the foam leaves his mouth, so measure the drawn
+  -- length from the mouth to the ray's end point along the beam.
+  local mouthX, mouthY = self:foamMouthPosition(player, camera, beam.direction)
+  local endX = player.x - camera.x + direction.x * beam.distance
+  local endY = player.y - camera.y + direction.y * beam.distance
+  local length = math.max(0, (endX - mouthX) * direction.x + (endY - mouthY) * direction.y)
 
-  local startX = player.x - camera.x + direction.handX
-  local startY = player.y - camera.y + direction.handY
-  local segmentLength = 32
-  local pulse = (math.sin((beam.animationTime or 0) * 12) + 1) * 0.5
-  local beamAlpha = 0.78 + pulse * 0.2
+  local scale = FOAM_SCALE
+  local width = scale * widthScale
+  -- pixelgrid.lua rounds scales to whole numbers; the taper needs the real value.
+  local draw = widthScale < 1 and PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  local frame = 1 + math.floor((beam.animationTime or 0) / FOAM_FRAME_TIME) % FOAM_BODY_FRAMES
+  local bodyX = (frame - 1) * FOAM_CELL
+  local capLength = FOAM_CAP_HEIGHT * scale
+  local tileLength = FOAM_BODY_HEIGHT * scale
 
   love.graphics.push()
-  love.graphics.translate(startX, startY)
+  love.graphics.translate(snap(mouthX), snap(mouthY))
   love.graphics.rotate(direction.angle)
-  love.graphics.setColor(1, 1, 1, beamAlpha)
+  love.graphics.setColor(1, 1, 1, 1)
 
-  local segments = math.ceil(beam.distance / segmentLength)
-  for index = 0, segments - 1 do
-    local x = math.min(index * segmentLength, beam.distance)
-    local ripple = math.sin(x * 0.12 - (beam.animationTime or 0) * 10) * 1.5
-    love.graphics.draw(
-      self.fireFoamImage,
-      spread,
-      x,
-      ripple,
-      0,
-      1.5,
-      1.5,
-      0,
-      8
-    )
+  -- Stream: whole tiles, then the last one cropped to the remaining length.
+  local position = capLength
+  while position < length do
+    local remaining = length - position
+    local quad = self.foamBodyQuads[frame]
+    if remaining < tileLength then
+      self.foamCropQuad:setViewport(bodyX, 0, FOAM_CELL,
+        math.max(1, math.floor(remaining / scale)), self.foamImage:getDimensions())
+      quad = self.foamCropQuad
+    end
+    draw(self.foamImage, quad, 0, position, 0, width, scale, FOAM_CELL / 2, 0)
+    position = position + tileLength
   end
+  -- Start cap, drawn over the stream's first pixels: its flat bottom edge leads forward.
+  draw(self.foamImage, self.foamCapQuad, 0, 0, 0, width, scale, FOAM_CELL / 2, 0)
 
-  if beam.contact and contact then
-    love.graphics.draw(
-      self.fireFoamImage,
-      contact,
-      beam.distance,
-      0,
-      0,
-      1.5,
-      1.5,
-      16,
-      8
-    )
+  if beam.contact then
+    love.graphics.draw(self.foamImage, self.foamContactQuad, 0, math.max(length, capLength), 0,
+      scale, scale, FOAM_CELL / 2, FOAM_CELL / 2)
   end
   love.graphics.setColor(1, 1, 1, 1)
   love.graphics.pop()
 end
 
+-- Where the foam leaves Matthew's mouth, in screen pixels. Same head placement as
+-- drawPlayer; FOAM_MOUTH is in head-cell pixels (32x32 cells).
+function Renderer:foamMouthPosition(player, camera, directionName)
+  local point = FOAM_MOUTH[directionName] or FOAM_MOUTH.down
+  if self.atlas.layout == 'legacy' then
+    return player.x - camera.x + (point[1] - 16) * 2, player.y - camera.y - 24
+  end
+  local scale = PLAYER_SPRITE_SCALE
+  local spriteSize = self.atlas.frameSize * scale
+  local drawX = math.floor(player.x - camera.x - spriteSize / 2)
+  local drawY = math.floor(player.y - camera.y + PLAYER_FEET_OFFSET - PLAYER_FEET_ROW * scale)
+  if self.atlas.imagePath and string.find(self.atlas.imagePath, 'angel', 1, true) then
+    drawY = snap(drawY + math.sin(love.timer.getTime() * 4.2) * 2.4) -- the Sky form bobs
+  end
+  local headY = drawY + snap(self.atlas:getHeadOffset(player:getBodyFrame()) * scale)
+  local cellScale = spriteSize / FOAM_CELL
+  return drawX + point[1] * cellScale, headY + point[2] * cellScale
+end
+
 function Renderer:drawSweatProjectile(projectile, camera)
+  if projectile.knife and self.knifeImage then -- Kitchen Knife: blade along the flight, 1x
+    -- The sprite's blade points straight up; aimX/aimY follow homing curves too.
+    local angle = projectile.angle or 0
+    if projectile.aimX and projectile.aimY then
+      angle = math.atan2(projectile.aimY, projectile.aimX)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
+    if projectile.homing then
+      love.graphics.setColor(0.72, 0.38, 1, 1)
+    end
+    love.graphics.draw(self.knifeImage, snap(projectile.x - camera.x),
+      snap(projectile.y - camera.y), angle + math.pi / 2, 1, 1,
+      self.knifeImage:getWidth() / 2, self.knifeImage:getHeight() / 2)
+    love.graphics.setColor(1, 1, 1, 1)
+    return
+  end
   if projectile.scythe and self.scytheImage then -- Scythe: spins in flight, 1x
     if projectile.homing then
       love.graphics.setColor(0.72, 0.38, 1, 1)

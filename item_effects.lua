@@ -1,9 +1,11 @@
 -- Item effects that need their own state: Lollipop spin, Hand Mirror clone, Can of Beans
--- farts, Caramel Apple slow, Spoiled Ice Cream flies, Mr. Buh, Unlit Candle homing, the
--- Oven Mitts steam puff, and the poison / slow / launch statuses they use.
+-- farts, Garlic breath, Playdough Shield reflection, Caramel Apple slow, Kitchen Knife bleed,
+-- Spoiled Ice Cream flies, Mr. Buh, Unlit Candle homing, the Oven Mitts steam puff, the
+-- poison / slow / bleed / launch statuses, and the Fire Extinguisher's wet slow.
 -- main.lua owns one instance (View.fx). Nothing here knows about specific enemy types: a
 -- target is any table with x, y, alive (and optionally width, health, maxHealth).
 local Sfx = require('sfx')
+local Wet = require('wet')
 
 local ItemEffects = {}
 ItemEffects.__index = ItemEffects
@@ -11,7 +13,13 @@ ItemEffects.__index = ItemEffects
 local FART_PATH = 'resources/gfx/effects/fart_cloud.png' -- 128x32, four 32x32 frames
 local FART_FRAMES, FART_CELL, FART_SCALE = 4, 32, 6
 local FART_DURATION, FART_RADIUS, FART_KNOCK_SPEED, FART_KNOCK_TIME = 1.1, 120, 320, 0.2
-local POISON_TIME, POISON_DPS, POISON_TICK = 4, 4, 0.5
+local POISON_TIME, POISON_DPS, POISON_TICK = 4, 4, 0.25
+-- Garlic: breath poisons enemies near Matthew for 5 seconds at 5 damage per second.
+local GARLIC_RADIUS, GARLIC_TIME, GARLIC_DPS, GARLIC_REFRESH = 96, 5, 5, 0.3
+-- Playdough Shield: reflects enemy shots that reach Matthew for 5 seconds after a hit.
+local SHIELD_TIME, SHIELD_RADIUS = 5, 56
+-- Kitchen Knife: bleeding deals 1 damage a second for 5 seconds.
+local BLEED_TIME, BLEED_DPS, BLEED_TICK = 5, 1, 1
 
 local LOLLIPOP_DURATION, LOLLIPOP_SPIN_SPEED = 0.9, 14 -- seconds, radians per second
 local LOLLIPOP_DRIFT, LOLLIPOP_REACH, LOLLIPOP_HIT_RADIUS, LOLLIPOP_SCALE = 220, 73, 38, 3
@@ -55,7 +63,7 @@ end
 
 function ItemEffects.new()
   return setmetatable({
-    status = setmetatable({}, { __mode = 'k' }), -- target -> { slow, poison, tick, launch }
+    status = setmetatable({}, { __mode = 'k' }), -- target -> { slow, poison, tick, bleed, bleedTick, launch }
     clouds = {},
     lollipop = nil,
     mirror = nil,
@@ -66,6 +74,8 @@ function ItemEffects.new()
     rings = {},
     puffs = {},
     homingSnapshot = {},
+    shield = 0,
+    garlicRefresh = 0,
   }, ItemEffects)
 end
 
@@ -95,6 +105,8 @@ function ItemEffects:clear()
   self.rings = {}
   self.puffs = {}
   self.homingSnapshot = {}
+  self.shield = 0
+  self.garlicRefresh = 0
 end
 
 local function statusOf(self, target)
@@ -114,19 +126,35 @@ function ItemEffects:applySlow(target, seconds)
   statusOf(self, target).slow = math.max(statusOf(self, target).slow or 0, seconds or STICKY_SLOW_TIME)
 end
 
-function ItemEffects:applyPoison(target, seconds)
+function ItemEffects:applyPoison(target, seconds, dps)
   local entry = statusOf(self, target)
+  if (entry.poison or 0) <= 0 then
+    entry.poisonDps = nil
+  end
   entry.poison = math.max(entry.poison or 0, seconds or POISON_TIME)
+  entry.poisonDps = math.max(entry.poisonDps or 0, dps or POISON_DPS)
   entry.tick = entry.tick or POISON_TICK
 end
 
+function ItemEffects:applyBleed(target, seconds)
+  local entry = statusOf(self, target)
+  entry.bleed = math.max(entry.bleed or 0, seconds or BLEED_TIME)
+  entry.bleedTick = entry.bleedTick or BLEED_TICK
+end
+
 -- Multiply the dt you give a slowed target's update by this.
+-- Caramel slow and the Fire Extinguisher's wet status (wet.lua) don't stack.
 function ItemEffects:timeScale(target)
   local entry = self.status[target]
-  if entry and (entry.slow or 0) > 0 then
+  if entry and (entry.slow or 0) > 0 or (target.wetSlowRemaining or 0) > 0 then
     return STICKY_SLOW_FACTOR
   end
   return 1
+end
+
+-- Playdough Shield: called when a hit gets through.
+function ItemEffects:startShield()
+  self.shield = SHIELD_TIME
 end
 
 function ItemEffects:launch(target, dirX, dirY, speed, seconds)
@@ -137,12 +165,15 @@ function ItemEffects:launch(target, dirX, dirY, speed, seconds)
   entry.launch = { vx = dirX * speed, vy = dirY * speed, time = seconds, total = seconds }
 end
 
--- Caramel shots are ordinary sweat projectiles flagged `sticky`. Their hit handling lives
--- in the projectile module, so we watch for a sticky shot disappearing next to a target.
+-- Caramel shots (`sticky`) and Kitchen Knife shots (`knife`) are ordinary sweat
+-- projectiles. Their hit handling lives in the projectile module, so we watch for one
+-- disappearing next to a target: sticky shots slow it, knives make it bleed.
 function ItemEffects:snapshotSticky(projectiles)
   local snapshot = {}
   for _, projectile in ipairs(projectiles) do
-    if projectile.sticky and not projectile.pierce then -- piercing shots slow via onPierce
+    -- piercing shots slow / bleed via onPierce / onHit instead
+    if (projectile.sticky or projectile.knife) and not projectile.pierce
+        and not projectile.onHit then -- shots with onHit handle it in sweat_projectile.lua
       snapshot[#snapshot + 1] = { projectile = projectile, x = projectile.x, y = projectile.y }
     end
   end
@@ -166,7 +197,12 @@ function ItemEffects:resolveSticky(projectiles, targets)
           local nearOld = (target.x - entry.x) ^ 2 + (target.y - entry.y) ^ 2 <= reach * reach
           local nearNew = (target.x - px) ^ 2 + (target.y - py) ^ 2 <= reach * reach
           if nearOld or nearNew then
-            self:applySlow(target, STICKY_SLOW_TIME)
+            if entry.projectile.sticky then
+              self:applySlow(target, STICKY_SLOW_TIME)
+            end
+            if entry.projectile.knife then
+              self:applyBleed(target, BLEED_TIME)
+            end
             break
           end
         end
@@ -290,7 +326,7 @@ function ItemEffects:startMirror(player)
     x = player.x + MIRROR_OFFSET_X,
     y = player.y,
     proxy = setmetatable({ ghostAlpha = 0.5, ghostTint = { 0.7, 0.85, 1 },
-      damageInvulnerabilityTimer = 0 }, { __index = player }),
+      damageInvulnerabilityTimer = 0, foamBurstDirection = false }, { __index = player }),
   }
   return true
 end
@@ -613,6 +649,55 @@ function ItemEffects:finishHoming(dt)
 end
 
 ----------------------------------------------------------------------
+-- Garlic and Playdough Shield
+----------------------------------------------------------------------
+
+local function updateGarlic(self, dt, ctx)
+  self.garlicActive = ctx.hasGarlic or nil
+  if not ctx.hasGarlic then
+    return
+  end
+  self.garlicTime = (self.garlicTime or 0) + dt
+  self.garlicRefresh = self.garlicRefresh - dt
+  if self.garlicRefresh > 0 then
+    return
+  end
+  self.garlicRefresh = GARLIC_REFRESH
+  local player = ctx.player
+  for _, target in ipairs(ctx.targets()) do
+    if target.alive then
+      local reach = GARLIC_RADIUS + halfSize(target)
+      if (target.x - player.x) ^ 2 + (target.y - player.y) ^ 2 <= reach * reach then
+        self:applyPoison(target, GARLIC_TIME, GARLIC_DPS)
+      end
+    end
+  end
+end
+
+-- ctx.reflectShot(dirX, dirY) fires a sweat shot from Matthew back along that direction.
+local function updateShield(self, dt, ctx)
+  if self.shield <= 0 then
+    return
+  end
+  self.shield = math.max(0, self.shield - dt)
+  if not ctx.enemyShots or not ctx.reflectShot then
+    return
+  end
+  local player = ctx.player
+  eachEnemyShot(ctx.enemyShots(), function(list, index, shot)
+    local reach = SHIELD_RADIUS + (tonumber(shot.radius) or BUH_SHOT_RADIUS)
+    local dx, dy = shot.x - player.x, shot.y - (player.y - 10)
+    if dx * dx + dy * dy <= reach * reach then
+      destroyShot(list, index, shot)
+      if dx == 0 and dy == 0 then
+        dy = -1
+      end
+      ctx.reflectShot(dx, dy)
+    end
+  end)
+end
+
+----------------------------------------------------------------------
 -- Mom's Oven Mitts
 ----------------------------------------------------------------------
 
@@ -634,9 +719,17 @@ end
 ----------------------------------------------------------------------
 
 -- ctx: player, targets() -> list, damage(target, n), bounds{left,right,top,bottom},
--- pushOut(entity) (optional), hasBuh, enemyShots() -> list of enemy shot lists.
+-- pushOut(entity) (optional), hasBuh, hasGarlic, enemyShots() -> list of enemy shot lists,
+-- reflectShot(dirX, dirY) (optional, Playdough Shield).
 function ItemEffects:update(dt, ctx)
   updateBuh(self, dt, ctx)
+  updateGarlic(self, dt, ctx)
+  updateShield(self, dt, ctx)
+  for _, target in ipairs(ctx.targets()) do -- the Fire Extinguisher's wet status wears off
+    if (target.wetSlowRemaining or 0) > 0 then
+      Wet.update(target, dt)
+    end
+  end
   age(self.rings, dt, BUH_RING_TIME)
   age(self.puffs, dt, STEAM_TIME)
   if self.lollipop then updateLollipop(self, dt, ctx) end
@@ -674,7 +767,18 @@ function ItemEffects:update(dt, ctx)
         entry.tick = (entry.tick or POISON_TICK) - dt
         if entry.tick <= 0 then
           entry.tick = entry.tick + POISON_TICK
-          ctx.damage(target, POISON_DPS * POISON_TICK)
+          ctx.damage(target, (entry.poisonDps or POISON_DPS) * POISON_TICK)
+        end
+      end
+      if (entry.bleed or 0) > 0 and target.alive then
+        entry.bleed = entry.bleed - dt
+        entry.bleedTick = (entry.bleedTick or BLEED_TICK) - dt
+        if entry.bleedTick <= 0 then
+          entry.bleedTick = entry.bleedTick + BLEED_TICK
+          ctx.damage(target, BLEED_DPS * BLEED_TICK)
+        end
+        if entry.bleed <= 0 then
+          entry.bleedTick = nil
         end
       end
       local launch = entry.launch
@@ -781,9 +885,16 @@ function ItemEffects:drawBuh(camera, player, inFront)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
--- Under the player: the mirror clone, the fart clouds and (when behind him) Mr. Buh.
+-- Under the player: Garlic breath, the mirror clone, the fart clouds and (when behind
+-- him) Mr. Buh.
 function ItemEffects:drawUnder(camera, renderer, player)
   self:loadImages()
+  if self.garlicActive and player then -- a faint, slowly pulsing green haze
+    local pulse = 0.5 + 0.5 * math.sin((self.garlicTime or 0) * 2.5)
+    love.graphics.setColor(0.62, 0.85, 0.35, 0.08 + 0.05 * pulse)
+    love.graphics.circle('fill', math.floor(player.x - camera.x),
+      math.floor(player.y - camera.y), GARLIC_RADIUS)
+  end
   if self.fartImage then
     for _, cloud in ipairs(self.clouds) do
       local progress = cloud.time / FART_DURATION
@@ -811,6 +922,17 @@ end
 function ItemEffects:drawOver(camera, player, lollipopImage)
   local time = love.timer.getTime()
   self:drawBuh(camera, player, true)
+  if self.shield > 0 and player then -- Playdough Shield: blinks in its last second
+    if self.shield > 1 or math.floor(self.shield * 10) % 2 == 0 then
+      local x, y = math.floor(player.x - camera.x), math.floor(player.y - camera.y - 10)
+      love.graphics.setColor(0.55, 0.8, 1, 0.18)
+      love.graphics.circle('fill', x, y, SHIELD_RADIUS)
+      love.graphics.setColor(0.7, 0.9, 1, 0.75)
+      love.graphics.setLineWidth(3)
+      love.graphics.circle('line', x, y, SHIELD_RADIUS)
+      love.graphics.setLineWidth(1)
+    end
+  end
   for _, ring in ipairs(self.rings) do -- Mr. Buh's air blast
     local progress = ring.time / BUH_RING_TIME
     local x, y = math.floor(ring.x - camera.x), math.floor(ring.y - camera.y)
@@ -843,6 +965,10 @@ function ItemEffects:drawOver(camera, player, lollipopImage)
       if (entry.slow or 0) > 0 then
         love.graphics.setColor(0.85, 0.55, 0.2, 0.9)
         love.graphics.rectangle('fill', x - 8, y + 6, 16, 4)
+      end
+      if (entry.bleed or 0) > 0 then -- Kitchen Knife: falling blood drops
+        love.graphics.setColor(0.75, 0.05, 0.08, 0.9)
+        love.graphics.circle('fill', x, y + math.floor((time * 16) % 10), 2)
       end
     end
   end
