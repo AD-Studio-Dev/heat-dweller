@@ -13,7 +13,7 @@ setmetatable(AggressiveFly, { __index = Fly }) -- everything not overridden come
 -- Uses the bottom row of fly.png (see fly.lua): two 32x16 wing frames.
 local FRAME_COUNT = 2
 local ROW_Y = 16
-local FPS = 14
+local FPS = 20
 
 local image
 local quads = {}

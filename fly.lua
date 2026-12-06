@@ -15,8 +15,8 @@ Fly.frames = {
     { x = 32, y = 0, w = 32, h = 16, duration = 0.1 },
   },
   idle = {
-    { x = 0, y = 0, w = 32, h = 16, duration = 0.035 },
-    { x = 32, y = 0, w = 32, h = 16, duration = 0.035 },
+    { x = 0, y = 0, w = 32, h = 16, duration = 0.05 },
+    { x = 32, y = 0, w = 32, h = 16, duration = 0.05 },
   },
 }
 
@@ -218,17 +218,11 @@ function Fly:update(dt, player, world)
   end
 end
 
--- Draws one fly frame (shared with the Aggressive Fly). The art faces right; it is
--- mirrored while the fly moves left, and fades in while appearing.
+-- Draws one fly frame (shared with the Aggressive Fly) and fades in while appearing.
 function Fly:drawFrame(image, quad, camera)
   camera = camera or { x = 0, y = 0 }
   local screenX = math.floor(self.x - camera.x)
   local screenY = math.floor(self.y - camera.y)
-  if (self.velocityX or 0) < -5 then
-    self.facingLeft = true
-  elseif (self.velocityX or 0) > 5 then
-    self.facingLeft = false
-  end
   local alpha = 1
   if self.state == 'appearing' then
     alpha = math.min(1, 0.25 * (self.animationFrame or 1))
@@ -242,7 +236,7 @@ function Fly:drawFrame(image, quad, camera)
     previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / 0.11))
   end
   love.graphics.draw(image, quad, screenX, screenY, 0,
-    self.facingLeft and -Fly.SCALE or Fly.SCALE, Fly.SCALE,
+    Fly.SCALE, Fly.SCALE,
     Fly.FRAME_WIDTH / 2, Fly.FRAME_HEIGHT / 2)
   if self.hitFlashTimer > 0 then
     Renderer.endRedFlash(previousShader)
