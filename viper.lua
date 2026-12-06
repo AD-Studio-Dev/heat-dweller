@@ -1,19 +1,14 @@
--- Lil' Snake follows Matthew while a sampled trail keeps its body segmented.
-local LilSnake = {}
-LilSnake.__index = LilSnake
+-- Viper follows Matthew while a sampled trail keeps its body segmented.
+local Viper = {}
+Viper.__index = Viper
 local Wet = require('wet')
+local PixelGrid = require('pixelgrid')
+local TRAIL_COIL_RADIUS = 160
 
-LilSnake.frameData = {
+Viper.frameData = {
   headRight = { x = 0, y = 0, w = 48, h = 48, duration = 0.1 },
-  headRightFlick = { x = 48, y = 0, w = 48, h = 48, duration = 0.1 },
-  headUp = { x = 96, y = 0, w = 48, h = 48, duration = 0.1 },
-  headUpFlick = { x = 144, y = 0, w = 48, h = 48, duration = 0.1 },
-  bodyUp = { x = 192, y = 0, w = 48, h = 48, duration = 0.1 },
-  bodyUpAlt = { x = 0, y = 48, w = 48, h = 48, duration = 0.1 },
-  bodyDown = { x = 48, y = 48, w = 48, h = 48, duration = 0.1 },
-  bodyDownAlt = { x = 96, y = 48, w = 48, h = 48, duration = 0.1 },
-  bodyRight = { x = 144, y = 48, w = 48, h = 48, duration = 0.1 },
-  bodyRightAlt = { x = 192, y = 48, w = 48, h = 48, duration = 0.1 },
+  headUp = { x = 48, y = 0, w = 48, h = 48, duration = 0.1 },
+  body = { x = 96, y = 0, w = 48, h = 48, duration = 0.1 },
 }
 
 -- Sound effects (resources/sfx/), static sources loaded once when this module is
@@ -23,12 +18,12 @@ local function loadSfx(path)
     return nil
   end
   if not love.filesystem.getInfo(path) then
-    print("Lil' Snake sound effect missing: " .. path)
+    print('Viper sound effect missing: ' .. path)
     return nil
   end
   local ok, source = pcall(love.audio.newSource, path, 'static')
   if not ok or not source then
-    print("Lil' Snake sound effect could not be loaded: " .. path .. ': ' .. tostring(source))
+    print('Viper sound effect could not be loaded: ' .. path .. ': ' .. tostring(source))
     return nil
   end
   return source
@@ -42,7 +37,7 @@ local function loadSfxGroup(paths)
   return group
 end
 
-LilSnake.sfx = {
+Viper.sfx = {
   hurt = loadSfxGroup({
     'resources/sfx/lil_snake_hurt.wav',
     'resources/sfx/lil_snake_hurt_2.wav',
@@ -59,9 +54,9 @@ local HURT_SOUND_COOLDOWN = 0.9
 local HURT_SOUND_CHANCE = 0.3
 
 -- Every loaded source, so main.lua can register them with the SFX volume setting.
-function LilSnake.getSfxSources()
+function Viper.getSfxSources()
   local sources = {}
-  for _, group in pairs(LilSnake.sfx) do
+  for _, group in pairs(Viper.sfx) do
     for _, source in ipairs(group) do
       sources[#sources + 1] = source
     end
@@ -81,7 +76,7 @@ local function playRandomSfx(group, varyPitch)
   source:play()
 end
 
-function LilSnake:playHurtSound()
+function Viper:playHurtSound()
   local now = love.timer.getTime()
   if self.lastHurtSoundTime and now - self.lastHurtSoundTime < HURT_SOUND_COOLDOWN then
     return
@@ -90,52 +85,85 @@ function LilSnake:playHurtSound()
     return -- skipped hit: the cooldown clock only restarts when a clip actually plays
   end
   self.lastHurtSoundTime = now
-  playRandomSfx(LilSnake.sfx.hurt, true)
+  playRandomSfx(Viper.sfx.hurt, true)
 end
 
-function LilSnake:playDeathSound()
+function Viper:playDeathSound()
   if self.deathSoundPlayed then
     return
   end
   self.deathSoundPlayed = true
-  playRandomSfx(LilSnake.sfx.death, false)
+  playRandomSfx(Viper.sfx.death, false)
 end
 
-function LilSnake.load()
-  if LilSnake.image then
+function Viper.load()
+  if Viper.image then
     return
   end
 
-  LilSnake.image = love.graphics.newImage('resources/gfx/bosses/lil_snake.png')
-  LilSnake.image:setFilter('nearest', 'nearest')
-  local imageWidth, imageHeight = LilSnake.image:getDimensions()
-  LilSnake.frames = {}
+  local imagePath = 'resources/gfx/bosses/viper.png'
+  local image
+  if love.filesystem.getInfo(imagePath) then
+    local ok, loadedImage = pcall(love.graphics.newImage, imagePath)
+    if ok then
+      image = loadedImage
+    else
+      print('Could not load ' .. imagePath .. ': ' .. tostring(loadedImage))
+    end
+  end
+  Viper.image = image or love.graphics.newImage('resources/gfx/bosses/lil_snake.png')
+  Viper.image:setFilter('nearest', 'nearest')
+  local imageWidth, imageHeight = Viper.image:getDimensions()
+  Viper.frames = {}
 
-  for name, frame in pairs(LilSnake.frameData) do
+  for name, frame in pairs(Viper.frameData) do
     frame.quad = love.graphics.newQuad(
       frame.x, frame.y, frame.w, frame.h, imageWidth, imageHeight
     )
-    LilSnake.frames[name] = frame
+    Viper.frames[name] = frame
+  end
+
+  local shadowPath = 'resources/gfx/effects/shadow.png'
+  if love.filesystem.getInfo(shadowPath) then
+    local ok, image = pcall(love.graphics.newImage, shadowPath)
+    if ok and image then
+      image:setFilter('nearest', 'nearest')
+      Viper.shadowImage = image
+    else
+      print('Could not load ' .. shadowPath .. ': ' .. tostring(image))
+    end
+  else
+    print('Missing image: ' .. shadowPath)
   end
 end
 
-function LilSnake.new(world)
-  LilSnake.load()
+local function createCoiledTrail(x, y, world, sampleSpacing, segmentSpacing, segments)
+  local boundary = 48
+  local radius = TRAIL_COIL_RADIUS
+  local trail = { { x = x, y = y, lengthToNext = 0 } }
+  local sampleCount = (segments + 1) * math.ceil(segmentSpacing / sampleSpacing) + 2
+  for index = 1, sampleCount do
+    local angle = index * sampleSpacing / radius
+    local nextX = math.max(boundary, math.min(world.width - boundary,
+      x + radius * (math.cos(angle) - 1)))
+    local nextY = math.max(boundary, math.min(world.height - boundary,
+      y + radius * math.sin(angle)))
+    local previous = trail[#trail]
+    previous.lengthToNext = math.sqrt((nextX - previous.x) ^ 2 + (nextY - previous.y) ^ 2)
+    trail[#trail + 1] = { x = nextX, y = nextY, lengthToNext = 0 }
+  end
+  return trail
+end
+
+function Viper.new(world)
+  Viper.load()
 
   local x = world.width / 2
   local y = world.height / 2
   local segmentSpacing = 64
   local trailSampleSpacing = 8
   local segments = 12
-  local trail = { { x = x, y = y, lengthToNext = 0 } }
-  for index = 1, (segments + 1) * math.ceil(segmentSpacing / trailSampleSpacing) + 2 do
-    trail[#trail].lengthToNext = trailSampleSpacing
-    trail[#trail + 1] = {
-      x = x + index * trailSampleSpacing,
-      y = y,
-      lengthToNext = 0,
-    }
-  end
+  local trail = createCoiledTrail(x, y, world, trailSampleSpacing, segmentSpacing, segments)
 
   return setmetatable({
     kind = 'lilsnake',
@@ -146,10 +174,11 @@ function LilSnake.new(world)
     health = 180,
     maxHealth = 180,
     hitFlashTimer = 0,
+    maxSegments = segments,
+    activeSegments = segments,
     speed = 180,
     alive = true,
-    animationTimer = 0,
-    animationFrame = 1,
+    animationTime = 0,
     facing = 'left',
     trail = trail,
     trailSampleSpacing = trailSampleSpacing,
@@ -162,10 +191,14 @@ function LilSnake.new(world)
     locomotionTurnTimer = 0,
     holeSpawnTimer = 0,
     holes = {},
-  }, LilSnake)
+    entryGraceTimer = 0.85,
+    spawnPositioned = false,
+    projectiles = {},
+    popEffects = {},
+  }, Viper)
 end
 
-function LilSnake:getTrailPosition(distanceBehind)
+function Viper:getTrailPosition(distanceBehind)
   local remaining = distanceBehind
   for index = 1, #self.trail - 1 do
     local first = self.trail[index]
@@ -188,7 +221,7 @@ function LilSnake:getTrailPosition(distanceBehind)
   return { x = last.x, y = last.y }
 end
 
-function LilSnake:normalizeTrail()
+function Viper:normalizeTrail()
   for index = 1, #self.trail - 1 do
     local first = self.trail[index]
     local second = self.trail[index + 1]
@@ -198,11 +231,11 @@ function LilSnake:normalizeTrail()
   end
 end
 
-function LilSnake:getSegmentPosition(index)
+function Viper:getSegmentPosition(index)
   return self:getTrailPosition(self.segmentSpacing * index)
 end
 
-function LilSnake:recordHeadMovement(distance)
+function Viper:recordHeadMovement(distance)
   if distance <= 0 then
     return
   end
@@ -231,7 +264,7 @@ local function getCardinalDirection(offsetX, offsetY)
   return 0, offsetY < 0 and -1 or 1
 end
 
-function LilSnake:chooseLocomotionDirection(player)
+function Viper:chooseLocomotionDirection(player)
   local offsetX, offsetY = player.x - self.x, player.y - self.y
   local directionX, directionY = self.locomotionDirectionX, self.locomotionDirectionY
   if offsetX ~= 0 or offsetY ~= 0 then
@@ -255,7 +288,7 @@ function LilSnake:chooseLocomotionDirection(player)
   return directionX, directionY
 end
 
-function LilSnake:spawnFloorHole(player)
+function Viper:spawnFloorHole(player)
   local radius = 30
   local safeDistance = radius + math.max(player.width, player.height) / 2 + 12
   local playerOffsetX, playerOffsetY = player.x - self.x, player.y - self.y
@@ -279,14 +312,46 @@ function LilSnake:spawnFloorHole(player)
   }
 end
 
+function Viper:updateActiveSegments()
+  local targetSegments = math.max(0,
+    math.ceil((self.health / self.maxHealth) * self.maxSegments))
+  targetSegments = math.min(self.activeSegments, targetSegments)
+  for index = self.activeSegments, targetSegments + 1, -1 do
+    local segment = self:getSegmentPosition(index)
+    self.popEffects[#self.popEffects + 1] = {
+      x = segment.x,
+      y = segment.y,
+      life = 0.32,
+      maxLife = 0.32,
+    }
+    for direction = 1, 4 do
+      local angle = math.rad(45 + (direction - 1) * 90)
+      self.projectiles[#self.projectiles + 1] = {
+        x = segment.x,
+        y = segment.y,
+        vx = math.cos(angle) * 245,
+        vy = math.sin(angle) * 245,
+        radius = 8,
+        damage = 10,
+        lifetime = 4,
+        alive = true,
+        direction = direction,
+      }
+    end
+  end
+  self.activeSegments = targetSegments
+  self.speed = 180 + (self.maxSegments - self.activeSegments) * (55 / self.maxSegments)
+end
+
 -- Returns true when this hit kills it (same shape as the other bosses). Every damage
 -- route goes through here: damageTarget() in main.lua calls it when it exists.
-function LilSnake:takeDamage(amount)
+function Viper:takeDamage(amount)
   if not self.alive then
     return false
   end
   self.hitFlashTimer = 0.11
   self.health = math.max(0, self.health - (amount or 0))
+  self:updateActiveSegments()
   if self.health <= 0 then
     self.alive = false
     self:playDeathSound()
@@ -297,7 +362,7 @@ function LilSnake:takeDamage(amount)
   return self.health <= 0
 end
 
-function LilSnake:updateFloorHoles(dt)
+function Viper:updateFloorHoles(dt)
   for index = #self.holes, 1, -1 do
     local hole = self.holes[index]
     hole.lifetime = (hole.lifetime or 20) - dt
@@ -307,8 +372,86 @@ function LilSnake:updateFloorHoles(dt)
   end
 end
 
-function LilSnake:update(dt, player)
+local function overlapsSolid(x, y, radius, solids)
+  for _, rect in ipairs(solids or {}) do
+    local closestX = math.max(rect.x, math.min(x, rect.x + rect.width))
+    local closestY = math.max(rect.y, math.min(y, rect.y + rect.height))
+    local offsetX, offsetY = x - closestX, y - closestY
+    if offsetX * offsetX + offsetY * offsetY <= radius * radius then
+      return true
+    end
+  end
+  return false
+end
+
+function Viper:updateProjectiles(dt, player, world)
+  local edge = world.wall or 0
+  local playerRadius = player and math.max(player.width or 32, player.height or 32) * 0.35 or 0
+  for index = #self.projectiles, 1, -1 do
+    local projectile = self.projectiles[index]
+    projectile.x = projectile.x + projectile.vx * dt
+    projectile.y = projectile.y + projectile.vy * dt
+    projectile.lifetime = projectile.lifetime - dt
+    local hitPlayer = false
+    if player then
+      local offsetX, offsetY = player.x - projectile.x, player.y - projectile.y
+      local hitRange = playerRadius + projectile.radius
+      hitPlayer = offsetX * offsetX + offsetY * offsetY <= hitRange * hitRange
+    end
+    if hitPlayer then
+      player:takeDamage(projectile.damage, 'boss')
+      projectile.alive = false
+    elseif projectile.lifetime <= 0
+        or projectile.x < edge + projectile.radius
+        or projectile.x > world.width - edge - projectile.radius
+        or projectile.y < edge + projectile.radius
+        or projectile.y > world.height - edge - projectile.radius
+        or overlapsSolid(projectile.x, projectile.y, projectile.radius, world.solidObstacles) then
+      projectile.alive = false
+    end
+    if not projectile.alive then
+      table.remove(self.projectiles, index)
+    end
+  end
+end
+
+function Viper:updatePopEffects(dt)
+  for index = #self.popEffects, 1, -1 do
+    local effect = self.popEffects[index]
+    effect.life = effect.life - dt
+    if effect.life <= 0 then
+      table.remove(self.popEffects, index)
+    end
+  end
+end
+
+function Viper:positionAwayFromPlayer(player)
+  local boundary = math.max(self.width, self.height) / 2
+  local targetX = player.x <= self.world.width / 2 and self.world.width - boundary
+    or boundary + TRAIL_COIL_RADIUS * 2
+  local targetY = player.y <= self.world.height / 2 and self.world.height - boundary - TRAIL_COIL_RADIUS
+    or boundary + TRAIL_COIL_RADIUS
+  self.x = math.max(boundary, math.min(self.world.width - boundary, targetX))
+  self.y = math.max(boundary, math.min(self.world.height - boundary, targetY))
+  self.trail = createCoiledTrail(self.x, self.y, self.world, self.trailSampleSpacing,
+    self.segmentSpacing, self.segmentCount)
+  self.trailDistance = 0
+end
+
+function Viper:update(dt, player, world)
+  world = world or self.world
+  if not self.spawnPositioned then
+    local offsetX, offsetY = player.x - self.x, player.y - self.y
+    if offsetX * offsetX + offsetY * offsetY < 280 * 280 then
+      self:positionAwayFromPlayer(player)
+    end
+    self.spawnPositioned = true
+  end
+
   self:updateFloorHoles(dt)
+  self:updateActiveSegments()
+  self:updateProjectiles(dt, player, world)
+  self:updatePopEffects(dt)
   if not self.alive then
     self:playDeathSound() -- killed by code that wrote health / alive directly
     return
@@ -321,16 +464,15 @@ function LilSnake:update(dt, player)
     self.hitFlashTimer = 0.11
   end
   self.lastHealth = self.health
+  self.animationTime = self.animationTime + dt
+  if self.entryGraceTimer > 0 then
+    self.entryGraceTimer = math.max(0, self.entryGraceTimer - dt)
+    return
+  end
   local speedScale = Wet.update(self, dt)
 
   self:normalizeTrail()
-  self.animationTimer = self.animationTimer + dt
   self.locomotionTurnTimer = self.locomotionTurnTimer - dt
-  local frameDuration = LilSnake.frameData.headRight.duration
-  while self.animationTimer >= frameDuration do
-    self.animationTimer = self.animationTimer - frameDuration
-    self.animationFrame = self.animationFrame % 2 + 1
-  end
 
   if self.locomotionTurnTimer <= 0 then
     self:chooseLocomotionDirection(player)
@@ -345,8 +487,8 @@ function LilSnake:update(dt, player)
   local oldX, oldY = self.x, self.y
   local movement = self.speed * speedScale * dt
   local boundary = math.max(self.width, self.height) / 2
-  self.x = math.max(boundary, math.min(self.world.width - boundary, self.x + directionX * movement))
-  self.y = math.max(boundary, math.min(self.world.height - boundary, self.y + directionY * movement))
+  self.x = math.max(boundary, math.min(world.width - boundary, self.x + directionX * movement))
+  self.y = math.max(boundary, math.min(world.height - boundary, self.y + directionY * movement))
   local distanceMoved = math.abs(self.x - oldX) + math.abs(self.y - oldY)
   self:recordHeadMovement(distanceMoved)
 
@@ -363,7 +505,10 @@ end
 
 -- Returns 'head', 'body' or nil depending on what part of the snake overlaps
 -- the player.
-function LilSnake:touchesPlayer(player)
+function Viper:touchesPlayer(player)
+  if self.entryGraceTimer and self.entryGraceTimer > 0 then
+    return nil
+  end
   local playerRadius = player.width * 0.3
   local headReach = self.width * 0.38 + playerRadius
   local offsetX, offsetY = player.x - self.x, player.y - self.y
@@ -372,7 +517,7 @@ function LilSnake:touchesPlayer(player)
   end
 
   local bodyReach = 28 + playerRadius
-  for index = 1, self.segmentCount do
+  for index = 1, self.activeSegments do
     local segment = self:getSegmentPosition(index)
     local segmentX, segmentY = player.x - segment.x, player.y - segment.y
     if segmentX * segmentX + segmentY * segmentY <= bodyReach * bodyReach then
@@ -382,16 +527,7 @@ function LilSnake:touchesPlayer(player)
   return nil
 end
 
-local function getBodyFrame(direction, frame)
-  if direction == 'up' then
-    return frame == 1 and LilSnake.frames.bodyUp or LilSnake.frames.bodyUpAlt
-  elseif direction == 'down' then
-    return frame == 1 and LilSnake.frames.bodyDown or LilSnake.frames.bodyDownAlt
-  end
-  return frame == 1 and LilSnake.frames.bodyRight or LilSnake.frames.bodyRightAlt
-end
-
-function LilSnake:draw(camera)
+function Viper:draw(camera)
   if not self.alive then
     return
   end
@@ -400,14 +536,12 @@ function LilSnake:draw(camera)
     shakeX = math.random(-4, 4)
     shakeY = math.random(-4, 4)
   end
-  local animationFrame = self.animationFrame
-  local frameName
+  local frameName = 'headRight'
   if self.facing == 'up' or self.facing == 'down' then
-    frameName = animationFrame == 1 and 'headUp' or 'headUpFlick'
+    frameName = 'headUp'
   else
-    frameName = animationFrame == 1 and 'headRight' or 'headRightFlick'
+    frameName = 'headRight'
   end
-
   local headScaleX = self.facing == 'left' and -2 or 2
   local headScaleY = self.facing == 'down' and -2 or 2
   love.graphics.setColor(1, 1, 1, 1)
@@ -417,35 +551,44 @@ function LilSnake:draw(camera)
     previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / 0.11))
   end
 
-  for index = self.segmentCount, 1, -1 do
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  if Viper.shadowImage then
+    love.graphics.setColor(1, 1, 1, 0.32)
+    local shadowWidth, shadowHeight = Viper.shadowImage:getDimensions()
+    draw(Viper.shadowImage, math.floor(self.x - camera.x),
+      math.floor(self.y - camera.y + 28), 0, 1.5, 0.8,
+      shadowWidth / 2, shadowHeight / 2)
+    for index = self.activeSegments, 1, -1 do
+      local segment = self:getSegmentPosition(index)
+      draw(Viper.shadowImage, math.floor(segment.x - camera.x),
+        math.floor(segment.y - camera.y + 28), 0, 1.25, 0.7,
+        shadowWidth / 2, shadowHeight / 2)
+    end
+  end
+
+  for index = self.activeSegments, 1, -1 do
     local segment = self:getSegmentPosition(index)
     local previous = self:getSegmentPosition(math.max(1, index - 1))
     local directionX = previous.x - segment.x
-    local directionY = previous.y - segment.y
-    local direction
-    if math.abs(directionX) >= math.abs(directionY) then
-      direction = directionX < 0 and 'left' or 'right'
-    else
-      direction = directionY < 0 and 'up' or 'down'
-    end
-    local body = getBodyFrame(direction, animationFrame)
-    local bodyScaleX = direction == 'left' and -1.5 or 1.5
-    love.graphics.draw(
-      LilSnake.image,
-      body.quad,
+    local pulse = 1 + math.sin(self.animationTime * 7 - index * 0.55) * 0.055
+    local bodyScaleX = directionX < 0 and -1.5 * pulse or 1.5 * pulse
+    love.graphics.setColor(1, 1, 1, 1)
+    draw(
+      Viper.image,
+      Viper.frames.body.quad,
       math.floor(segment.x - camera.x + shakeX),
       math.floor(segment.y - camera.y + shakeY),
       0,
       bodyScaleX,
-      1.5,
+      1.5 * pulse,
       24,
       24
     )
   end
 
   love.graphics.draw(
-    LilSnake.image,
-    LilSnake.frames[frameName].quad,
+    Viper.image,
+    Viper.frames[frameName].quad,
     math.floor(self.x - camera.x + shakeX),
     math.floor(self.y - camera.y + shakeY),
     0,
@@ -461,4 +604,4 @@ function LilSnake:draw(camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
-return LilSnake
+return Viper

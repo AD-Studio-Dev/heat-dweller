@@ -24,6 +24,17 @@ Player.EVOLUTIONS = {
 
 -- Matthew fires 2.75 sweat shots a second before fire-rate items.
 Player.BASE_SHOTS_PER_SECOND = 2.75
+Player.MAX_SHOTS_PER_SECOND = 5.25
+Player.MIN_MAX_HEALTH = 20
+Player.MAX_MAX_HEALTH = 200
+
+local function clamp(value, minimum, maximum)
+  return math.max(minimum, math.min(value, maximum))
+end
+
+local function getSpeedCap(player)
+  return player.baseSpeed * 2
+end
 
 -- Damage as shown anywhere (HUD, character select, pause menu, victory screen): the
 -- exact value, never rounded to tenths; only trailing zeros go (3, 2.5, 7.6, 11.4).
@@ -111,11 +122,10 @@ function Player:applyItem(item)
       if amount < 0 then
         self:reduceMaxHealth(-amount)
       else
-        self.stats.maxHealth = self.stats.maxHealth + amount
-        self.stats.health = math.min(self.stats.health + amount, self.stats.maxHealth)
+        self:addMaxHealth(amount)
       end
     elseif stat == 'speed' then
-      self.speed = self.speed + amount
+      self.speed = math.min(self.speed + amount, getSpeedCap(self))
     elseif self.stats[stat] then
       self.stats[stat] = self.stats[stat] + amount
       if stat == 'flames' or stat == 'screwdrivers' then
@@ -123,6 +133,8 @@ function Player:applyItem(item)
       end
     end
   end
+
+  self:getMaxHealth()
 
   if item.effect or item.activeEffect then
     table.insert(self.activeEffects, {
@@ -174,7 +186,9 @@ function Player:getDamage()
 end
 
 function Player:getSpeed()
-  local speed = self.speed + (self.bonusSpeed or 0)
+  local speedCap = getSpeedCap(self)
+  self.speed = math.min(self.speed, speedCap)
+  local speed = math.min(self.speed + (self.bonusSpeed or 0), speedCap)
   if (self.frostSlowTimer or 0) > 0 then
     speed = speed * 0.65
   end
@@ -182,6 +196,7 @@ function Player:getSpeed()
 end
 
 function Player:takeDamage(amount, damageClass, floorType)
+  self:getMaxHealth()
   if self.damageInvulnerabilityTimer > 0 or self.stats.health <= 0 then
     return false
   end
@@ -226,12 +241,30 @@ function Player:takeDamage(amount, damageClass, floorType)
 end
 
 function Player:reduceMaxHealth(amount)
-  self.stats.maxHealth = math.max(0, self.stats.maxHealth - amount)
-  self.stats.health = math.min(self.stats.health, self.stats.maxHealth)
+  self.stats.maxHealth = clamp(
+    self.stats.maxHealth - amount, Player.MIN_MAX_HEALTH, Player.MAX_MAX_HEALTH)
+  self.stats.health = math.max(0, math.min(self.stats.health, self.stats.maxHealth))
 end
 
-local function clamp(value, minimum, maximum)
-  return math.max(minimum, math.min(value, maximum))
+function Player:getMaxHealth()
+  self.stats.maxHealth = clamp(
+    tonumber(self.stats.maxHealth) or Player.MIN_MAX_HEALTH,
+    Player.MIN_MAX_HEALTH,
+    Player.MAX_MAX_HEALTH
+  )
+  self.stats.health = math.max(0,
+    math.min(tonumber(self.stats.health) or 0, self.stats.maxHealth))
+  return self.stats.maxHealth
+end
+
+function Player:addMaxHealth(amount)
+  amount = tonumber(amount) or 0
+  local currentMaxHealth = self:getMaxHealth()
+  self.stats.maxHealth = clamp(
+    currentMaxHealth + amount, Player.MIN_MAX_HEALTH, Player.MAX_MAX_HEALTH)
+  self.stats.health = math.min(
+    self.stats.maxHealth, self.stats.health + math.max(0, amount))
+  return self.stats.maxHealth
 end
 
 local function blocksFloorHole(startX, startY, endX, endY, playerRadius, holes)
@@ -276,6 +309,7 @@ local function overlapsObstacle(x, y, playerRadius, obstacles)
 end
 
 function Player:update(dt, input, world)
+  self:getMaxHealth()
   local wasMoving = self.moving
   local previousWalkFacing = self.walkFacing
   local previousWalkSideways = self.walkSideways
@@ -399,16 +433,24 @@ function Player:update(dt, input, world)
   self.sweatShotCooldown = math.max(0, self.sweatShotCooldown - dt)
 end
 
--- Seconds between shots after fire-rate items. Single source of truth for both
--- the shooting cooldown and the HUD attack-speed readout.
-function Player:getShotCooldown()
+-- The stat-based fire rate is capped before any temporary burst effects are applied.
+function Player:getShotsPerSecond()
   local rateMultiplier = math.max(0.25, 1 + self.stats.fireRate)
-  return math.max(0.12, self.sweatShotDelay / rateMultiplier)
+  local baseRate = 1 / self.sweatShotDelay
+  return math.min(Player.MAX_SHOTS_PER_SECOND, baseRate * rateMultiplier)
 end
 
--- Shots per second (2.75 with no fire-rate items).
+function Player:getFireCooldown()
+  return 1 / self:getShotsPerSecond()
+end
+
+-- Existing combat and UI call sites use these names.
+function Player:getShotCooldown()
+  return self:getFireCooldown()
+end
+
 function Player:getAttackSpeed()
-  return 1 / self:getShotCooldown()
+  return self:getShotsPerSecond()
 end
 
 -- Shooting (sweat or Remote swing) turns the body facing and the head toward

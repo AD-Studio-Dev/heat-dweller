@@ -509,6 +509,16 @@ function Items:rerollPassiveInventory(player, x, y)
   return true
 end
 
+function Items:consumeHeldActive(itemId)
+  if self.heldActive and (itemId == nil or self.heldActive.id == itemId) then
+    self.heldActive = nil
+  end
+  self.cooldownRemaining = 0
+  if itemId ~= nil then
+    self.inventory[itemId] = nil
+  end
+end
+
 -- Collectibles lying on the floor belong to the room they are in. Call when Matthew
 -- goes through a door: the old room keeps its items (as plain data, so they save
 -- with the run) and the new room's items come back.

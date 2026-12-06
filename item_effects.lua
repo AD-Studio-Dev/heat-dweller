@@ -14,8 +14,8 @@ local FART_PATH = 'resources/gfx/effects/fart_cloud.png' -- 128x32, four 32x32 f
 local FART_FRAMES, FART_CELL, FART_SCALE = 4, 32, 6
 local FART_DURATION, FART_RADIUS, FART_KNOCK_SPEED, FART_KNOCK_TIME = 1.1, 120, 320, 0.2
 local POISON_TIME, POISON_DPS, POISON_TICK = 4, 4, 0.25
--- Garlic: breath poisons enemies near Matthew for 5 seconds at 5 damage per second.
-local GARLIC_RADIUS, GARLIC_TIME, GARLIC_DPS, GARLIC_REFRESH = 96, 5, 5, 0.3
+-- Garlic: breath poisons nearby enemies for 3 seconds at 3 damage per second.
+local GARLIC_RADIUS, GARLIC_TIME, GARLIC_DPS, GARLIC_REFRESH = 72, 3, 3, 0.3
 -- Playdough Shield: reflects enemy shots that reach Matthew for 5 seconds after a hit.
 local SHIELD_TIME, SHIELD_RADIUS = 5, 56
 -- Kitchen Knife: bleeding deals 1 damage a second for 5 seconds.
@@ -33,8 +33,8 @@ local STICKY_SLOW_TIME, STICKY_SLOW_FACTOR = 3, 0.5
 -- Spoiled Ice Cream: 3-4 friendly flies that orbit Matthew, then home in on enemies.
 local FLY_PATH = 'resources/gfx/effects/friendly_fly.png' -- 64x16: two 32x16 wing frames
 local FLY_CELL_WIDTH, FLY_CELL_HEIGHT, FLY_FRAMES, FLY_SCALE, FLY_FPS = 32, 16, 2, 2, 14
-local FLY_MAX, FLY_LIFETIME, FLY_ORBIT_RADIUS, FLY_ORBIT_SPEED = 8, 14, 64, 3
-local FLY_SIGHT, FLY_SPEED, FLY_TURN, FLY_DAMAGE_MULTIPLIER = 460, 420, 9, 2
+local FLY_MAX, FLY_LIFETIME, FLY_ORBIT_RADIUS, FLY_ORBIT_SPEED = 6, 14, 64, 3
+local FLY_SIGHT, FLY_SPEED, FLY_TURN, FLY_DAMAGE_MULTIPLIER = 460, 420, 9, 1.25
 
 -- Mr. Buh: a blocker familiar that trails Matthew.
 local BUH_PATH = 'resources/gfx/effects/mr_buh.png' -- 512x32: frames 1-8 front, 9-16 back
@@ -46,8 +46,8 @@ local BUH_HITS, BUH_REGROW_TIME, BUH_SMALL_SCALE = 3, 6, 0.2
 local BUH_BLAST_RADIUS, BUH_KNOCK_SPEED, BUH_KNOCK_TIME = 60, 600, 0.2
 local BUH_RING_TIME = 0.3
 
--- Unlit Candle: sweat curves toward the nearest enemy.
-local HOMING_RANGE, HOMING_TURN = 340, 5 -- px, radians per second
+-- Unlit Candle: sweat gently curves toward the nearest enemy.
+local HOMING_RANGE, HOMING_TURN = 235, 1.85 -- px, radians per second
 
 local STEAM_TIME = 0.7
 

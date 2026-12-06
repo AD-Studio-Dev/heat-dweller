@@ -1,6 +1,6 @@
 -- Player rendering. Atlas loading belongs in atlas.lua.
 ---@diagnostic disable: undefined-global
-local LilSnake = require('lil_snake')
+local Viper = require('viper')
 local Json = require('json')
 local PixelGrid = require('pixelgrid')
 local Player = require('player') -- Player.formatDamage: exact damage, never rounded
@@ -106,6 +106,7 @@ local EXTRA_HEARTS = {
   { kind = 'gold', statKey = 'goldHealth' },
 }
 local HP_PER_HEART = 20
+local HEARTS_PER_ROW, MAX_VISIBLE_HEARTS = 5, 10
 
 -- Slices the sheet into { red = {full, half}, empty = quad, toxic = {...}, ice = {...},
 -- gold = {...} }. Cells that fall outside the image are left nil and simply not drawn.
@@ -296,7 +297,7 @@ local STELLA_HAIR_BY_HEAD = {
 }
 
 function Renderer.new(atlas)
-  LilSnake.load()
+  Viper.load()
   if not redFlashShader and love.graphics.newShader then
     local ok, shader = pcall(love.graphics.newShader, RED_FLASH_SHADER_SOURCE)
     if ok then
@@ -431,17 +432,20 @@ function Renderer.new(atlas)
   end
   renderer.matthewPortrait = love.graphics.newImage('resources/gfx/ui/boss/playericon_001_matthew.png')
   renderer.crawlerPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_crawler.png')
-  renderer.lilSnakePortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_lil_snake.png')
+  renderer.viperPortrait = loadOptionalImage('resources/gfx/ui/boss/portrait_viper.png')
+    or Viper.image
+  renderer.viperPortraitQuad = Viper.frames.headRight.quad
   renderer.playerNameImage = love.graphics.newImage('resources/gfx/ui/boss/playername_001_matthew.png')
   renderer.playerIconImage = love.graphics.newImage('resources/gfx/ui/boss/playericon_001_matthew.png')
   renderer.vsImage = love.graphics.newImage('resources/gfx/ui/boss/vs.png')
-  renderer.lilSnakeNameImage = love.graphics.newImage('resources/gfx/ui/boss/bossname_lil_snake.png')
+  renderer.viperNameImage = loadOptionalImage('resources/gfx/ui/boss/bossname_viper.png')
   local crawlerNamePath = 'resources/gfx/ui/boss/bossname_the_crawler.png'
   if love.filesystem.getInfo(crawlerNamePath) then
     renderer.crawlerNameImage = love.graphics.newImage(crawlerNamePath)
     renderer.crawlerNameImage:setFilter('nearest', 'nearest')
   end
-  renderer.lilSnakeImage = LilSnake.image
+  renderer.viperImage = Viper.image
+  renderer.viperProjectileImage = renderer.geometricProjectileImage
   -- Boss intro name banners. Optional files: a missing one just falls back to text.
   local function loadBossName(...)
     for _, path in ipairs({ ... }) do
@@ -471,11 +475,9 @@ function Renderer.new(atlas)
   renderer.stuffingProjectileImage:setFilter('nearest', 'nearest')
   renderer.matthewPortrait:setFilter('nearest', 'nearest')
   renderer.crawlerPortrait:setFilter('nearest', 'nearest')
-  renderer.lilSnakePortrait:setFilter('nearest', 'nearest')
   renderer.playerNameImage:setFilter('nearest', 'nearest')
   renderer.playerIconImage:setFilter('nearest', 'nearest')
   renderer.vsImage:setFilter('nearest', 'nearest')
-  renderer.lilSnakeNameImage:setFilter('nearest', 'nearest')
   renderer.enemyQuads = {}
   -- spider.png: 4 frames of 16 x 16 in a row. Frame 1 is the idle pose; 1 -> 4 loops to walk.
   renderer.spiderQuads = {}
@@ -537,7 +539,6 @@ function Renderer.new(atlas)
   end
   renderer.matthewPortraitQuad = love.graphics.newQuad(0, 0, 64, 64, renderer.matthewPortrait:getDimensions())
   renderer.crawlerPortraitQuad = love.graphics.newQuad(0, 0, 64, 64, renderer.crawlerPortrait:getDimensions())
-  renderer.lilSnakePortraitQuad = LilSnake.frames.headRight.quad
   renderer.heartsImage = love.graphics.newImage('resources/gfx/ui/hud/heartshud.png')
   renderer.heartsImage:setFilter('nearest', 'nearest')
   renderer.coinsIcon = love.graphics.newImage('resources/gfx/ui/hud/coins_icon.png')
@@ -646,20 +647,44 @@ function Renderer:drawBossHealthBarSprite(boss)
   local label = boss.kind == 'malice' and 'MALICE'
     or boss.kind == 'big_broach' and 'BIG BROACH'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
-    or boss.kind == 'lilsnake' and "LIL' SNAKE"
+    or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
     or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
     or boss.kind == 'stuffing' and 'THE STUFFING' or 'THE CRAWLER'
   love.graphics.setFont(self.smallFont)
   local labelX = math.floor((love.graphics.getWidth() - self.smallFont:getWidth(label)) / 2)
   local labelY = y - self.smallFont:getHeight() - 2
-  love.graphics.setColor(0, 0, 0, 0.65)
-  love.graphics.print(label, labelX + 1, labelY + 1)
-  love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.print(label, labelX, labelY)
+  if boss.kind == 'lilsnake' and self.viperNameImage then
+    local nameWidth, nameHeight = self.viperNameImage:getDimensions()
+    local scale = math.min(2, 200 / nameWidth, 28 / nameHeight)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(self.viperNameImage,
+      math.floor((love.graphics.getWidth() - nameWidth * scale) / 2),
+      math.floor(labelY - (nameHeight * scale - self.smallFont:getHeight()) / 2),
+      0, scale, scale)
+  else
+    love.graphics.setColor(0, 0, 0, 0.65)
+    love.graphics.print(label, labelX + 1, labelY + 1)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.print(label, labelX, labelY)
+  end
 
   love.graphics.setColor(1, 1, 1, 1)
   love.graphics.draw(image, quads.empty, x, y, 0, scale, scale)
+  if boss.kind == 'lilsnake' then
+    local portrait = self.viperPortrait
+    local portraitSize = 40
+    local portraitX = x - portraitSize - 8
+    local portraitY = y - 4
+    love.graphics.setColor(1, 1, 1, 1)
+    if portrait == Viper.image then
+      love.graphics.draw(portrait, self.viperPortraitQuad,
+        portraitX, portraitY, 0, portraitSize / 48, portraitSize / 48)
+    else
+      love.graphics.draw(portrait, portraitX, portraitY, 0,
+        portraitSize / portrait:getWidth(), portraitSize / portrait:getHeight())
+    end
+  end
   local function drawFill(fraction, r, g, b, a)
     local width = math.floor(imageWidth * fraction + 0.5)
     if width > 0 then
@@ -696,14 +721,21 @@ function Renderer:drawBossHealthBar(boss)
   local label = boss.kind == 'malice' and 'MALICE'
     or boss.kind == 'big_broach' and 'BIG BROACH'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
-    or boss.kind == 'lilsnake' and "LIL' SNAKE"
+    or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
     or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
     or boss.kind == 'stuffing' and 'THE STUFFING' or 'THE CRAWLER'
 
   love.graphics.setFont(self.smallFont)
   love.graphics.setColor(0.98, 0.82, 0.56, 1)
-  love.graphics.printf(label, panelX, y + 2, nameWidth, 'left')
+  if boss.kind == 'lilsnake' and self.viperNameImage then
+    local nameImageWidth, nameImageHeight = self.viperNameImage:getDimensions()
+    local nameScale = math.min(1, nameWidth / nameImageWidth, 18 / nameImageHeight)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(self.viperNameImage, panelX, y + 1, 0, nameScale, nameScale)
+  else
+    love.graphics.printf(label, panelX, y + 2, nameWidth, 'left')
+  end
   love.graphics.setColor(0.12, 0.065, 0.025, 0.95)
   love.graphics.rectangle('fill', x - 4, y - 4, barWidth + 8, height + 8, 4, 4)
   love.graphics.setColor(0.58, 0.31, 0.1, 1)
@@ -715,7 +747,7 @@ function Renderer:drawBossHealthBar(boss)
   love.graphics.setColor(1, 0.69, 0.18, 1)
   love.graphics.rectangle('fill', x, y, barWidth * healthRatio, height, 2, 2)
   local portrait = boss.kind == 'geometric' and self.geometricPortrait
-    or boss.kind == 'lilsnake' and self.lilSnakePortrait
+    or boss.kind == 'lilsnake' and self.viperPortrait
     or boss.kind == 'elemental_twins' and self.elementalTwinsImage
     or boss.kind == 'stuffing' and self.stuffingPortrait
     or boss.kind == 'sogface' and require('sogface').getPortrait(boss.variant)
@@ -743,14 +775,19 @@ function Renderer:drawBossHealthBar(boss)
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
-  love.graphics.draw(
-    portrait,
-    math.floor(portraitX),
-    math.floor(portraitY),
-    0,
-    iconSize / portrait:getWidth(),
-    iconSize / portrait:getHeight()
-  )
+  if boss.kind == 'lilsnake' and portrait == Viper.image then
+    love.graphics.draw(portrait, self.viperPortraitQuad,
+      math.floor(portraitX), math.floor(portraitY), 0, iconSize / 48, iconSize / 48)
+  else
+    love.graphics.draw(
+      portrait,
+      math.floor(portraitX),
+      math.floor(portraitY),
+      0,
+      iconSize / portrait:getWidth(),
+      iconSize / portrait:getHeight()
+    )
+  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -1247,6 +1284,40 @@ function Renderer:drawStuffingProjectile(projectile, camera)
   )
 end
 
+function Renderer:drawViperProjectiles(boss, camera)
+  if not boss then
+    return
+  end
+  for _, effect in ipairs(boss.popEffects or {}) do
+    local progress = 1 - effect.life / effect.maxLife
+    local alpha = math.max(0, 1 - progress)
+    local x, y = math.floor(effect.x - camera.x), math.floor(effect.y - camera.y)
+    love.graphics.setColor(0.82, 0.96, 0.42, alpha * 0.35)
+    love.graphics.circle('fill', x, y, 14 * (1 - progress * 0.45))
+    love.graphics.setColor(0.88, 0.23, 0.16, alpha)
+    love.graphics.setLineWidth(2)
+    love.graphics.circle('line', x, y, 8 + progress * 25)
+  end
+  for _, projectile in ipairs(boss.projectiles or {}) do
+    local x, y = math.floor(projectile.x - camera.x), math.floor(projectile.y - camera.y)
+    local crimson = projectile.direction and projectile.direction % 2 == 0
+    local red, green, blue = crimson and 0.9 or 0.72, crimson and 0.2 or 0.82,
+      crimson and 0.14 or 0.28
+    if self.viperProjectileImage then
+      love.graphics.setColor(red, green, blue, 1)
+      love.graphics.draw(self.viperProjectileImage, x, y,
+        math.atan2(projectile.vy, projectile.vx), 1.2, 1.2,
+        self.viperProjectileImage:getWidth() / 2,
+        self.viperProjectileImage:getHeight() / 2)
+    else
+      love.graphics.setColor(red, green, blue, 1)
+      love.graphics.circle('fill', x, y, projectile.radius or 8)
+    end
+  end
+  love.graphics.setLineWidth(1)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 function Renderer:drawStuffing(boss, camera)
   if not boss or not boss.alive then
     return
@@ -1617,7 +1688,9 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
     portrait, portraitQuad, nameText = self.elementalTwinsImage,
       self.elementalTwinsQuads[1], 'ELEMENTAL TWINS'
   elseif bossType == 'lilsnake' then
-    portrait, nameImage, nameText = self.lilSnakePortrait, self.lilSnakeNameImage, "LIL' SNAKE"
+    portrait = self.viperPortrait
+    portraitQuad = portrait == Viper.image and self.viperPortraitQuad or nil
+    nameImage, nameText = self.viperNameImage, 'VIPER'
   else
     portrait, nameImage, nameText = self.crawlerPortrait, self.crawlerNameImage, 'THE CRAWLER'
   end
@@ -2217,14 +2290,13 @@ end
 function Renderer:drawHud(player, items)
   local _, screenHeight = love.graphics.getDimensions()
 
-  -- Hearts: one horizontal row in the top-left corner.
-  -- Matthew has 3 red containers (60 HP), so he gets exactly 3 hearts.
+  -- Hearts use two rows of five in the top-left corner.
   local hudScale = 2 -- each 16x16 heart is drawn at an exact 2x (32x32 on screen)
   local heartSize = HEART_CELL * hudScale
   local heartSpacing = heartSize + 2
-  local heartsPerRow = 10
   local health = math.max(0, player.stats.health)
-  local heartCount = math.ceil(math.max(0, player.stats.maxHealth) / HP_PER_HEART)
+  local heartCount = math.min(MAX_VISIBLE_HEARTS,
+    math.ceil(math.max(0, player.stats.maxHealth) / HP_PER_HEART))
   local quads = self.heartQuads
 
   -- One slot per heart, in display order: every red container (full, half or empty),
@@ -2238,7 +2310,9 @@ function Renderer:drawHud(player, items)
   end
   for _, extra in ipairs(EXTRA_HEARTS) do
     local points = math.max(0, tonumber(player.stats[extra.statKey]) or 0)
-    for index = 1, math.ceil(points / HP_PER_HEART) do
+    local extraHeartCount = math.min(math.ceil(points / HP_PER_HEART),
+      MAX_VISIBLE_HEARTS - #slots)
+    for index = 1, extraHeartCount do
       slots[#slots + 1] = points - (index - 1) * HP_PER_HEART >= HP_PER_HEART
         and quads[extra.kind].full or quads[extra.kind].half
     end
@@ -2248,8 +2322,8 @@ function Renderer:drawHud(player, items)
   local heartsTop = HUD_MARGIN
   love.graphics.setColor(1, 1, 1, HUD_ALPHA)
   for index, quad in ipairs(slots) do
-    local column = (index - 1) % heartsPerRow
-    local row = math.floor((index - 1) / heartsPerRow)
+    local column = (index - 1) % HEARTS_PER_ROW
+    local row = math.floor((index - 1) / HEARTS_PER_ROW)
     love.graphics.draw(
       self.heartsImage,
       quad,

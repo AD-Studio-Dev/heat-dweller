@@ -22,7 +22,7 @@
     shop_price="8"
     bob_speed="2.0"
     bob_height="3"
-    damage="3"
+    damage="0.7"
     health="20"
 />
 
@@ -37,7 +37,7 @@
     shop_price="10"
     bob_speed="1.8"
     bob_height="4"
-    speed="0.5"
+    speed="0.25"
     damage="0.5"
     health="10"
     luck="1"
@@ -218,7 +218,7 @@
     bob_speed="1.9"
     bob_height="4"
     active_action="duality"
-    active_effect="Reroll all of your current stats and passive items within their respective item pool. If you have no passive items, gain a random floor reward item instead."
+    active_effect="Reroll all of your current stats and passive items within their respective item pool. If you have no passive items, gain a random floor reward item instead. One-time use."
     cooldown="5"
 />
 
@@ -232,7 +232,7 @@
     image="resources/gfx/items/collectibles/collectibles_015_garlic.png"
     bob_speed="2.1"
     bob_height="3"
-    effect="Breathe on enemies and poison them for 5 seconds, dealing rapid tick damage which concludes to 5 damage per second."
+    effect="Breathe on enemies and poison them for 3 seconds, dealing 3 damage per second."
 />
 
 <item 

@@ -16,7 +16,7 @@ local Linked = require('linked')
 local Centipede = require('centipede')
 local StationaryAngel = require('stationary_angel')
 local Crawler = require('crawler')
-local LilSnake = require('lil_snake')
+local Viper = require('viper')
 local TheGeometric = require('the_geometric')
 local TheStuffing = require('the_stuffing')
 local ElementalTwins = require('elemental_twins')
@@ -152,7 +152,7 @@ local bossDebugMenuOpen = false
 local bossDebugSelection = 1
 local debugBosses = {
   { name = 'The Crawler', type = 'crawler', floorIndex = 1 },
-  { name = "Lil' Snake", type = 'lilsnake', floorIndex = 2 },
+  { name = 'VIPER', type = 'lilsnake', floorIndex = 2 },
   { name = 'The Geometric', type = 'geometric', floorIndex = 3 },
   { name = 'Elemental Twins', type = 'elemental_twins', floorIndex = 3 },
   { name = 'The Stuffing', type = 'stuffing', floorIndex = 4 },
@@ -1775,7 +1775,7 @@ local function initializeAudio()
   for _, bossSource in ipairs(require('sogface').getSfxSources()) do
     registerSfxSource(bossSource)
   end
-  for _, bossSource in ipairs(LilSnake.getSfxSources()) do
+  for _, bossSource in ipairs(Viper.getSfxSources()) do
     registerSfxSource(bossSource)
   end
   extraSfx.bonusPickup = createMenuTone(660, 990, 0.14)
@@ -2059,8 +2059,8 @@ saveRun = function()
     'rushDistanceRemaining', 'rushSpeed',
   }
   local snakeFields = {
-    'x', 'y', 'health', 'alive', 'facing', 'animationTimer',
-    'animationFrame', 'trailDistance', 'trail',
+    'x', 'y', 'health', 'alive', 'facing', 'animationTime', 'activeSegments',
+    'entryGraceTimer', 'spawnPositioned', 'projectiles', 'popEffects', 'trailDistance', 'trail',
     'locomotionDirectionX', 'locomotionDirectionY',
     'locomotionTurnTimer', 'holeSpawnTimer', 'holes',
   }
@@ -2328,6 +2328,12 @@ continueRun = function()
   enterRoom(roomIndex, nil, true, true)
   restoreEntity(crawler, snapshot.crawler)
   restoreEntity(lilSnake, snapshot.lilSnake)
+  if lilSnake and snapshot.lilSnake and snapshot.lilSnake.activeSegments == nil then
+    lilSnake.activeSegments = math.max(0,
+      math.ceil((lilSnake.health / lilSnake.maxHealth) * lilSnake.maxSegments))
+    lilSnake.speed = 180 + (lilSnake.maxSegments - lilSnake.activeSegments)
+      * (55 / lilSnake.maxSegments)
+  end
   restoreEntity(geometric, snapshot.geometric)
   restoreEntity(stuffing, snapshot.stuffing)
   restoreEntity(elementalTwins, snapshot.elementalTwins)
@@ -2478,9 +2484,9 @@ local function updateSweatCombat(dt, targets)
   View.secrets:resolveShots(currentRoom, world)
 end
 
--- Crawler and Lil' Snake only move; unlike the other enemies they never touched
--- the player. Damage the player when they overlap: a Crawler hit or a Lil' Snake
--- head hit costs a full heart (boss damage), a Lil' Snake body hit costs half.
+-- Crawler and Viper only move; unlike the other enemies they never touched
+-- the player. Damage the player when they overlap: a Crawler hit or a Viper
+-- head hit costs a full heart (boss damage), a Viper body hit costs half.
 -- Keeps a moving enemy out of every solid rectangle (box blocks and furniture) so it
 -- cannot walk through them. Circle against rectangle, like the player, so enemies slide
 -- along faces and round corners instead of sticking. `solids` is world.solidObstacles.
@@ -3193,7 +3199,7 @@ function love.update(dt)
     end
   end
   if lilSnake then
-    lilSnake:update(dt * View.fx:timeScale(lilSnake), player)
+    lilSnake:update(dt * View.fx:timeScale(lilSnake), player, world)
   end
   if geometric then
     geometric:update(dt * View.fx:timeScale(geometric), player, world.solidObstacles)
@@ -3592,6 +3598,20 @@ function activateHeldItem()
       View.fx:steamPuff(player.x, player.y - 20)
     end
   elseif definition.activeAction == 'duality' then
+    if love.filesystem.getInfo('resources/sfx/glass_shatter.wav') then
+      local loaded, source = pcall(love.audio.newSource,
+        'resources/sfx/glass_shatter.wav', 'static')
+      if loaded and source then
+        source = registerSfxSource(source)
+        source:stop()
+        source:play()
+      else
+        print('Could not load resources/sfx/glass_shatter.wav: ' .. tostring(source))
+      end
+    else
+      print('Missing sound effect: resources/sfx/glass_shatter.wav')
+    end
+    items:consumeHeldActive(14)
     successful = items:rerollPassiveInventory(player, player.x, player.y)
   elseif definition.activeAction == 'snowman' then
     snowmanArmedTimer = 8
@@ -3801,6 +3821,7 @@ local function captureGameplayPauseFrame()
   View.drawBonusPickups(world.camera)
   if lilSnake then
     lilSnake:draw(world.camera)
+    renderer:drawViperProjectiles(lilSnake, world.camera)
   end
   if View.sogface then
     View.sogface:draw(world.camera)
@@ -3883,6 +3904,7 @@ function drawGameplayScene(shakeX, shakeY)
   View.drawBonusPickups(world.camera)
   if lilSnake then
     lilSnake:draw(world.camera)
+    renderer:drawViperProjectiles(lilSnake, world.camera)
   end
   if View.sogface then
     View.sogface:draw(world.camera)
@@ -5190,7 +5212,7 @@ function spawnRoomEnemies(room)
     elseif definition.type == 'crawler' then
       crawler = Crawler.new(world)
     elseif definition.type == 'lilsnake' then
-      lilSnake = LilSnake.new(world)
+      lilSnake = Viper.new(world)
       room.layout.floorHoles = room.layout.floorHoles or {}
       lilSnake.holes = room.layout.floorHoles
     elseif definition.type == 'geometric' then
