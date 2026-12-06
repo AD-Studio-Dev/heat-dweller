@@ -63,6 +63,7 @@ function Player.new(config)
     walkSideways = false, -- true only for pure left/right movement
     headDirection = nil,  -- which way the head looks; nil = follow facing (old saves)
     shootHeadTimer = 0,   -- >0 while shooting, so aim overrides movement for the head
+    shootBlinkTimer = 0,
     shootHeadHold = config.shootHeadHold or 0.3,
     moving = false,
     velocityX = 0,
@@ -276,6 +277,7 @@ function Player:update(dt, input, world)
   local previousWalkSideways = self.walkSideways
   self.damageInvulnerabilityTimer = math.max(0, self.damageInvulnerabilityTimer - dt)
   self.shootHeadTimer = math.max(0, self.shootHeadTimer - dt)
+  self.shootBlinkTimer = math.max(0, self.shootBlinkTimer - dt)
   if self.isHurt then
     self.hurtAnimationTime = self.hurtAnimationTime + dt
     if self.hurtAnimationTime >= self.hurtDuration then
@@ -450,6 +452,7 @@ function Player:shootSweat(directionX, directionY)
   end
 
   self.sweatShotCooldown = self:getShotCooldown()
+  self.shootBlinkTimer = 0.14
   self.onShootSweat(directionX, directionY)
   return true
 end

@@ -2540,6 +2540,14 @@ end
 local PLAYER_SPRITE_SCALE = 2
 local PLAYER_FEET_ROW = 27
 local PLAYER_FEET_OFFSET = 22
+local SHOOT_BLINK_FRAME = {
+  head_forward = 'head_forward_blink',
+  head_forward_blink = 'head_forward_blink',
+  head_right = 'head_right_blink',
+  head_right_blink = 'head_right_blink',
+  head_back = 'head_back_blink',
+  head_back_blink = 'head_back_blink',
+}
 
 -- Walking sideways (the walk_right_* frames, mirrored for left) the head stays at
 -- one fixed height while the body walks underneath it, like The Binding of Isaac:
@@ -2596,6 +2604,9 @@ function Renderer:drawPlayer(player, camera)
   local costumable = not skyForm and self.atlas.imagePath
     and string.find(self.atlas.imagePath, 'matthew', 1, true) ~= nil
   local bodyFrame, headFrame = player:getBodyFrame(), player:getHeadFrame()
+  if player.shootBlinkTimer > 0 then
+    headFrame = SHOOT_BLINK_FRAME[headFrame] or headFrame
+  end
   -- The 30x28 head is seated on the 17px body so they overlap ~3px at the
   -- collar; the offset (in sprite pixels) scales with the draw scale and
   -- follows the body pose so the head bobs with the walk (front/back only:
