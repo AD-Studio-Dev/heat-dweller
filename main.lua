@@ -48,15 +48,7 @@ local FLOOR_NAME_LABELS = {
 }
 local currentFloorDisplayName = 'BASEMENT'
 local currentFloorBannerTimer = 0
-local FLOOR_PALETTES = {
-  basement = { base = { 0.09, 0.095, 0.1 }, tile = { 0.14, 0.148, 0.152 } },
-  living_room = { base = { 0.28, 0.16, 0.14 }, tile = { 0.34, 0.19, 0.16 } },
-  kitchen = { base = { 0.19, 0.2, 0.16 }, tile = { 0.28, 0.29, 0.23 } },
-  bedroom = { base = { 0.19, 0.13, 0.22 }, tile = { 0.27, 0.18, 0.3 } },
-  attic = { base = { 0.2, 0.16, 0.11 }, tile = { 0.29, 0.23, 0.15 } },
-  roof = { base = { 0.13, 0.19, 0.25 }, tile = { 0.18, 0.27, 0.35 } },
-  sky = { base = { 0.784, 0.886, 0.980 }, tile = { 0.863, 0.933, 1.0 } }, -- #c8e2fa / #dceeff
-}
+local FLOOR_PALETTES = Rooms.floorPalettes -- floor colours live in rooms.lua
 local saveRun
 local continueRun
 local loadFloor

@@ -21,25 +21,53 @@ local floorNames = {
   sky = 'The Sky',
 }
 
--- Wall palettes for the stone frame drawn around every room (renderer.lua,
--- Renderer:drawRoomFrame). `face` is the brick colour, `mortar` the joints and
--- depth shading, `cap` the lit top surface of the wall (derived from `face`
--- when omitted) and `glow` an optional pulsing overlay {r, g, b, a}.
--- Add an entry here when a new floor type is added; unknown floors fall back
--- to the basement look. `cellar` and `burning_basement` are ready for when
--- those floors exist.
+-- Floor colours, read by main.lua's drawWorld (FLOOR_PALETTES points here).
+-- `base` fills the room, `tile` is each floor tile (used when a floor has no tile
+-- image in resources/gfx/tiles/). Wall colours below are derived from `tile`.
+local function hex(value)
+  return {
+    tonumber(value:sub(2, 3), 16) / 255,
+    tonumber(value:sub(4, 5), 16) / 255,
+    tonumber(value:sub(6, 7), 16) / 255,
+  }
+end
+
+Rooms.floorPalettes = {
+  basement = { base = hex('#2F2825'), tile = hex('#2F2825') },
+  living_room = { base = hex('#3B2326'), tile = hex('#3B2326') },
+  kitchen = { base = hex('#473827'), tile = hex('#473827') },
+  bedroom = { base = hex('#4A3957'), tile = hex('#4A3957') },
+  attic = { base = { 0.2, 0.16, 0.11 }, tile = { 0.29, 0.23, 0.15 } },
+  roof = { base = { 0.13, 0.19, 0.25 }, tile = { 0.18, 0.27, 0.35 } },
+  sky = { base = { 0.784, 0.886, 0.980 }, tile = { 0.863, 0.933, 1.0 } }, -- #c8e2fa / #dceeff
+}
+
+-- Wall looks for the frame drawn around every room (renderer.lua,
+-- Renderer:drawRoomFrame / drawWallBand). Each wall is built from its floor:
+--   material  'stone' (subtle masonry lines), 'panel' (wood wainscot), 'plank'
+--             (wooden boards), 'plaster' (smooth wall over a baseboard) or 'smooth'
+--   shade     wall face = floor colour * shade, so walls sit darker than the floor
+--   floor     colour to derive from when it isn't the floor palette's `tile`
+--             (the Roof's real floor is its #7a4942 brick image)
+--   face / mortar  explicit colours, for floors with no palette yet
+--   glow      optional pulsing overlay {r, g, b, a}
+-- `cap` (the cut-away rim along the outer edge) is always a near-black charcoal.
+-- Add an entry here when a new floor type is added; unknown floors fall back to
+-- the basement look. `cellar` (sewer-style stone) and `burning_basement` are
+-- ready for when those floors exist.
 Rooms.wallThemes = {
-  basement = { face = { 0.31, 0.32, 0.33 }, mortar = { 0.08, 0.085, 0.09 } },
-  cellar = { face = { 0.24, 0.28, 0.35 }, mortar = { 0.06, 0.075, 0.1 } },
+  basement = { material = 'stone', shade = 0.62 },
+  cellar = { material = 'stone', face = { 0.16, 0.19, 0.23 }, mortar = { 0.06, 0.07, 0.09 } },
   burning_basement = {
-    face = { 0.46, 0.2, 0.12 }, mortar = { 0.14, 0.04, 0.03 }, glow = { 1, 0.4, 0.08, 0.2 },
+    material = 'stone', face = { 0.3, 0.12, 0.075 }, mortar = { 0.11, 0.035, 0.025 },
+    glow = { 1, 0.4, 0.08, 0.16 },
   },
-  living_room = { face = { 0.46, 0.24, 0.2 }, mortar = { 0.14, 0.07, 0.06 } },
-  kitchen = { face = { 0.5, 0.55, 0.46 }, mortar = { 0.22, 0.25, 0.2 } },
-  bedroom = { face = { 0.42, 0.3, 0.5 }, mortar = { 0.14, 0.09, 0.18 } },
-  attic = { face = { 0.45, 0.33, 0.2 }, mortar = { 0.16, 0.1, 0.06 } },
-  roof = { face = { 0.27, 0.36, 0.47 }, mortar = { 0.08, 0.11, 0.15 } },
-  sky = { face = { 0.75, 0.87, 0.96 }, mortar = { 0.5, 0.64, 0.76 }, glow = { 1, 1, 1, 0.07 } },
+  living_room = { material = 'panel', shade = 0.66 },
+  kitchen = { material = 'plaster', shade = 0.64 },
+  bedroom = { material = 'plaster', shade = 0.62 },
+  attic = { material = 'plank', shade = 0.64 },
+  roof = { material = 'stone', shade = 0.58, floor = hex('#7A4942') },
+  sky = { material = 'smooth', shade = 0.8, glow = { 1, 1, 1, 0.06 } },
 }
 
 -- Special rooms recolour their floor's walls (multiplied per channel).
@@ -49,10 +77,16 @@ local roomWallTints = {
   secret = { 0.7, 0.68, 0.76 },
 }
 
+local WALL_MORTAR_SHADE = 0.45 -- joints / seams relative to the wall face
 local wallThemeCache = {}
 
--- Returns { face, mortar, cap, glow } for a floor type, optionally tinted for
--- a special room type ('shop', 'deal'). Results are cached; don't modify them.
+local function scaled(color, factor)
+  return { color[1] * factor, color[2] * factor, color[3] * factor }
+end
+
+-- Returns { face, mortar, cap, glow, material } for a floor type, optionally tinted
+-- for a special room type ('shop', 'deal', 'secret'). Results are cached; don't
+-- modify them.
 function Rooms.getWallTheme(floorType, roomType)
   local key = tostring(floorType) .. '|' .. tostring(roomType)
   local cached = wallThemeCache[key]
@@ -60,7 +94,17 @@ function Rooms.getWallTheme(floorType, roomType)
     return cached
   end
 
+  local known = Rooms.wallThemes[floorType] ~= nil
   local base = Rooms.wallThemes[floorType] or Rooms.wallThemes.basement
+  local palette = Rooms.floorPalettes[known and floorType or 'basement'] or Rooms.floorPalettes.basement
+  local floorColor = base.floor or palette.tile
+  local baseFace = base.face or scaled(floorColor, base.shade or 0.62)
+  local baseMortar = base.mortar or scaled(baseFace, WALL_MORTAR_SHADE)
+  -- Near-black charcoal rim, carrying just a hint of the wall's hue.
+  local baseCap = base.cap or {
+    0.035 + baseFace[1] * 0.08, 0.035 + baseFace[2] * 0.08, 0.038 + baseFace[3] * 0.08,
+  }
+
   local tint = roomWallTints[roomType] or { 1, 1, 1 }
   local function tinted(color)
     return {
@@ -69,13 +113,12 @@ function Rooms.getWallTheme(floorType, roomType)
       math.min(1, color[3] * tint[3]),
     }
   end
-  local face = tinted(base.face)
   local theme = {
-    face = face,
-    mortar = tinted(base.mortar),
-    cap = base.cap and tinted(base.cap)
-      or { math.min(1, face[1] * 1.3 + 0.03), math.min(1, face[2] * 1.3 + 0.03), math.min(1, face[3] * 1.3 + 0.03) },
+    face = tinted(baseFace),
+    mortar = tinted(baseMortar),
+    cap = tinted(baseCap),
     glow = base.glow,
+    material = base.material or 'stone',
   }
   wallThemeCache[key] = theme
   return theme

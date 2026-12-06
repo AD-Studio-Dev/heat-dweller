@@ -94,7 +94,9 @@ local function buildHeartQuads(image)
   return quads
 end
 local HUD_ALPHA = 0.88
--- Left-side stat column: whole numbers, see-through, and dropped below the counters.
+-- Left-side stat column: see-through and dropped below the counters. Damage, Speed and
+-- Attack Speed (and the rest) show exact decimals (Player.formatDamage, e.g. 2.75);
+-- roundStat is only used for the Cultist Deal %.
 local STAT_ALPHA = 0.7
 local STAT_COLUMN_DROP = 32
 
@@ -1468,21 +1470,32 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
 end
 
 -- ---------------------------------------------------------------------------
--- Angled stone wall frame (Isaac-style 2.5D perspective)
+-- Angled wall frame (Isaac-style 2.5D perspective)
 --
 -- The frame is four trapezoids joined by 45 degree mitres, like a picture
 -- frame: the OUTER edge is the canvas border, the INNER edge is the floor. A
 -- point on a band is addressed by (u, v): u runs along the wall (0..1), v runs
 -- from the outer edge (0) to the floor edge (1). Because the outer edge is
--- longer than the inner edge, brick joints (constant u) lean toward the room
--- centre and the courses (constant v) get shorter toward the floor, which is
--- what gives the walls their slanted, thick look.
+-- longer than the inner edge, joints at constant u lean toward the room centre
+-- and lines at constant v get shorter toward the floor, which is what gives the
+-- walls their slanted, thick look.
+--
+-- The outer WALL_CAP_DEPTH of each band is the cut-away top of the wall: a very
+-- dark charcoal rim (theme.cap). The rest is the wall face, darker than the
+-- floor so it frames the arena without competing with it, and textured by
+-- theme.material (rooms.lua, Rooms.getWallTheme):
+--   'stone'   subtle masonry courses and joints (basement / cellar style floors)
+--   'panel'   wood wainscot: vertical panel seams and a rail (Living Room)
+--   'plank'   horizontal wooden boards with staggered butt joints (Attic)
+--   'plaster' smooth painted wall over a baseboard (Kitchen, Bedroom)
+--   'smooth'  plain surface, no lines (The Sky, organic floors)
 -- ---------------------------------------------------------------------------
 local WALL_SIDES = { 'up', 'left', 'right', 'down' }
-local WALL_LIGHT = { up = 1.0, left = 0.8, right = 0.72, down = 0.56 } -- face lighting per wall
-local WALL_CAP_DEPTH = 0.2 -- outer share of each band that is the lit top surface of the wall
+local WALL_LIGHT = { up = 1.0, left = 0.86, right = 0.8, down = 0.68 } -- face lighting per wall
+local WALL_CAP_DEPTH = 0.2 -- outer share of each band that is the dark cut-away rim
 local WALL_ROWS = 3
 local WALL_COLUMNS = { up = 24, down = 24, left = 12, right = 12 }
+local WALL_PANELS = { up = 10, down = 10, left = 5, right = 5 }
 local quadBuffer = {}
 
 -- Outer edge (start, end) then floor edge (start, end) of one wall band.
@@ -1520,62 +1533,165 @@ local function fillBand(geometry, u0, u1, v0, v1)
   love.graphics.polygon('fill', bandQuad(geometry, u0, u1, v0, v1))
 end
 
+-- Line along the wall (constant v) or across it (constant u).
+local function bandLineAlong(geometry, v, u0, u1)
+  local x0, y0 = bandPoint(geometry, u0 or 0, v)
+  local x1, y1 = bandPoint(geometry, u1 or 1, v)
+  love.graphics.line(x0, y0, x1, y1)
+end
+
+local function bandLineAcross(geometry, u, v0, v1)
+  local x0, y0 = bandPoint(geometry, u, v0)
+  local x1, y1 = bandPoint(geometry, u, v1)
+  love.graphics.line(x0, y0, x1, y1)
+end
+
 local function setShaded(color, factor, alpha)
   love.graphics.setColor(
     math.min(1, color[1] * factor), math.min(1, color[2] * factor), math.min(1, color[3] * factor), alpha or 1
   )
 end
 
--- Deterministic 0..1 noise so each brick keeps its own shade every frame.
+-- Deterministic 0..1 noise so each block / board keeps its own shade every frame.
 local function brickNoise(a, b, c)
   local value = math.sin(a * 12.9898 + b * 78.233 + c * 37.719) * 43758.5453
   return value - math.floor(value)
 end
 
-local function drawWallBand(theme, geometry, side, sideIndex)
-  local light = WALL_LIGHT[side]
+-- Wall face between the cap and the floor, in `rows` horizontal steps that get a
+-- touch lighter toward the floor, like light falling down the face.
+local function fillWallFace(theme, geometry, light)
+  local steps = 4
+  for step = 0, steps - 1 do
+    local v0 = WALL_CAP_DEPTH + (1 - WALL_CAP_DEPTH) * step / steps
+    local v1 = WALL_CAP_DEPTH + (1 - WALL_CAP_DEPTH) * (step + 1) / steps
+    setShaded(theme.face, light * (0.9 + 0.1 * step / (steps - 1)))
+    fillBand(geometry, 0, 1, v0, v1)
+  end
+end
 
-  -- Mortar underlay for the whole band.
-  setShaded(theme.mortar, light)
-  fillBand(geometry, 0, 1, 0, 1)
+local function faceV(fraction) -- 0 = top of the face (under the cap), 1 = the floor
+  return WALL_CAP_DEPTH + (1 - WALL_CAP_DEPTH) * fraction
+end
 
-  -- Lit top surface (cap) along the outer edge.
-  setShaded(theme.cap, light)
-  fillBand(geometry, 0, 1, 0, WALL_CAP_DEPTH - 0.025)
-
-  -- Brick courses between the cap and the floor, in running bond.
+-- Subtle masonry: faint per-block shading plus thin mortar joints in running bond.
+local function drawStoneFace(theme, geometry, side, sideIndex, light)
   local columns = WALL_COLUMNS[side]
-  local gapU = 0.14 / columns
-  local gapV = 0.05 / WALL_ROWS
   for row = 0, WALL_ROWS - 1 do
-    local v0 = WALL_CAP_DEPTH + (1 - WALL_CAP_DEPTH) * row / WALL_ROWS
-    local v1 = WALL_CAP_DEPTH + (1 - WALL_CAP_DEPTH) * (row + 1) / WALL_ROWS
+    local v0, v1 = faceV(row / WALL_ROWS), faceV((row + 1) / WALL_ROWS)
     local offset = row % 2 == 1 and 0.5 or 0
     for column = 0, columns do
-      local u0 = (column - offset) / columns
-      local u1 = u0 + 1 / columns
-      local from = math.max(0, u0 + gapU)
-      local to = math.min(1, u1 - gapU)
+      local from = math.max(0, (column - offset) / columns)
+      local to = math.min(1, (column - offset + 1) / columns)
       if to > from then
-        -- Rows nearer the floor are a touch lighter, like light falling down the face.
-        local shade = light * (0.88 + 0.24 * brickNoise(sideIndex, row, column))
-          * (0.94 + 0.06 * (row / (WALL_ROWS - 1)))
-        setShaded(theme.face, shade)
-        fillBand(geometry, from, to, v0 + gapV, v1 - gapV)
+        local shade = 0.94 + 0.12 * brickNoise(sideIndex, row, column)
+        setShaded(theme.face, light * shade, 0.55)
+        fillBand(geometry, from, to, v0, v1)
       end
     end
   end
+  love.graphics.setLineWidth(1)
+  setShaded(theme.mortar, light, 0.55)
+  for row = 1, WALL_ROWS - 1 do
+    bandLineAlong(geometry, faceV(row / WALL_ROWS))
+  end
+  for row = 0, WALL_ROWS - 1 do
+    local v0, v1 = faceV(row / WALL_ROWS), faceV((row + 1) / WALL_ROWS)
+    local offset = row % 2 == 1 and 0.5 or 0
+    for column = 1, columns do
+      local u = (column - offset) / columns
+      if u > 0 and u < 1 then
+        bandLineAcross(geometry, u, v0, v1)
+      end
+    end
+  end
+end
 
-  -- Bevel along the floor edge and a dark line along the outer edge.
-  local floorX0, floorY0 = bandPoint(geometry, 0, 1)
-  local floorX1, floorY1 = bandPoint(geometry, 1, 1)
-  setShaded(theme.cap, light * 1.15, 0.9)
+-- Wood wainscot: tall panels with recessed seams, a rail across the middle.
+local function drawPanelFace(theme, geometry, side, light)
+  local panels = WALL_PANELS[side]
+  local railV = faceV(0.42)
+  love.graphics.setLineWidth(1)
+  -- Upper wall a shade darker than the wainscot below the rail.
+  setShaded(theme.mortar, 1, 0.22)
+  fillBand(geometry, 0, 1, WALL_CAP_DEPTH, railV)
+  setShaded(theme.mortar, light, 0.6)
+  for panel = 1, panels - 1 do
+    bandLineAcross(geometry, panel / panels, railV, 1)
+  end
   love.graphics.setLineWidth(2)
-  love.graphics.line(floorX0, floorY0, floorX1, floorY1)
-  setShaded(theme.mortar, 0.6)
-  local capX0, capY0 = bandPoint(geometry, 0, WALL_CAP_DEPTH - 0.012)
-  local capX1, capY1 = bandPoint(geometry, 1, WALL_CAP_DEPTH - 0.012)
-  love.graphics.line(capX0, capY0, capX1, capY1)
+  setShaded(theme.face, light * 1.25, 0.7)
+  bandLineAlong(geometry, railV)
+  setShaded(theme.mortar, light, 0.7)
+  bandLineAlong(geometry, railV + 0.03)
+end
+
+-- Horizontal boards with staggered butt joints and a little grain variation.
+local function drawPlankFace(theme, geometry, side, sideIndex, light)
+  local boards = 4
+  local columns = WALL_PANELS[side]
+  for board = 0, boards - 1 do
+    local v0, v1 = faceV(board / boards), faceV((board + 1) / boards)
+    local shade = 0.93 + 0.12 * brickNoise(sideIndex, board, 7)
+    setShaded(theme.face, light * shade, 0.6)
+    fillBand(geometry, 0, 1, v0, v1)
+  end
+  love.graphics.setLineWidth(1)
+  setShaded(theme.mortar, light, 0.65)
+  for board = 1, boards - 1 do
+    bandLineAlong(geometry, faceV(board / boards))
+  end
+  for board = 0, boards - 1 do
+    local v0, v1 = faceV(board / boards), faceV((board + 1) / boards)
+    local stagger = brickNoise(sideIndex, board, 3) * 0.6
+    for column = 1, columns do
+      local u = (column - stagger) / columns
+      if u > 0 and u < 1 then
+        bandLineAcross(geometry, u, v0, v1)
+      end
+    end
+  end
+end
+
+-- Smooth painted wall over a darker baseboard.
+local function drawPlasterFace(theme, geometry, light)
+  local baseV = faceV(0.8)
+  setShaded(theme.mortar, light * 1.15)
+  fillBand(geometry, 0, 1, baseV, 1)
+  love.graphics.setLineWidth(1)
+  setShaded(theme.face, light * 1.3, 0.55)
+  bandLineAlong(geometry, baseV)
+end
+
+local function drawWallBand(theme, geometry, side, sideIndex)
+  local light = WALL_LIGHT[side]
+  local material = theme.material or 'stone'
+
+  -- Wall face, then its material on top.
+  fillWallFace(theme, geometry, light)
+  if material == 'stone' then
+    drawStoneFace(theme, geometry, side, sideIndex, light)
+  elseif material == 'panel' then
+    drawPanelFace(theme, geometry, side, light)
+  elseif material == 'plank' then
+    drawPlankFace(theme, geometry, side, sideIndex, light)
+  elseif material == 'plaster' then
+    drawPlasterFace(theme, geometry, light)
+  end -- 'smooth': the plain face is the look
+
+  -- Dark charcoal cut-away rim along the outer edge (no per-wall lighting: it reads
+  -- as the black ceiling cut of an Isaac room), with a faint lit lip where it meets
+  -- the face.
+  love.graphics.setColor(theme.cap[1], theme.cap[2], theme.cap[3], 1)
+  fillBand(geometry, 0, 1, 0, WALL_CAP_DEPTH)
+  love.graphics.setLineWidth(1)
+  setShaded(theme.face, light * 1.35, 0.45)
+  bandLineAlong(geometry, WALL_CAP_DEPTH)
+
+  -- Thin shadowed seam where the wall meets the floor.
+  love.graphics.setLineWidth(2)
+  setShaded(theme.mortar, 0.7, 0.85)
+  bandLineAlong(geometry, 1)
 end
 
 -- A doorway cut through the band: stone jamb, dark passage, then the door
@@ -1739,7 +1855,7 @@ function Renderer:drawRoomFrame(theme, frame, doors)
     drawWallDoor(self, theme, geometries[door.side], door, frame)
   end
 
-  -- Optional themed glow (embers, sky light) that gently pulses over the stone.
+  -- Optional themed glow (embers, sky light) that gently pulses over the walls.
   if theme.glow and not frame.openAir then
     local pulse = 0.75 + 0.25 * math.sin(love.timer.getTime() * 3)
     love.graphics.setColor(theme.glow[1], theme.glow[2], theme.glow[3], theme.glow[4] * pulse)
@@ -1748,16 +1864,21 @@ function Renderer:drawRoomFrame(theme, frame, doors)
     end
   end
 
-  -- Soft contact shadow the walls throw onto the floor (no walls, no shadow).
+  -- Soft contact shadow the walls throw onto the floor (no walls, no shadow): 2 px
+  -- strips fading out over ~20 px, a little deeper under the top wall.
   local ix, iy, iw, ih = frame.innerX, frame.innerY, frame.innerWidth, frame.innerHeight
-  for step = 0, frame.openAir and -1 or 7 do
-    local alpha = 0.34 * (1 - step / 8)
-    local offset = step * 3
+  local shadowSteps = 10
+  for step = 0, frame.openAir and -1 or shadowSteps - 1 do
+    local fade = 1 - step / shadowSteps
+    local alpha = 0.3 * fade * fade
+    local offset = step * 2
+    love.graphics.setColor(0, 0, 0, alpha * 1.25)
+    love.graphics.rectangle('fill', ix, iy + offset, iw, 2)
     love.graphics.setColor(0, 0, 0, alpha)
-    love.graphics.rectangle('fill', ix, iy + offset, iw, 3)
-    love.graphics.rectangle('fill', ix + offset, iy, 3, ih)
-    love.graphics.rectangle('fill', ix + iw - offset - 3, iy, 3, ih)
-    love.graphics.rectangle('fill', ix, iy + ih - offset - 3, iw, 3)
+    love.graphics.rectangle('fill', ix + offset, iy, 2, ih)
+    love.graphics.rectangle('fill', ix + iw - offset - 2, iy, 2, ih)
+    love.graphics.setColor(0, 0, 0, alpha * 0.7)
+    love.graphics.rectangle('fill', ix, iy + ih - offset - 2, iw, 2)
   end
 
   love.graphics.setLineWidth(previousLineWidth)
@@ -1865,11 +1986,11 @@ function Renderer:drawHud(player, items)
   -- wall edge, value right of it, so the block stays inside the 64 px wall band.
   local stats = {
     { value = function() return Player.formatDamage(player:getDamage()) end, image = self.statImages.damage },
-    { value = function() return tostring(roundStat(player:getSpeed() / SPEED_SCALE)) end, image = self.statImages.speed },
-    { value = function() return tostring(roundStat(player:getAttackSpeed())) end, image = self.statImages.attackSpeed },
-    { value = function() return tostring(math.max(1, roundStat(112 / 112))) end, image = self.statImages.range },
-    { value = function() return tostring(roundStat(player.stats.luck)) end, image = self.statImages.luck },
-    { value = function() return tostring(roundStat(player.stats.defense)) end, image = self.statImages.defense },
+    { value = function() return Player.formatDamage(player:getSpeed() / SPEED_SCALE) end, image = self.statImages.speed },
+    { value = function() return Player.formatDamage(player:getAttackSpeed()) end, image = self.statImages.attackSpeed },
+    { value = function() return Player.formatDamage(math.max(1, 112 / 112)) end, image = self.statImages.range },
+    { value = function() return Player.formatDamage(player.stats.luck or 0) end, image = self.statImages.luck },
+    { value = function() return Player.formatDamage(player.stats.defense or 0) end, image = self.statImages.defense },
   }
   if self.cultistDealChance then -- set by main.lua: this floor's chance, 0-1
     stats[#stats + 1] = {
@@ -2420,6 +2541,16 @@ local PLAYER_SPRITE_SCALE = 2
 local PLAYER_FEET_ROW = 27
 local PLAYER_FEET_OFFSET = 22
 
+-- Walking sideways (the walk_right_* frames, mirrored for left) the head stays at
+-- one fixed height while the body walks underneath it, like The Binding of Isaac:
+-- every side frame uses walk_right_0's seat instead of its own bobbing offset.
+local function steadyHeadOffset(atlas, bodyFrame)
+  if type(bodyFrame) == 'string' and bodyFrame:find('^walk_right') then
+    return atlas:getHeadOffset('walk_right_0')
+  end
+  return atlas:getHeadOffset(bodyFrame)
+end
+
 function Renderer:drawPlayer(player, camera)
   local width = player.width
   local height = player.height
@@ -2467,8 +2598,9 @@ function Renderer:drawPlayer(player, camera)
   local bodyFrame, headFrame = player:getBodyFrame(), player:getHeadFrame()
   -- The 30x28 head is seated on the 17px body so they overlap ~3px at the
   -- collar; the offset (in sprite pixels) scales with the draw scale and
-  -- follows the body pose so the head bobs with the walk.
-  local headY = drawY + snap(self.atlas:getHeadOffset(bodyFrame) * scale)
+  -- follows the body pose so the head bobs with the walk (front/back only:
+  -- walking sideways the head holds still, see steadyHeadOffset).
+  local headY = drawY + snap(steadyHeadOffset(self.atlas, bodyFrame) * scale)
 
   -- Only the side-view body mirrors; front/back bodies are drawn as-is.
   local bodyScaleX, bodyX = mirrorX(facingLeft and (legacy or bodyFrame:find('^walk_right') ~= nil))
@@ -2688,14 +2820,17 @@ function Renderer:foamMouthPosition(player, camera, directionName)
   if self.atlas.imagePath and string.find(self.atlas.imagePath, 'angel', 1, true) then
     drawY = snap(drawY + math.sin(love.timer.getTime() * 4.2) * 2.4) -- the Sky form bobs
   end
-  local headY = drawY + snap(self.atlas:getHeadOffset(player:getBodyFrame()) * scale)
+  local headY = drawY + snap(steadyHeadOffset(self.atlas, player:getBodyFrame()) * scale)
   local cellScale = spriteSize / FOAM_CELL
   return drawX + point[1] * cellScale, headY + point[2] * cellScale
 end
 
+local KNIFE_SPRITE_TILT = math.rad(25) -- kitchen_knife.png leans ~-25 degrees (up-left)
+
 function Renderer:drawSweatProjectile(projectile, camera)
   if projectile.knife and self.knifeImage then -- Kitchen Knife: blade along the flight, 1x
-    -- The sprite's blade points straight up; aimX/aimY follow homing curves too.
+    -- The sprite's blade points up, tilted ~25 degrees up-left (-0.44 rad), so add
+    -- KNIFE_SPRITE_TILT back; aimX/aimY follow homing curves too.
     local angle = projectile.angle or 0
     if projectile.aimX and projectile.aimY then
       angle = math.atan2(projectile.aimY, projectile.aimX)
@@ -2705,7 +2840,7 @@ function Renderer:drawSweatProjectile(projectile, camera)
       love.graphics.setColor(0.72, 0.38, 1, 1)
     end
     love.graphics.draw(self.knifeImage, snap(projectile.x - camera.x),
-      snap(projectile.y - camera.y), angle + math.pi / 2, 1, 1,
+      snap(projectile.y - camera.y), angle + math.pi / 2 + KNIFE_SPRITE_TILT, 1, 1,
       self.knifeImage:getWidth() / 2, self.knifeImage:getHeight() / 2)
     love.graphics.setColor(1, 1, 1, 1)
     return
