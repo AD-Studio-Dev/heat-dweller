@@ -3,8 +3,14 @@ TheGeometric.__index = TheGeometric
 
 local bodyBaseHealth = 480
 local headHealth = 48
-local recoveryDuration = 3
+local recoveryDuration = 0.8
 local finalHeadHealth = 150
+local BODY_ATTACK_COOLDOWN = 2.8
+local BODY_ATTACK_WINDUP = 0.45
+local BODY_LUNGE_DURATION = 0.4
+local BODY_LUNGE_SPEED = 250
+local PROJECTILE_RADIUS = 9
+local PROJECTILE_LIFETIME = 5
 
 -- Final-phase collision tuning.
 local FINAL_WALL_RADIUS_FACTOR = 0.42 -- props use a smaller hitbox than the 256 px head
@@ -46,6 +52,24 @@ local function overlapsAnySolid(x, y, radius, solids)
   return false
 end
 
+local function addProjectile(boss, x, y, angle, speed)
+  boss.projectiles[#boss.projectiles + 1] = {
+    x = x,
+    y = y,
+    vx = math.cos(angle) * speed,
+    vy = math.sin(angle) * speed,
+    radius = PROJECTILE_RADIUS,
+    damage = 10,
+    lifetime = PROJECTILE_LIFETIME,
+  }
+end
+
+local function fireDiagonalBurst(boss, x, y, speed)
+  for index = 0, 3 do
+    addProjectile(boss, x, y, math.pi / 4 + index * math.pi / 2, speed)
+  end
+end
+
 local function configureHead(boss, head)
   head.kind = 'geometric_head'
   head.width = 128
@@ -75,9 +99,10 @@ function TheGeometric.new(world)
     health = bodyBaseHealth,
     maxHealth = bodyBaseHealth,
     bodyHealth = bodyBaseHealth,
-    speed = 48,
+    speed = 56,
     alive = true,
     bodyAlive = true,
+    shieldActive = false,
     world = world,
     animationTime = 0,
     facing = 'forward',
@@ -88,9 +113,13 @@ function TheGeometric.new(world)
     headOrbitAngle = 0,
     headShatters = {},
     bodyInvulnerabilityTimer = 0,
-    finalShakeTimer = 0,
     finalVx = 280,
     finalVy = -235,
+    finalBounceCooldown = 0,
+    projectiles = {},
+    attackCooldown = BODY_ATTACK_COOLDOWN,
+    attackWindup = 0,
+    lungeTimer = 0,
     -- Final-phase unstick state.
     finalPlaced = false,
     ghostTimer = 0,
@@ -98,7 +127,6 @@ function TheGeometric.new(world)
     overlapFrames = 0,
     stuckTimer = 0,
   }, TheGeometric)
-  boss:spawnHeads(1, true)
   return boss
 end
 
@@ -135,7 +163,24 @@ function TheGeometric:restoreRuntimeState()
   end
   self.heads = self.heads or {}
   self.headShatters = self.headShatters or {}
-  self.finalShakeTimer = self.finalShakeTimer or 0
+  self.projectiles = self.projectiles or {}
+  self.finalBounceCooldown = self.finalBounceCooldown or 0
+  self.attackCooldown = self.attackCooldown or BODY_ATTACK_COOLDOWN
+  self.attackWindup = self.attackWindup or 0
+  self.lungeTimer = self.lungeTimer or 0
+  if self.phase == 'body_recovery' then
+    self.bodyInvulnerabilityTimer = math.min(
+      self.bodyInvulnerabilityTimer or 0, recoveryDuration)
+  end
+  if self.phase == 'body_after_two' or self.phase == 'split_four' then
+    self.speed = 76
+  elseif self.phase == 'body_after_four' or self.phase == 'body_recovery' then
+    self.speed = 96
+  elseif self.phase == 'body_final' then
+    self.speed = 115
+  else
+    self.speed = 56
+  end
   self.bodyHealth = math.max(0, math.min(
     bodyBaseHealth,
     self.bodyHealth or self.health or bodyBaseHealth
@@ -186,6 +231,7 @@ function TheGeometric:damageHead(head, amount)
       y = head.y,
       timer = 0.45,
     }
+    fireDiagonalBurst(self, head.x, head.y, 250)
     if self.onScreenShake then
       self.onScreenShake(6, 'head_destroyed')
     end
@@ -200,9 +246,14 @@ function TheGeometric:damageHead(head, amount)
       self.shieldActive = false
       if self.phase == 'split_two' then
         self.phase = 'body_after_two'
+        self.speed = 76
       elseif self.phase == 'split_four' then
         self.phase = 'body_after_four'
+        self.speed = 96
       end
+      self.attackCooldown = BODY_ATTACK_COOLDOWN
+      self.attackWindup = 0
+      self.lungeTimer = 0
     end
     return true
   end
@@ -225,6 +276,9 @@ function TheGeometric:beginFinalPhase()
   self.health = finalHeadHealth
   self.finalHeadHealth = finalHeadHealth
   self.maxHealth = finalHeadHealth
+  self.attackWindup = 0
+  self.lungeTimer = 0
+  self.finalBounceCooldown = 0
   self.finalVx = self.finalVx < 0 and -330 or 330
   self.finalVy = self.finalVy < 0 and -295 or 295
   -- Fresh failsafe state; the first final frame relocates us out of any prop.
@@ -245,6 +299,7 @@ function TheGeometric:takeDamage(amount)
     self.health = math.max(0, self.health - amount)
     if self.health <= 0 then
       self.alive = false
+      self.projectiles = {}
       return true
     end
     return false
@@ -270,6 +325,9 @@ function TheGeometric:takeDamage(amount)
     self.phase = 'body_recovery'
     self.bodyInvulnerabilityTimer = recoveryDuration
     self.heads = {}
+    self.attackCooldown = BODY_ATTACK_COOLDOWN
+    self.attackWindup = 0
+    self.lungeTimer = 0
   elseif self.phase == 'body_final' and self.bodyHealth <= 0 then
     self:beginFinalPhase()
   end
@@ -299,10 +357,51 @@ function TheGeometric:getWallRadius()
   return self.radius * FINAL_WALL_RADIUS_FACTOR
 end
 
--- Push out of every solid and bounce off its surface. Returns true if anything was hit.
+function TheGeometric:updateProjectiles(dt, player, solids)
+  local world = self.world
+  local edge = (world.wall or 0)
+  local playerRadius = player
+      and math.max(player.width or 32, player.height or 32) / 2 * 0.75
+    or 0
+  for index = #self.projectiles, 1, -1 do
+    local projectile = self.projectiles[index]
+    projectile.lifetime = projectile.lifetime - dt
+    local finished = projectile.lifetime <= 0
+    if not finished then
+      local speed = math.sqrt(projectile.vx * projectile.vx + projectile.vy * projectile.vy)
+      local stepCount = math.max(1, math.ceil(speed * dt / math.max(4, projectile.radius)))
+      local step = dt / stepCount
+      for _ = 1, stepCount do
+        projectile.x = projectile.x + projectile.vx * step
+        projectile.y = projectile.y + projectile.vy * step
+        local offsetX, offsetY = player and player.x - projectile.x or 0,
+          player and player.y - projectile.y or 0
+        local hitRange = playerRadius + projectile.radius
+        if player and offsetX * offsetX + offsetY * offsetY <= hitRange * hitRange then
+          player:takeDamage(projectile.damage or 10)
+          finished = true
+          break
+        end
+        if projectile.x < edge + projectile.radius
+            or projectile.x > world.width - edge - projectile.radius
+            or projectile.y < edge + projectile.radius
+            or projectile.y > world.height - edge - projectile.radius
+            or overlapsAnySolid(projectile.x, projectile.y, projectile.radius, solids) then
+          finished = true
+          break
+        end
+      end
+    end
+    if finished then
+      table.remove(self.projectiles, index)
+    end
+  end
+end
+
+-- Push out of every solid and bounce off its surface. Returns true if velocity reflected.
 function TheGeometric:resolveSolids(solids)
   local radius = self:getWallRadius()
-  local hit = false
+  local bounced = false
   for _ = 1, 3 do -- extra passes settle corners where two props meet
     local pushedThisPass = false
     for _, solid in ipairs(solids) do
@@ -314,15 +413,16 @@ function TheGeometric:resolveSolids(solids)
         if into < 0 then -- only reflect when moving into the surface
           self.finalVx = self.finalVx - 2 * into * nx
           self.finalVy = self.finalVy - 2 * into * ny
+          bounced = true
         end
-        hit, pushedThisPass = true, true
+        pushedThisPass = true
       end
     end
     if not pushedThisPass then
       break
     end
   end
-  return hit
+  return bounced
 end
 
 -- Nearest spot where the head's wall hitbox touches no prop (and is inside the room).
@@ -385,6 +485,90 @@ function TheGeometric:unstick(solids)
   self.finalVy = dy / distance * speed
 end
 
+function TheGeometric:fireBodyVolley()
+  local offsetX = (self.attackTargetX or self.x + 1) - self.x
+  local offsetY = (self.attackTargetY or self.y) - self.y
+  local baseAngle = math.atan2(offsetY, offsetX)
+  for index = -1, 1 do
+    addProjectile(self, self.x, self.y, baseAngle + index * math.rad(12), 275)
+  end
+  self.attackCooldown = BODY_ATTACK_COOLDOWN
+  self.lungeTimer = BODY_LUNGE_DURATION
+  self.lungeVx = math.cos(baseAngle) * BODY_LUNGE_SPEED
+  self.lungeVy = math.sin(baseAngle) * BODY_LUNGE_SPEED
+end
+
+function TheGeometric:updateBodyAttack(dt, player)
+  if self.shieldActive then
+    self.attackCooldown = BODY_ATTACK_COOLDOWN
+    self.attackWindup = 0
+    self.lungeTimer = 0
+    return false
+  end
+  if self.phase == 'body_recovery' then
+    self.attackCooldown = BODY_ATTACK_COOLDOWN
+    self.attackWindup = 0
+    self.lungeTimer = 0
+    self.moving = false
+    return true
+  end
+
+  if self.attackWindup > 0 then
+    self.attackWindup = math.max(0, self.attackWindup - dt)
+    if self.attackWindup <= 0 then
+      self:fireBodyVolley()
+    end
+    self.moving = false
+    return true
+  end
+  if self.lungeTimer > 0 then
+    local lungeDt = math.min(dt, self.lungeTimer)
+    self.x = self.x + self.lungeVx * lungeDt
+    self.y = self.y + self.lungeVy * lungeDt
+    self.lungeTimer = math.max(0, self.lungeTimer - dt)
+    self.moving = true
+    if math.abs(self.lungeVx) > math.abs(self.lungeVy) then
+      self.facing = self.lungeVx < 0 and 'left' or 'right'
+    else
+      self.facing = 'forward'
+    end
+    return true
+  end
+
+  self.attackCooldown = math.max(0, self.attackCooldown - dt)
+  if self.attackCooldown <= 0 then
+    self.attackWindup = BODY_ATTACK_WINDUP
+    self.attackTargetX, self.attackTargetY = player.x, player.y
+    self.moving = false
+    return true
+  end
+  return false
+end
+
+function TheGeometric:triggerFinalBounce()
+  self.finalBounceCooldown = 0.25
+  if self.onScreenShake then
+    self.onScreenShake(5, 'final_bounce')
+  end
+
+  local jitter = (math.random() * 0.2) - 0.1
+  local cosine, sine = math.cos(jitter), math.sin(jitter)
+  local velocityX, velocityY = self.finalVx, self.finalVy
+  self.finalVx = velocityX * cosine - velocityY * sine
+  self.finalVy = velocityX * sine + velocityY * cosine
+
+  for index = 0, 3 do
+    local cornerAngle = -math.pi / 2 + index * math.pi / 2
+    addProjectile(
+      self,
+      self.x + math.cos(cornerAngle) * self.radius,
+      self.y + math.sin(cornerAngle) * self.radius,
+      cornerAngle + math.pi / 4,
+      210
+    )
+  end
+end
+
 function TheGeometric:updateFinalMovement(dt, solids)
   solids = solids or self.lastSolids or {}
   self.lastSolids = solids
@@ -411,27 +595,32 @@ function TheGeometric:updateFinalMovement(dt, solids)
   )
   local step = dt / stepCount
   local stillOverlapping = false
+  local bounced = false
 
   for _ = 1, stepCount do
     self.x = self.x + self.finalVx * step
     self.y = self.y + self.finalVy * step
     if not ghost then
-      self:resolveSolids(solids)
+      bounced = self:resolveSolids(solids) or bounced
     end
     -- Room bounds last, so they always win.
     if self.x < minX then
       self.x = minX + (minX - self.x)
       self.finalVx = math.abs(self.finalVx)
+      bounced = true
     elseif self.x > maxX then
       self.x = maxX - (self.x - maxX)
       self.finalVx = -math.abs(self.finalVx)
+      bounced = true
     end
     if self.y < minY then
       self.y = minY + (minY - self.y)
       self.finalVy = math.abs(self.finalVy)
+      bounced = true
     elseif self.y > maxY then
       self.y = maxY - (self.y - maxY)
       self.finalVy = -math.abs(self.finalVy)
+      bounced = true
     end
     if not ghost and overlapsAnySolid(self.x, self.y, wallRadius, solids) then
       stillOverlapping = true
@@ -456,6 +645,9 @@ function TheGeometric:updateFinalMovement(dt, solids)
   if stuck then
     self:unstick(solids)
   end
+  if bounced and self.finalBounceCooldown <= 0 then
+    self:triggerFinalBounce()
+  end
   self.moving = true
 end
 
@@ -466,6 +658,8 @@ function TheGeometric:update(dt, player, walls)
 
   self.animationTime = self.animationTime + dt
   self.contactCooldown = math.max(0, self.contactCooldown - dt)
+  self.finalBounceCooldown = math.max(0, (self.finalBounceCooldown or 0) - dt)
+  self:updateProjectiles(dt, player, walls)
   for index = #self.headShatters, 1, -1 do
     local shatter = self.headShatters[index]
     shatter.timer = shatter.timer - dt
@@ -476,40 +670,36 @@ function TheGeometric:update(dt, player, walls)
   for _, head in ipairs(self.heads) do
     head.hitFlashTimer = math.max(0, (head.hitFlashTimer or 0) - dt)
   end
-  if self.phase == 'final' then
-    self.finalShakeTimer = (self.finalShakeTimer or 0) + dt
-    while self.finalShakeTimer >= 0.12 do
-      self.finalShakeTimer = self.finalShakeTimer - 0.12
-      if self.onScreenShake then
-        self.onScreenShake(2.5, 'final_bounce')
-      end
-    end
-  end
   if self.phase == 'body_recovery' then
     self.bodyInvulnerabilityTimer = math.max(0, self.bodyInvulnerabilityTimer - dt)
     if self.bodyInvulnerabilityTimer <= 0 then
       self.phase = 'body_final'
+      self.speed = 115
+      self.attackCooldown = BODY_ATTACK_COOLDOWN
     end
   end
 
   if self.phase == 'final' then
     self:updateFinalMovement(dt, walls)
   else
-    local offsetX, offsetY = player.x - self.x, player.y - self.y
-    local distance = math.sqrt(offsetX * offsetX + offsetY * offsetY)
     local playerRadius = math.max(player.width, player.height) / 2
     local collisionDistance = self.radius + playerRadius
-    local stoppingDistance = collisionDistance - 4
-    self.moving = distance > stoppingDistance
+    local pauseMovement = self:updateBodyAttack(dt, player)
+    if not pauseMovement then
+      local offsetX, offsetY = player.x - self.x, player.y - self.y
+      local distance = math.sqrt(offsetX * offsetX + offsetY * offsetY)
+      local stoppingDistance = collisionDistance - 4
+      self.moving = distance > stoppingDistance
 
-    if self.moving and distance > 0 then
-      local movement = math.min(self.speed * dt, distance - stoppingDistance)
-      self.x = self.x + offsetX / distance * movement
-      self.y = self.y + offsetY / distance * movement
-      if math.abs(offsetX) > math.abs(offsetY) then
-        self.facing = offsetX < 0 and 'left' or 'right'
-      else
-        self.facing = 'forward'
+      if self.moving and distance > 0 then
+        local movement = math.min(self.speed * dt, distance - stoppingDistance)
+        self.x = self.x + offsetX / distance * movement
+        self.y = self.y + offsetY / distance * movement
+        if math.abs(offsetX) > math.abs(offsetY) then
+          self.facing = offsetX < 0 and 'left' or 'right'
+        else
+          self.facing = 'forward'
+        end
       end
     end
 
@@ -530,7 +720,7 @@ function TheGeometric:update(dt, player, walls)
   if self.phase == 'final' then
     local offsetX, offsetY = player.x - self.x, player.y - self.y
     local playerRadius = math.max(player.width, player.height) / 2
-    local contactDistance = self.radius + playerRadius
+    local contactDistance = self.radius * 0.72 + playerRadius
     if offsetX * offsetX + offsetY * offsetY <= contactDistance * contactDistance
         and self.contactCooldown <= 0 then
       player:takeDamage(10)

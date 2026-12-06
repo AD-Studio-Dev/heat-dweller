@@ -272,6 +272,8 @@ function Renderer.new(atlas)
   renderer.stuffingPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_stuffing.png')
   renderer.acidImage = love.graphics.newImage('resources/gfx/effects/acid_attack.png')
   renderer.stuffingProjectileImage = love.graphics.newImage('resources/gfx/effects/the_stuffing_attack.png')
+  renderer.geometricProjectileImage = loadOptionalImage(
+    'resources/gfx/effects/sweat_attack_enemy.png')
   renderer.sweatImage = love.graphics.newImage('resources/gfx/effects/sweat_attack.png')
   renderer.sweatSplashImage = love.graphics.newImage('resources/gfx/effects/sweat_splash.png')
   renderer.missingUnknownImage = love.graphics.newImage('resources/gfx/ui/mainmenu/characterselect_missing.png')
@@ -1141,6 +1143,31 @@ function Renderer:drawStuffing(boss, camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+local function drawGeometricProjectiles(self, boss, camera, shakeX, shakeY)
+  for _, projectile in ipairs(boss.projectiles or {}) do
+    local x = math.floor(projectile.x - camera.x + shakeX)
+    local y = math.floor(projectile.y - camera.y + shakeY)
+    if self.geometricProjectileImage then
+      local image = self.geometricProjectileImage
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(
+        image,
+        x,
+        y,
+        math.atan2(projectile.vy, projectile.vx),
+        1,
+        1,
+        image:getWidth() / 2,
+        image:getHeight() / 2
+      )
+    else
+      love.graphics.setColor(0.76, 0.18, 0.9, 1)
+      love.graphics.circle('fill', x, y, projectile.radius or 9)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 function Renderer:drawGeometric(boss, camera)
   if not boss or not boss.alive then
     return
@@ -1162,6 +1189,7 @@ function Renderer:drawGeometric(boss, camera)
       32,
       32
     )
+    drawGeometricProjectiles(self, boss, camera, shakeX, shakeY)
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
@@ -1185,6 +1213,22 @@ function Renderer:drawGeometric(boss, camera)
       32,
       32
     )
+  end
+
+  if boss.attackWindup > 0 and not boss.shieldActive and boss.phase ~= 'body_recovery' then
+    local targetX = boss.attackTargetX - camera.x + shakeX
+    local targetY = boss.attackTargetY - camera.y + shakeY
+    local pulse = 0.65 + math.sin(boss.animationTime * 28) * 0.25
+    love.graphics.setColor(1, 0.2, 0.82, pulse)
+    love.graphics.setLineWidth(3)
+    love.graphics.line(
+      math.floor(boss.x - camera.x + shakeX),
+      math.floor(boss.y - camera.y + shakeY),
+      math.floor(targetX),
+      math.floor(targetY)
+    )
+    love.graphics.circle('fill', math.floor(targetX), math.floor(targetY), 7)
+    love.graphics.setLineWidth(1)
   end
 
   if boss.shieldActive then
@@ -1249,6 +1293,8 @@ function Renderer:drawGeometric(boss, camera)
     end
     love.graphics.setLineWidth(1)
   end
+
+  drawGeometricProjectiles(self, boss, camera, shakeX, shakeY)
 
   love.graphics.setColor(1, 1, 1, 1)
 end
