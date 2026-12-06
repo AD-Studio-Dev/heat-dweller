@@ -9,8 +9,8 @@ Player.EVOLUTIONS = {
   burnt_chilli = {
     itemId = 1,
     itemName = 'Burnt Chilli',
-    damageBonus = 1,       -- flat, added before the multiplier
-    damageMultiplier = 1.5, -- applied to the total
+    damageBonus = 0,       -- flat, added before the multiplier
+    damageMultiplier = 1.3, -- applied to the total
   },
   -- Playdough Shotgun: x1.9 damage, and each shot is a 5-pellet cone (main.lua's
   -- View.fireShotgun) whose pellets deal 0.5x damage each.
@@ -68,6 +68,7 @@ function Player.new(config)
     pickupItem = nil,       -- item definition held overhead during a pickup
     pickupTime = 0,
     pickupBounceDuration = config.pickupBounceDuration or 0.15, -- pickup_1, then hold pickup_2
+    hasCyborg = false,
 
     facing = 'down',
     walkFacing = 'down',
@@ -107,6 +108,7 @@ function Player.new(config)
     },
     activeEffects = {},
     evolutions = {},
+    cyborgRetaliationReady = false,
     currentFloorType = config.currentFloorType or 'basement',
     onDamaged = config.onDamaged,
   }
@@ -435,9 +437,8 @@ end
 
 -- The stat-based fire rate is capped before any temporary burst effects are applied.
 function Player:getShotsPerSecond()
-  local rateMultiplier = math.max(0.25, 1 + self.stats.fireRate)
-  local baseRate = 1 / self.sweatShotDelay
-  return math.min(Player.MAX_SHOTS_PER_SECOND, baseRate * rateMultiplier)
+  local baseRate = (1 / self.sweatShotDelay) + (self.stats.fireRate or 0)
+  return clamp(baseRate, 0.5, Player.MAX_SHOTS_PER_SECOND)
 end
 
 function Player:getFireCooldown()

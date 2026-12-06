@@ -6,8 +6,6 @@ local Player = require('player') -- Player.formatDamage for the damage pop-up
 
 local itemDataPath = 'resources/items.xml'
 local activeActions = {
-  playdough_platform = true,
-  cake = true,
   molotov = true,
   charger = true,
   duality = true,

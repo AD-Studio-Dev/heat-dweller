@@ -22,7 +22,7 @@
     shop_price="8"
     bob_speed="2.0"
     bob_height="3"
-    damage="0.7"
+    damage="0.5"
     health="20"
 />
 
@@ -90,18 +90,16 @@
 
 <item 
     id="6"
-    name="Playdough"
-    description="Mold your path"
-    type="Active"
-    quality="?"
-    itempool="shop,secret,event"
-    image="resources/gfx/items/collectibles/collectibles_006_playdough.png"
-    shop_price="9"
+    name="Mr. Patches"
+    description="He keeps you company..."
+    type="Passive"
+    quality="2"
+    itempool="cultistdeal"
+    image="resources/gfx/items/collectibles/collectibles_006_mrpatches.png"
     bob_speed="1.2"
     bob_height="6"
-    active_action="playdough_platform"
-    active_effect="Create a temporary playdough platform under you for 12 seconds. You can&apos;t be hurt while standing on it."
-    timedcooldown="240"
+    luck="1"
+    effect="+1 Luck. Orbits around you while bobbing up and down, blocking enemy shots and damaging enemies on contact."
 />
 
 <item 
@@ -122,17 +120,17 @@
 
 <item 
     id="8"
-    name="Playdough Cake"
-    description="Yummy yummy"
-    type="Active"
-    quality="1"
-    itempool="secret,event"
-    image="resources/gfx/items/collectibles/collectibles_008_playdoughcake.png"
+    name="Cyborg"
+    description="Half man, half machine"
+    type="Passive"
+    quality="3"
+    itempool="shop,secret,event,floor_reward"
+    image="resources/gfx/items/collectibles/collectibles_008_cyborg.png"
+    shop_price="10"
     bob_speed="1.8"
     bob_height="4"
-    active_action="cake"
-    active_effect="Heal 1 heart and gain temporary invincibility for 5 seconds."
-    cooldown="3"
+    damage="0.1"
+    effect="+0.1 Damage. 6% chance per shot to fire a heavy piercing metal ball that deals 2.5x damage and knocks enemies back. Taking damage guarantees your next shot is a metal ball."
 />
 
 <item 
@@ -301,7 +299,7 @@
     image="resources/gfx/items/collectibles/collectibles_020_scythe.png"
     bob_speed="1.9"
     bob_height="3"
-    damage="1.5"
+    damage="1"
     effect="Sweat becomes spinning scythes that pierce through enemies."
 />
 
@@ -460,7 +458,7 @@
     shop_price="10"
     bob_speed="2.1"
     bob_height="3"
-    firerate="0.18"
+    firerate="0.5"
 />
 
 <item 
@@ -474,7 +472,7 @@
     shop_price="11"
     bob_speed="2.0"
     bob_height="3"
-    damage="1.5"
+    damage="0.9"
     effect="Replaces your sweat projectiles with fire shots."
 />
 
@@ -535,9 +533,9 @@
     bob_height="3"
     health="20"
     heal="20"
-    damage="0.5"
+    damage="0.3"
     speed="0.10"
-    effect="Adds a full heart container, heals a heart, and gives +0.5 Damage and +0.10 Speed."
+    effect="Adds a full heart container, heals a heart, and gives +0.3 Damage and +0.10 Speed."
 />
 
 <item 
@@ -596,7 +594,7 @@
     bob_speed="1.8"
     bob_height="4"
     flames="1"
-    damage="1.5"
+    damage="0.7"
     effect="Sweat turns purple and homes in on the nearest enemy."
 />
 

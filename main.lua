@@ -240,7 +240,7 @@ View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cl
 View.ITEM = { BURNT_COMPASS = 10, LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
   SPICY_CHIP = 32, FACE_CREAM = 34, OVEN_MITTS = 38, MR_BUH = 39, UNLIT_CANDLE = 40,
   SCYTHE = 20, KITCHEN_KNIFE = 18, FIRE_EXTINGUISHER = 23, PLAYDOUGH_SHIELD = 9, GARLIC = 15,
-  UTENSILS = 17, MONOCLE = 25 }
+  UTENSILS = 17, MONOCLE = 25, CYBORG = 8, TEDDY_BEAR = 6 }
 -- Bread / Mallet can leave Matthew with no hearts: a sliver of HP, so the next hit kills.
 -- It lasts until he heals or the next floor starts (then he has half a heart again).
 View.FRAGILE_HP = 1
@@ -270,7 +270,7 @@ function View.fireShotgun(spawn, dirX, dirY, sticky)
       local speed = 0.9 + math.random() * 0.2
       shot.vx, shot.vy = shot.vx * speed, shot.vy * speed
       shot.maxRange = 540 * (0.75 + math.random() * 0.15)
-      shot.damageMultiplier = pelletDamage
+      shot.damageMultiplier = (shot.damageMultiplier or 1) * pelletDamage
     end
   end
 end
@@ -710,6 +710,7 @@ end
 function View.updateFrameExtras()
   if player then
     View.cult:sync(player)
+    player.hasCyborg = View.owns(View.ITEM.CYBORG)
     player.hasCultistOath = View.owns(View.Cultist.ITEM_OATH)
     player.cultistRage = View.cult.rage or false
   end
@@ -1279,6 +1280,21 @@ local function resetPlayer()
             shot.homing = View.owns(View.ITEM.UNLIT_CANDLE) or nil -- purple, curves
             shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
             shot.blood = View.cult.rage or nil -- Cultist Oath's Floor Rage
+            local hasCyborg = View.owns(View.ITEM.CYBORG)
+            local retaliation = hasCyborg and player.cyborgRetaliationReady
+            if hasCyborg and (retaliation or math.random() < 0.06) then
+              shot.metal, shot.pierce = true, true
+              shot.damageMultiplier = (shot.damageMultiplier or 1) * 2.5
+              if retaliation then
+                player.cyborgRetaliationReady = false
+              end
+              local metalSound = extraSfx.metalSweat
+              if metalSound then
+                metalSound:stop()
+                metalSound:setPitch(love.math.random(95, 105) / 100)
+                metalSound:play()
+              end
+            end
             -- Kitchen Knife: thrown as the knife sprite, normal hit damage plus bleed
             shot.knife = (View.owns(View.ITEM.KITCHEN_KNIFE)
               and math.random() < View.KNIFE_CHANCE) or nil
@@ -1286,10 +1302,18 @@ local function resetPlayer()
               shot.scythe, shot.pierce = true, true
               shot.spin, shot.spinRate = 0, 14
             end
-            if shot.sticky or shot.knife then -- called on every hit, piercing or not
+            if shot.sticky or shot.knife or shot.metal then -- called on every hit, piercing or not
+              local onHit = shot.onHit
               shot.onHit = function(target)
+                if onHit then onHit(target) end
                 if shot.sticky then View.fx:applySlow(target) end
                 if shot.knife then View.fx:applyBleed(target) end
+                if shot.metal then
+                  local speed = math.sqrt(shot.vx * shot.vx + shot.vy * shot.vy)
+                  if speed > 0 then
+                    View.fx:launch(target, shot.vx / speed, shot.vy / speed, 680, 0.25)
+                  end
+                end
               end
             end
             shot.aimX, shot.aimY = dirX, dirY -- fire shots burn paintings they head into
@@ -1350,6 +1374,9 @@ local function resetPlayer()
     return hurt
   end
   player.onDamaged = function()
+    if View.owns(View.ITEM.CYBORG) then
+      player.cyborgRetaliationReady = true
+    end
     if matthewHurtSounds and #matthewHurtSounds > 0 then
       local hurtSound = matthewHurtSounds[math.random(#matthewHurtSounds)]
       hurtSound:setPitch(love.math.random(92, 108) / 100)
@@ -1701,6 +1728,7 @@ local function initializeAudio()
   end
   extraSfx.deathSound = loadOptionalSfx('resources/sfx/death_sound.wav')
   extraSfx.startRun = loadOptionalSfx('resources/sfx/run_start.wav')
+  extraSfx.metalSweat = loadOptionalSfx('resources/sfx/metal_sweat.wav')
   local sweatSource = loadOptionalSfx('resources/sfx/sweat_shoot.wav')
   extraSfx.sweatSounds, extraSfx.sweatIndex = nil, 0
   if sweatSource then
@@ -3482,6 +3510,7 @@ function View.fxContext()
     player = player,
     hasBuh = View.owns(View.ITEM.MR_BUH),
     hasGarlic = View.owns(View.ITEM.GARLIC),
+    hasTeddyBear = View.owns(View.ITEM.TEDDY_BEAR),
     reflectShot = function(dirX, dirY) -- Playdough Shield
       local shot = SweatProjectile.new(player.x, player.y, dirX, dirY)
       if shot then
@@ -3553,19 +3582,7 @@ function activateHeldItem()
   end
 
   local successful = false
-  if definition.activeAction == 'playdough_platform' then
-    player.temporaryPlatform = {
-      x = player.x,
-      y = player.y,
-      radius = 58,
-      timer = 12,
-    }
-    successful = true
-  elseif definition.activeAction == 'cake' then
-    player.stats.health = math.min(player.stats.maxHealth, player.stats.health + 20)
-    player.damageInvulnerabilityTimer = math.max(player.damageInvulnerabilityTimer, 5)
-    successful = true
-  elseif definition.activeAction == 'molotov' then
+  if definition.activeAction == 'molotov' then
     local directions = {
       left = { -1, 0 },
       right = { 1, 0 },
@@ -3832,11 +3849,15 @@ local function captureGameplayPauseFrame()
   if View.malice then
     View.malice:draw(world.camera)
   end
-  View.fx:drawUnder(world.camera, renderer, player)
+  View.fx:drawUnder(world.camera, renderer, player,
+    items.definitions[View.ITEM.TEDDY_BEAR] and items.definitions[View.ITEM.TEDDY_BEAR].image)
   if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, true) end
   renderer:drawPlayer(player, world.camera)
   if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, false) end
-  View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
+  View.fx:drawOver(world.camera, player,
+    items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image,
+    items.definitions[View.ITEM.TEDDY_BEAR] and items.definitions[View.ITEM.TEDDY_BEAR].image,
+    renderer)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
   items:drawStatNotifications(world.camera)
@@ -3915,11 +3936,15 @@ function drawGameplayScene(shakeX, shakeY)
   if View.malice then
     View.malice:draw(world.camera)
   end
-  View.fx:drawUnder(world.camera, renderer, player)
+  View.fx:drawUnder(world.camera, renderer, player,
+    items.definitions[View.ITEM.TEDDY_BEAR] and items.definitions[View.ITEM.TEDDY_BEAR].image)
   if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, true) end
   renderer:drawPlayer(player, world.camera)
   if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, false) end
-  View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
+  View.fx:drawOver(world.camera, player,
+    items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image,
+    items.definitions[View.ITEM.TEDDY_BEAR] and items.definitions[View.ITEM.TEDDY_BEAR].image,
+    renderer)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
   items:drawStatNotifications(world.camera)

@@ -329,6 +329,7 @@ function Renderer.new(atlas)
     'resources/gfx/effects/sweat_attack_enemy.png')
   renderer.sweatImage = love.graphics.newImage('resources/gfx/effects/sweat_attack.png')
   renderer.sweatSplashImage = love.graphics.newImage('resources/gfx/effects/sweat_splash.png')
+  renderer.metalSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_metal.png')
   renderer.missingUnknownImage = love.graphics.newImage('resources/gfx/ui/mainmenu/characterselect_missing.png')
   renderer.missingUnknownImage:setFilter('nearest', 'nearest')
   renderer.sweatImage:setFilter('nearest', 'nearest')
@@ -421,6 +422,17 @@ function Renderer.new(atlas)
       sheetHeight - FOAM_CAP_HEIGHT - FOAM_CELL, FOAM_CELL, FOAM_CELL, sheetWidth, sheetHeight)
   end
   renderer.shotgunImage = loadOptionalImage(SHOTGUN_PATH) -- nearest filtering
+  renderer.cyborgHeadImage = loadOptionalImage(
+    'resources/gfx/characters/costumes/matthew_cyborg.png')
+  renderer.cyborgHeadQuads = {}
+  if renderer.cyborgHeadImage then
+    local imageWidth, imageHeight = renderer.cyborgHeadImage:getDimensions()
+    local frameW, frameH = imageWidth / 4, imageHeight
+    for frame = 1, 4 do
+      renderer.cyborgHeadQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * frameW, 0, frameW, frameH, imageWidth, imageHeight)
+    end
+  end
   -- Matthew's open-mouth heads while foaming: front (frame 1) and side (frame 2).
   renderer.mouthOpenImage = loadOptionalImage(MOUTH_OPEN_PATH)
   if renderer.mouthOpenImage then
@@ -2999,7 +3011,25 @@ function Renderer:drawPlayer(player, camera)
       side and self.mouthOpenQuads.side or self.mouthOpenQuads.front,
       snap(mouthX), snap(headY), 0, mouthScaleX, scale)
   else
-    self:drawFrame(headFrame, headX, headY, headScaleX, scale)
+    local cyborgFrame
+    if costumable and player.hasCyborg
+        and headFrame ~= 'pickup_head' and headFrame ~= 'hurt_head' and headFrame ~= 'death_head' then
+      if headFrame == 'head_forward' then
+        cyborgFrame = 1
+      elseif headFrame == 'head_forward_blink' then
+        cyborgFrame = 2
+      elseif headFrame == 'head_right' and not player:isHeadMirrored() then
+        cyborgFrame = 3
+      elseif headFrame == 'head_right_blink' and not player:isHeadMirrored() then
+        cyborgFrame = 4
+      end
+    end
+    if cyborgFrame and self.cyborgHeadImage then
+      love.graphics.draw(self.cyborgHeadImage, self.cyborgHeadQuads[cyborgFrame],
+        snap(headX), snap(headY), 0, headScaleX, scale)
+    else
+      self:drawFrame(headFrame, headX, headY, headScaleX, scale)
+    end
     if costumable then
       self:drawCostumeOverlays(player, headFrame, headX, headY, headScaleX, scale)
     end
@@ -3101,6 +3131,19 @@ function Renderer:drawRemote(player, camera, remote, image)
     love.graphics.draw(image, drawX, drawY, angle, REMOTE_HELD_SCALE, REMOTE_HELD_SCALE, originX, originY)
     love.graphics.setBlendMode('alpha')
   end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Renderer:drawTeddyBear(image, bear, camera)
+  local x, y = snap(bear.x - camera.x), snap(bear.y - camera.y)
+  love.graphics.setColor(0, 0, 0, 0.25)
+  love.graphics.ellipse('fill', x, snap(bear.shadowY - camera.y), 12, 4)
+  if bear.flash > 0 then
+    love.graphics.setColor(1, 1, 1, 0.8 * math.min(1, bear.flash / 0.12))
+    love.graphics.circle('fill', x, y, 22)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(image, x, y, 0, 1.3, 1.3, 16, 16)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -3219,6 +3262,18 @@ end
 local KNIFE_SPRITE_TILT = math.rad(25) -- kitchen_knife.png leans ~-25 degrees (up-left)
 
 function Renderer:drawSweatProjectile(projectile, camera)
+  if projectile.metal then
+    local image = self.metalSweatImage or self.sweatImage
+    if self.metalSweatImage then
+      love.graphics.setColor(1, 1, 1, 1)
+    else
+      love.graphics.setColor(0.68, 0.74, 0.8, 1)
+    end
+    love.graphics.draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
+      projectile.angle or 0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
+    love.graphics.setColor(1, 1, 1, 1)
+    return
+  end
   if projectile.knife and self.knifeImage then -- Kitchen Knife: blade along the flight, 1x
     -- The sprite's blade points up, tilted ~25 degrees up-left (-0.44 rad), so add
     -- KNIFE_SPRITE_TILT back; aimX/aimY follow homing curves too.

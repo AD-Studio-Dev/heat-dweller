@@ -10,6 +10,7 @@ local Wet = require('wet')
 local ItemEffects = {}
 ItemEffects.__index = ItemEffects
 
+local GARLIC_PATH = 'resources/gfx/effects/garlic_circle.png'
 local FART_PATH = 'resources/gfx/effects/fart_cloud.png' -- 128x32, four 32x32 frames
 local FART_FRAMES, FART_CELL, FART_SCALE = 4, 32, 6
 local FART_DURATION, FART_RADIUS, FART_KNOCK_SPEED, FART_KNOCK_TIME = 1.1, 120, 320, 0.2
@@ -45,6 +46,8 @@ local BUH_BLOCK_RADIUS, BUH_SHOT_RADIUS = 24, 8 -- the second is for shots witho
 local BUH_HITS, BUH_REGROW_TIME, BUH_SMALL_SCALE = 3, 6, 0.2
 local BUH_BLAST_RADIUS, BUH_KNOCK_SPEED, BUH_KNOCK_TIME = 60, 600, 0.2
 local BUH_RING_TIME = 0.3
+local TEDDY_BEAR_ORBIT_RADIUS, TEDDY_BEAR_ORBIT_SPEED = 58, 2.6
+local TEDDY_BEAR_CONTACT_INTERVAL, TEDDY_BEAR_CONTACT_DAMAGE = 0.35, 4
 
 -- Unlit Candle: sweat gently curves toward the nearest enemy.
 local HOMING_RANGE, HOMING_TURN = 235, 1.85 -- px, radians per second
@@ -76,10 +79,11 @@ function ItemEffects.new()
     homingSnapshot = {},
     shield = 0,
     garlicRefresh = 0,
+    teddyBear = nil,
   }, ItemEffects)
 end
 
--- Leaving a room: statuses, clouds and a mid-spin Lollipop go; the Hand Mirror clone stays.
+-- Leaving a room clears transient effects; the Hand Mirror clone and Teddy Bear stay.
 function ItemEffects:clearRoom()
   self.status = setmetatable({}, { __mode = 'k' })
   self.clouds = {}
@@ -91,7 +95,7 @@ function ItemEffects:clearRoom()
   if self.buh then
     self.buh.snap = true -- reappears beside Matthew; blocks taken and size carry over
   end
-end -- (friendly flies follow Matthew from room to room)
+end -- (friendly flies and the Teddy Bear follow Matthew between rooms)
 
 function ItemEffects:clear()
   self.status = setmetatable({}, { __mode = 'k' })
@@ -107,6 +111,7 @@ function ItemEffects:clear()
   self.homingSnapshot = {}
   self.shield = 0
   self.garlicRefresh = 0
+  self.teddyBear = nil
 end
 
 local function statusOf(self, target)
@@ -492,6 +497,48 @@ local function destroyShot(list, index, shot)
   table.remove(list, index)
 end
 
+local function updateTeddyBear(self, dt, ctx)
+  if not ctx.hasTeddyBear or not ctx.player then
+    self.teddyBear = nil
+    return
+  end
+  local bear = self.teddyBear
+  if not bear then
+    bear = { angle = 0, time = 0, contactTimer = TEDDY_BEAR_CONTACT_INTERVAL, flash = 0 }
+    self.teddyBear = bear
+  end
+  bear.angle = (bear.angle + dt * TEDDY_BEAR_ORBIT_SPEED) % (math.pi * 2)
+  bear.time = bear.time + dt
+  local orbitY = ctx.player.y + math.sin(bear.angle) * TEDDY_BEAR_ORBIT_RADIUS
+  bear.x = ctx.player.x + math.cos(bear.angle) * TEDDY_BEAR_ORBIT_RADIUS
+  bear.y = orbitY + math.sin(bear.time * 5) * 4
+  bear.shadowY = orbitY + 21
+  bear.flash = math.max(0, (bear.flash or 0) - dt)
+
+  if ctx.enemyShots then
+    eachEnemyShot(ctx.enemyShots(), function(list, index, shot)
+      if (shot.x - bear.x) ^ 2 + (shot.y - bear.y) ^ 2 <= 20 * 20 then
+        destroyShot(list, index, shot)
+        bear.flash = 0.12
+      end
+    end)
+  end
+
+  bear.contactTimer = bear.contactTimer - dt
+  if bear.contactTimer <= 0 then
+    bear.contactTimer = TEDDY_BEAR_CONTACT_INTERVAL
+    for _, target in ipairs(ctx.targets()) do
+      if target.alive then
+        local dx, dy = target.x - bear.x, target.y - bear.y
+        local reach = 24 + halfSize(target)
+        if dx * dx + dy * dy <= reach * reach then
+          ctx.damage(target, TEDDY_BEAR_CONTACT_DAMAGE)
+        end
+      end
+    end
+  end
+end
+
 -- Third block: a bang that shoves nearby enemies away and wipes nearby shots.
 function ItemEffects:popBuh(ctx, x, y)
   local buh = self.buh
@@ -717,11 +764,12 @@ end
 ----------------------------------------------------------------------
 
 -- ctx: player, targets() -> list, damage(target, n), bounds{left,right,top,bottom},
--- pushOut(entity) (optional), hasBuh, hasGarlic, enemyShots() -> list of enemy shot lists,
+-- pushOut(entity) (optional), hasBuh, hasGarlic, hasTeddyBear, enemyShots() -> shot lists,
 -- reflectShot(dirX, dirY) (optional, Playdough Shield).
 function ItemEffects:update(dt, ctx)
   updateBuh(self, dt, ctx)
   updateGarlic(self, dt, ctx)
+  updateTeddyBear(self, dt, ctx)
   updateShield(self, dt, ctx)
   for _, target in ipairs(ctx.targets()) do -- the Fire Extinguisher's wet status wears off
     if (target.wetSlowRemaining or 0) > 0 then
@@ -805,6 +853,10 @@ function ItemEffects:loadImages()
     return
   end
   self.imagesLoaded = true
+  if love.filesystem.getInfo(GARLIC_PATH) then
+    self.garlicImage = love.graphics.newImage(GARLIC_PATH)
+    self.garlicImage:setFilter('nearest', 'nearest')
+  end
   if love.filesystem.getInfo(FART_PATH) then
     self.fartImage = love.graphics.newImage(FART_PATH)
     self.fartImage:setFilter('nearest', 'nearest')
@@ -883,11 +935,29 @@ function ItemEffects:drawBuh(camera, player, inFront)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
--- Under the player: Garlic breath, the mirror clone, the fart clouds and (when behind
--- him) Mr. Buh.
-function ItemEffects:drawUnder(camera, renderer, player)
+function ItemEffects:drawTeddyBear(camera, renderer, player, image, inFront)
+  local bear = self.teddyBear
+  if not bear or not player or not image or not renderer
+      or (bear.y > player.y) ~= inFront then
+    return
+  end
+  renderer:drawTeddyBear(image, bear, camera)
+end
+
+-- Under the player: Garlic breath, the mirror clone, fart clouds and familiars behind him.
+function ItemEffects:drawUnder(camera, renderer, player, teddyBearImage)
   self:loadImages()
-  if self.garlicActive and player then -- a faint, slowly pulsing green haze
+  if self.garlicActive and player and self.garlicImage then
+    local pulse = math.sin((self.garlicTime or 0) * 2.5)
+    local scale = 4.5 + 0.12 * pulse
+    local alpha = 0.43 + 0.05 * pulse
+    local pixelGrid = package.loaded.pixelgrid
+    local draw = type(pixelGrid) == 'table' and pixelGrid.raw
+      and pixelGrid.raw.draw or love.graphics.draw
+    love.graphics.setColor(1, 1, 1, alpha)
+    draw(self.garlicImage, player.x - camera.x, player.y - camera.y,
+      0, scale, scale, 16, 16)
+  elseif self.garlicActive and player then -- a faint, slowly pulsing green haze
     local pulse = 0.5 + 0.5 * math.sin((self.garlicTime or 0) * 2.5)
     love.graphics.setColor(0.62, 0.85, 0.35, 0.08 + 0.05 * pulse)
     love.graphics.circle('fill', math.floor(player.x - camera.x),
@@ -913,13 +983,15 @@ function ItemEffects:drawUnder(camera, renderer, player)
   if player then
     self:drawBuh(camera, player, false)
   end
+  self:drawTeddyBear(camera, renderer, player, teddyBearImage, false)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
--- Over everything: poison / slow marks and the spinning Lollipop.
-function ItemEffects:drawOver(camera, player, lollipopImage)
+-- Over Matthew: familiars in front of him, poison / slow marks and the spinning Lollipop.
+function ItemEffects:drawOver(camera, player, lollipopImage, teddyBearImage, renderer)
   local time = love.timer.getTime()
   self:drawBuh(camera, player, true)
+  self:drawTeddyBear(camera, renderer, player, teddyBearImage, true)
   if self.shield > 0 and player then -- Playdough Shield: blinks in its last second
     if self.shield > 1 or math.floor(self.shield * 10) % 2 == 0 then
       local x, y = math.floor(player.x - camera.x), math.floor(player.y - camera.y - 10)
