@@ -286,6 +286,7 @@ local REMOTE_REST = { -- hand offset from Matthew's centre and resting tilt, per
 -- blink, up, up blink (left is the right frame mirrored, like the head itself).
 local STELLA_HAIR_PATH = 'resources/gfx/characters/costumes/stella_hair.png'
 local STELLA_HAIR_CELL, STELLA_HAIR_FRAMES, STELLA_HAIR_SCALE = 48, 6, 2
+local BLOOD_HORNS_CELL, BLOOD_HORNS_FRAMES, BLOOD_HORNS_SCALE = 48, 6, 2
 local STELLA_HAIR_BY_HEAD = {
   head_forward = 1, head_forward_blink = 2,
   head_right = 3, head_right_blink = 4,
@@ -349,6 +350,26 @@ function Renderer.new(atlas)
       renderer.stellaHairQuads[frame] = love.graphics.newQuad(
         (frame - 1) * STELLA_HAIR_CELL, 0, STELLA_HAIR_CELL, STELLA_HAIR_CELL,
         renderer.stellaHairImage:getDimensions())
+    end
+  end
+  renderer.bloodHornsImage = loadOptionalImage(
+    'resources/gfx/characters/costumes/blood_horns.png')
+  renderer.bloodHornsActivatedImage = loadOptionalImage(
+    'resources/gfx/characters/costumes/blood_horns_activated.png')
+  renderer.bloodHornsQuads = {}
+  renderer.bloodHornsActivatedQuads = {}
+  if renderer.bloodHornsImage then
+    for frame = 1, BLOOD_HORNS_FRAMES do
+      renderer.bloodHornsQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * BLOOD_HORNS_CELL, 0, BLOOD_HORNS_CELL, BLOOD_HORNS_CELL,
+        renderer.bloodHornsImage:getDimensions())
+    end
+  end
+  if renderer.bloodHornsActivatedImage then
+    for frame = 1, BLOOD_HORNS_FRAMES do
+      renderer.bloodHornsActivatedQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * BLOOD_HORNS_CELL, 0, BLOOD_HORNS_CELL, BLOOD_HORNS_CELL,
+        renderer.bloodHornsActivatedImage:getDimensions())
     end
   end
   renderer.minimapImage = loadOptionalImage(MINIMAP_PATH)
@@ -2785,6 +2806,19 @@ function Renderer:drawPlayer(player, camera)
         headY + cellHeight * scale / 2, headScaleX < 0)
     end
   end
+  if costumable and player.hasCultistOath then
+    local head = self.atlas:getFrame(headFrame)
+    if head then
+      local _, _, cellWidth, cellHeight = head.quad:getViewport()
+      self:drawBloodHorns(
+        player.cultistRage,
+        headFrame,
+        drawX + spriteSize / 2,
+        headY + cellHeight * scale / 2,
+        headScaleX < 0
+      )
+    end
+  end
 
   local pickupItem = player.pickupItem
   if pickupItem and pickupItem.image and not legacy then
@@ -3074,6 +3108,19 @@ function Renderer:drawStellaHair(headFrame, centerX, centerY, mirrored)
     snap(centerX), snap(centerY), 0,
     mirrored and -STELLA_HAIR_SCALE or STELLA_HAIR_SCALE, STELLA_HAIR_SCALE,
     STELLA_HAIR_CELL / 2, STELLA_HAIR_CELL / 2)
+end
+
+function Renderer:drawBloodHorns(activated, headFrame, centerX, centerY, mirrored)
+  local frame = STELLA_HAIR_BY_HEAD[headFrame]
+  local image = activated and self.bloodHornsActivatedImage or self.bloodHornsImage
+  local quads = activated and self.bloodHornsActivatedQuads or self.bloodHornsQuads
+  if not frame or not image then
+    return
+  end
+  love.graphics.draw(image, quads[frame],
+    snap(centerX), snap(centerY), 0,
+    mirrored and -BLOOD_HORNS_SCALE or BLOOD_HORNS_SCALE, BLOOD_HORNS_SCALE,
+    BLOOD_HORNS_CELL / 2, BLOOD_HORNS_CELL / 2)
 end
 
 -- Draws every active costume sheet with the SAME frame (and therefore the same

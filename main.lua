@@ -705,7 +705,11 @@ function View.updateFlyBuzz()
 end
 
 function View.updateFrameExtras()
-  if player then View.cult:sync(player) end
+  if player then
+    View.cult:sync(player)
+    player.hasCultistOath = View.owns(View.Cultist.ITEM_OATH)
+    player.cultistRage = View.cult.rage or false
+  end
   View.updateFlyBuzz()
 end
 
