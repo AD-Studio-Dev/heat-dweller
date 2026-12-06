@@ -2,6 +2,7 @@
 -- Drop-in replacement: same public API as the old MainMenu.
 local MainMenu = {}
 MainMenu.__index = MainMenu
+local Player = require('player') -- Player.formatDamage: exact damage, never rounded
 local drawBackground
 local drawScribble
 local drawCursor
@@ -715,6 +716,8 @@ function MainMenu:drawPause(input, items)
       for stat, amount in pairs(definition.effects or {}) do
         if stat == 'speed' then
           modifiers[#modifiers + 1] = string.format('speed %+.2f', amount / 350) -- 1.00 scale
+        elseif stat == 'damage' then
+          modifiers[#modifiers + 1] = 'damage ' .. Player.formatDamage(amount, true)
         else
           modifiers[#modifiers + 1] = string.format('%s %+.1f', stat, amount)
         end

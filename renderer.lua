@@ -3,6 +3,7 @@
 local LilSnake = require('lil_snake')
 local Json = require('json')
 local PixelGrid = require('pixelgrid')
+local Player = require('player') -- Player.formatDamage: exact damage, never rounded
 local snap, snapScale = PixelGrid.snap, PixelGrid.snapScale
 -- love.graphics.scale / translate are wrapped by PixelGrid.install() and rounded to whole
 -- numbers (1.5 -> 2), which would flatten the boss-splash zoom. The raw ones keep the
@@ -37,13 +38,6 @@ end
 local SPEED_SCALE = 350
 local function formatSpeed(pixelsPerSecond)
   return string.format('%.2f', (tonumber(pixelsPerSecond) or SPEED_SCALE) / SPEED_SCALE)
-end
-
-local function formatStat(value)
-  if value % 1 == 0 then
-    return string.format('%d', value)
-  end
-  return string.format('%.1f', value):gsub('%.0$', '')
 end
 
 -- The HUD floats directly on the angled stone wall frame (no sidebars), so it
@@ -205,6 +199,11 @@ local FOAM_DIRECTIONS = {
 -- of the regular back head, since the mouth is hidden).
 local FOAM_MOUTH = { down = { 16, 17 }, right = { 26, 16.5 }, left = { 6, 16.5 }, up = { 16, 6 } }
 local MOUTH_OPEN_PATH = 'resources/gfx/characters/costumes/matthew_mouth_open.png'
+-- Playdough Shotgun held at Matthew's hip (the sprite's barrel points left), 1x.
+local SHOTGUN_PATH = 'resources/gfx/items/collectibles/collectibles_007_playdoughshotgun.png'
+local SHOTGUN_HOLD = { -- offset from Matthew's centre, per aim direction
+  right = { x = 16, y = 8 }, left = { x = -16, y = 8 }, down = { x = 14, y = 14 }, up = { x = -14, y = 2 },
+}
 
 local function loadOptionalImage(path)
   if not love.filesystem.getInfo(path) then
@@ -335,6 +334,7 @@ function Renderer.new(atlas)
     renderer.foamContactQuad = love.graphics.newQuad(sideX,
       sheetHeight - FOAM_CAP_HEIGHT - FOAM_CELL, FOAM_CELL, FOAM_CELL, sheetWidth, sheetHeight)
   end
+  renderer.shotgunImage = loadOptionalImage(SHOTGUN_PATH) -- nearest filtering
   -- Matthew's open-mouth heads while foaming: front (frame 1) and side (frame 2).
   renderer.mouthOpenImage = loadOptionalImage(MOUTH_OPEN_PATH)
   if renderer.mouthOpenImage then
@@ -730,9 +730,9 @@ function Renderer:drawCharacterCarousel(characters, carouselPosition, bounds)
     local entries = {
       { value = value('hearts', 3), image = self.heartsImage, quad = self.heartQuads.full },
       { value = isLocked and '?' or formatSpeed(info.speed or 350), image = self.statImages.speed },
-      { value = value('damage', 3), image = self.statImages.damage },
+      { value = isLocked and '?' or Player.formatDamage(info.damage or 3), image = self.statImages.damage },
       { value = value('range', 540), image = self.statImages.range },
-      { value = value('attackSpeed', '2.9'), image = self.statImages.attackSpeed },
+      { value = value('attackSpeed', '2.75'), image = self.statImages.attackSpeed },
       { value = value('luck', 0), image = self.statImages.luck, label = (not self.statImages.luck) and 'LUCK' or nil },
     }
     local statGap, textGap = 14, 8
@@ -1864,7 +1864,7 @@ function Renderer:drawHud(player, items)
   -- Stats: a column hugging the left wall, vertically centred. Icon against the
   -- wall edge, value right of it, so the block stays inside the 64 px wall band.
   local stats = {
-    { value = function() return tostring(roundStat(player:getDamage())) end, image = self.statImages.damage },
+    { value = function() return Player.formatDamage(player:getDamage()) end, image = self.statImages.damage },
     { value = function() return tostring(roundStat(player:getSpeed() / SPEED_SCALE)) end, image = self.statImages.speed },
     { value = function() return tostring(roundStat(player:getAttackSpeed())) end, image = self.statImages.attackSpeed },
     { value = function() return tostring(math.max(1, roundStat(112 / 112))) end, image = self.statImages.range },
@@ -2578,6 +2578,35 @@ function Renderer:drawRemote(player, camera, remote, image)
     love.graphics.draw(image, drawX, drawY, angle, REMOTE_HELD_SCALE, REMOTE_HELD_SCALE, originX, originY)
     love.graphics.setBlendMode('alpha')
   end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Playdough Shotgun at Matthew's hip, pointing the way he aims. main.lua calls this
+-- before drawPlayer (behind = true: only while aiming up) and after it (the rest).
+function Renderer:drawHeldShotgun(player, camera, behind)
+  local image = self.shotgunImage
+  if not image or not player:hasEvolution('playdough_shotgun') or player.pickupItem
+      or player:isDead() or player.foamEquipped then
+    return
+  end
+  local aim = player.headDirection or player.facing or 'down'
+  local direction = FOAM_DIRECTIONS[aim] or FOAM_DIRECTIONS.down
+  if (aim == 'up') ~= behind then
+    return
+  end
+  local hold = SHOTGUN_HOLD[aim] or SHOTGUN_HOLD.down
+  -- Mirrored, the barrel points right (angle 0); then it is turned toward the aim.
+  local mirrored = direction.x >= 0
+  local angle = math.atan2(direction.y, direction.x) + (mirrored and 0 or -math.pi)
+  local alpha = player.ghostAlpha or 1
+  if player.damageInvulnerabilityTimer > 0
+      and math.floor(player.damageInvulnerabilityTimer * 16) % 2 == 0 then
+    alpha = 0.35 -- blinks with Matthew
+  end
+  local width, height = image:getDimensions()
+  love.graphics.setColor(1, 1, 1, alpha)
+  love.graphics.draw(image, snap(player.x - camera.x + hold.x), snap(player.y - camera.y + hold.y),
+    angle, mirrored and -1 or 1, 1, width / 2, height / 2)
   love.graphics.setColor(1, 1, 1, 1)
 end
 

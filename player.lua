@@ -12,7 +12,33 @@ Player.EVOLUTIONS = {
     damageBonus = 1,       -- flat, added before the multiplier
     damageMultiplier = 1.5, -- applied to the total
   },
+  -- Playdough Shotgun: x1.9 damage, and each shot is a 5-pellet cone (main.lua's
+  -- View.fireShotgun) whose pellets deal 0.5x damage each.
+  playdough_shotgun = {
+    itemId = 7,
+    itemName = 'Playdough Shotgun',
+    damageMultiplier = 1.9,
+    pelletDamageMultiplier = 0.5,
+  },
 }
+
+-- Matthew fires 2.75 sweat shots a second before fire-rate items.
+Player.BASE_SHOTS_PER_SECOND = 2.75
+
+-- Damage as shown anywhere (HUD, character select, pause menu, victory screen): the
+-- exact value, never rounded to tenths; only trailing zeros go (3, 2.5, 7.6, 11.4).
+-- `signed` adds a + to positive numbers (stat changes).
+function Player.formatDamage(value, signed)
+  value = tonumber(value) or 0
+  local text = string.format('%.6f', value):gsub('0+$', ''):gsub('%.$', '')
+  if text == '-0' then
+    text = '0'
+  end
+  if signed and value > 0 then
+    text = '+' .. text
+  end
+  return text
+end
 
 function Player.new(config)
   config = config or {}
@@ -52,7 +78,7 @@ function Player.new(config)
     hurtFrameDuration = config.hurtFrameDuration or 0.1,
     hurtAnimationTime = 0,
     sweatShotCooldown = 0,
-    sweatShotDelay = config.sweatShotDelay or 0.35,
+    sweatShotDelay = config.sweatShotDelay or 1 / Player.BASE_SHOTS_PER_SECOND,
     onShootSweat = config.onShootSweat, 
 
     -- Stats modified by passive collectibles.
@@ -373,7 +399,7 @@ function Player:getShotCooldown()
   return math.max(0.12, self.sweatShotDelay / rateMultiplier)
 end
 
--- Shots per second (about 2.9 with no fire-rate items).
+-- Shots per second (2.75 with no fire-rate items).
 function Player:getAttackSpeed()
   return 1 / self:getShotCooldown()
 end

@@ -177,7 +177,7 @@ local characters = {
     imagePath = 'resources/gfx/ui/mainmenu/characterselect_matthew.png',
     spriteSheetPath = 'resources/gfx/characters/characters_001_matthew.png',
     -- Shown on Character Select (hearts, not HP). Gameplay values live on the player.
-    stats = { hearts = 3, speed = 350, damage = 3, range = 540, attackSpeed = '2.9', luck = 0 },
+    stats = { hearts = 3, speed = 350, damage = 3, range = 540, attackSpeed = '2.75', luck = 0 },
   },
   {
     name = 'Stella',
@@ -189,7 +189,7 @@ local characters = {
     spriteSheetPath = 'resources/gfx/characters/characters_002_stella.png',
     -- Glass cannon: 2 red hearts (20 HP each), +1.5 damage, faster, +1 luck.
     startMaxHealth = 40, speed = 390, damageBonus = 1.5, luckBonus = 1,
-    stats = { hearts = 2, speed = 390, damage = 4.5, range = 540, attackSpeed = '2.9', luck = 1 },
+    stats = { hearts = 2, speed = 390, damage = 4.5, range = 540, attackSpeed = '2.75', luck = 1 },
   },
 }
 
@@ -262,6 +262,66 @@ end
 
 function View.owns(itemId)
   return items ~= nil and (items.inventory[itemId] or 0) > 0
+end
+
+-- Playdough Shotgun: one shot is a 5-pellet cone. Each pellet deals 0.5x damage, with a
+-- little spread jitter and speed / range variance so the blast feels loose.
+View.SHOTGUN_SPREAD = { -16, -8, 0, 8, 16 } -- degrees around the aim
+function View.fireShotgun(spawn, dirX, dirY, sticky)
+  local aim = math.atan2(dirY, dirX)
+  local pelletDamage = Player.EVOLUTIONS.playdough_shotgun.pelletDamageMultiplier
+  for _, degrees in ipairs(View.SHOTGUN_SPREAD) do
+    local angle = aim + math.rad(degrees + (math.random() - 0.5) * 3)
+    local shot = spawn(player.x, player.y, math.cos(angle), math.sin(angle), sticky)
+    if shot then
+      local speed = 0.9 + math.random() * 0.2
+      shot.vx, shot.vy = shot.vx * speed, shot.vy * speed
+      shot.maxRange = 540 * (0.75 + math.random() * 0.15)
+      shot.damageMultiplier = pelletDamage
+    end
+  end
+end
+
+-- Fire Extinguisher bubbling (resources/sfx/foam_bubbling.wav, optional). Loops
+-- while a burst fires and follows its pressure taper (beam.widthScale), so it fades out
+-- over the burst's last 0.15 s. If the burst stops updating (room change, pause, death,
+-- pickup) it fades out in 0.08 s instead of cutting off with a click.
+View.FOAM_BUBBLING_PATH = 'resources/sfx/foam_bubbling.wav'
+function View.updateFoamAudio(dt, beam)
+  if View.foamBubbling == nil then
+    View.foamBubbling = false
+    if love.filesystem.getInfo(View.FOAM_BUBBLING_PATH) then
+      local loaded, source = pcall(love.audio.newSource, View.FOAM_BUBBLING_PATH, 'static')
+      if loaded and source then
+        source:setLooping(true)
+        View.foamBubbling = source
+      end
+    end
+  end
+  local source = View.foamBubbling
+  if not source then
+    return
+  end
+  -- A burst counts only while firefoam.lua is still advancing it.
+  local live = beam and beam.burstTime ~= View.foamBubblingSeen
+  View.foamBubblingSeen = beam and beam.burstTime or nil
+  local target = live and math.max(0, math.min(1, beam.widthScale or 1)) or 0
+  local level = View.foamBubblingLevel or 0
+  if target > level then
+    level = math.min(target, level + dt / 0.03) -- 30 ms fade-in
+  else
+    level = math.max(target, level - dt / 0.08) -- fast enough to follow the taper
+  end
+  View.foamBubblingLevel = level
+  if level > 0 then
+    if not source:isPlaying() then
+      source:seek(0)
+      source:play()
+    end
+    source:setVolume(level * audioSfxVolume)
+  elseif source:isPlaying() then
+    source:stop()
+  end
 end
 
 -- Monocle (10% + 2% per Luck, at most 50%) blocks a hit and reflects it; Playdough Shield
@@ -1213,9 +1273,14 @@ local function resetPlayer()
             shot.aimX, shot.aimY = dirX, dirY -- fire shots burn paintings they head into
             sweatProjectiles[#sweatProjectiles + 1] = shot
           end
+          return shot
         end
-        spawnSweat(player.x, player.y, directionX, directionY,
-          View.owns(View.ITEM.CARAMEL_APPLE) and math.random() < 0.25)
+        local sticky = View.owns(View.ITEM.CARAMEL_APPLE) and math.random() < 0.25
+        if player:hasEvolution('playdough_shotgun') then
+          View.fireShotgun(spawnSweat, directionX, directionY, sticky)
+        else
+          spawnSweat(player.x, player.y, directionX, directionY, sticky)
+        end
         View.fx:onPlayerShot(directionX, directionY, spawnSweat)
         if View.owns(View.ITEM.CAN_OF_BEANS)
             and math.random() < 0.08 + 0.02 * math.max(0, (world.floorIndex or 1) - 1) then
@@ -1476,7 +1541,7 @@ local function victorySummary()
       { 'Bosses beaten', tostring(View.runStats.bosses) },
       { 'Items', tostring(itemTotal()) },
       { 'Health', string.format('%g / %g', stats.health, stats.maxHealth) },
-      { 'Damage', string.format('%.1f', player:getDamage()) },
+      { 'Damage', Player.formatDamage(player:getDamage()) },
       { 'Speed', string.format('%.2f', player:getSpeed() / 350) },
       { 'Dollars', tostring(stats.dollars) },
       { 'Flames', tostring(stats.flames) },
@@ -2857,6 +2922,7 @@ end
 function love.update(dt)
   View.updateFrameExtras()
   View.updateMusicDuck(dt)
+  View.updateFoamAudio(dt, fireFoam and fireFoam.beam) -- every state, so it always fades
   -- Every death path ends in gameState 'game_over'; play the death sound once
   -- on the way in (re-armed when a new run starts).
   if gameState == 'game_over' then
@@ -3696,7 +3762,9 @@ local function captureGameplayPauseFrame()
     View.malice:draw(world.camera)
   end
   View.fx:drawUnder(world.camera, renderer, player)
+  if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, true) end
   renderer:drawPlayer(player, world.camera)
+  if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, false) end
   View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
@@ -3774,7 +3842,9 @@ function drawGameplayScene(shakeX, shakeY)
     View.malice:draw(world.camera)
   end
   View.fx:drawUnder(world.camera, renderer, player)
+  if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, true) end
   renderer:drawPlayer(player, world.camera)
+  if not View.hasRemote() then renderer:drawHeldShotgun(player, world.camera, false) end
   View.fx:drawOver(world.camera, player, items.definitions[View.ITEM.LOLLIPOP] and items.definitions[View.ITEM.LOLLIPOP].image)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)

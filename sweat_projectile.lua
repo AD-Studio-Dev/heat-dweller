@@ -6,6 +6,8 @@ local projectileRadius = 7
 local maxRange = 540
 local splashDuration = 0.13
 
+-- Per-shot tuning (all optional): `damageMultiplier` scales the hit (Playdough Shotgun
+-- pellets: 0.5) and `maxRange` replaces the default range.
 -- A shot flagged `pierce` keeps flying through targets and hits each one once. Targets
 -- are remembered by `pierceKey` when the caller rebuilds their tables every frame.
 local function alreadyHit(hit, target)
@@ -81,6 +83,7 @@ local function spawnSplash(splashes, x, y)
 end
 
 local function strike(projectile, target, damage, defeated)
+  damage = damage * (projectile.damageMultiplier or 1)
   local defeatedTarget
   if target.takeDamage then
     defeatedTarget = target:takeDamage(damage)
@@ -156,12 +159,12 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
         break
       end
 
-      if projectile.distance >= maxRange then
+      if projectile.distance >= (projectile.maxRange or maxRange) then
         break
       end
     end
 
-    if impactTarget or projectile.distance >= maxRange
+    if impactTarget or projectile.distance >= (projectile.maxRange or maxRange)
         or hitsWall(projectile.x, projectile.y, walls, world) then
       table.remove(projectiles, index)
     end

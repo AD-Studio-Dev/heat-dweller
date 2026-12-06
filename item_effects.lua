@@ -26,7 +26,7 @@ local LOLLIPOP_DRIFT, LOLLIPOP_REACH, LOLLIPOP_HIT_RADIUS, LOLLIPOP_SCALE = 220,
 local LOLLIPOP_LAUNCH_SPEED, LOLLIPOP_LAUNCH_TIME, LOLLIPOP_LAUNCH_DAMAGE = 1000, 0.35, 3
 local BIG_TARGET_HEALTH = 120 -- bosses: never stuck or knocked about, they just take damage
 
-local MIRROR_DURATION, MIRROR_OFFSET_X, MIRROR_SPREAD = 8, -96, 0.09
+local MIRROR_DURATION, MIRROR_OFFSET_X = 8, -96
 local MIRROR_MUZZLE_FORWARD = 11 -- px the clone's shots start ahead of it, in the aim direction
 local STICKY_SLOW_TIME, STICKY_SLOW_FACTOR = 3, 0.5
 
@@ -331,18 +331,16 @@ function ItemEffects:startMirror(player)
   return true
 end
 
--- Twin shots for every shot Matthew fires. `spawn(x, y, dirX, dirY)` makes one projectile.
+-- One shot from the clone for every shot Matthew fires, straight along his aim.
+-- `spawn(x, y, dirX, dirY)` makes one projectile.
 function ItemEffects:onPlayerShot(dirX, dirY, spawn)
   local mirror = self.mirror
   if not mirror then
     return
   end
   local angle = math.atan2(dirY, dirX)
-  local startX = mirror.x + math.cos(angle) * MIRROR_MUZZLE_FORWARD
-  local startY = mirror.y + math.sin(angle) * MIRROR_MUZZLE_FORWARD
-  for _, offset in ipairs({ -MIRROR_SPREAD, MIRROR_SPREAD }) do
-    spawn(startX, startY, math.cos(angle + offset), math.sin(angle + offset))
-  end
+  spawn(mirror.x + math.cos(angle) * MIRROR_MUZZLE_FORWARD,
+    mirror.y + math.sin(angle) * MIRROR_MUZZLE_FORWARD, math.cos(angle), math.sin(angle))
 end
 
 local function updateMirror(self, dt, ctx)

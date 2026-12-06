@@ -55,8 +55,9 @@
     image="resources/gfx/items/collectibles/collectibles_003_wetsock.png"
     bob_speed="2.2"
     bob_height="2"
-    speed="1"
-    damage="-1"
+    speed="0.25"
+    damage="-0.5"
+    effect="+0.25 Speed, -0.5 Damage."
 />
 
 <item 
@@ -69,8 +70,9 @@
     image="resources/gfx/items/collectibles/collectibles_004_deadspider.png"
     bob_speed="1.5"
     bob_height="5"
-    speed="0.5"
+    speed="0.25"
     damage="-0.5"
+    effect="+0.25 Speed, -0.5 Damage."
 />
 
 <item 
@@ -105,7 +107,7 @@
 <item 
     id="7"
     name="Playdough Shotgun"
-    description="DMG up + sweat rate down"
+    description="DMG up + spread shot"
     type="Passive"
     quality="4"
     itempool="shop,secret,event"
@@ -113,8 +115,9 @@
     shop_price="12"
     bob_speed="2.0"
     bob_height="3"
-    damage="10"
+    damage="1"
     firerate="-0.55"
+    effect="+1 Damage, then x1.9 Damage. Sweat rate down. Every shot is a 5-pellet cone of playdough sweat, each pellet dealing half your damage."
 />
 
 <item 
@@ -515,7 +518,7 @@
     bob_speed="1.6"
     bob_height="4"
     active_action="hand_mirror"
-    active_effect="Spawns a ghostly mirror clone for 8 seconds that copies your movement and fires twin sweat shots alongside you."
+    active_effect="Spawns a ghostly mirror clone for 8 seconds that copies your movement and fires a sweat shot alongside each of yours."
     cooldown="4"
 />
 

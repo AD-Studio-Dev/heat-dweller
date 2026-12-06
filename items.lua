@@ -2,6 +2,7 @@
 ---@diagnostic disable: undefined-global
 local Items = {}
 Items.__index = Items
+local Player = require('player') -- Player.formatDamage for the damage pop-up
 
 local itemDataPath = 'resources/items.xml'
 local activeActions = {
@@ -27,13 +28,13 @@ Items.FALLBACK_ITEM_ID = 33 -- Mom's Jam
 -- 350 px/s). Items.SPEED_SCALE turns an XML speed bonus into real px/s.
 Items.SPEED_SCALE = 350
 local statDisplay = {
-  damage = { label = 'Damage', precision = 1 },
+  damage = { label = 'Damage', exact = true }, -- never rounded to tenths
   speed = { label = 'Speed', precision = 2 },
   health = { label = 'Max Hearts', precision = 1, scale = 1 / 20 }, -- 20 HP = one heart
   luck = { label = 'Luck', precision = 1 },
   screwdrivers = { label = 'Screwdrivers', precision = 0 },
   flames = { label = 'Flames', precision = 0 },
-  fireRate = { label = 'Fire Rate', precision = 1 },
+  fireRate = { label = 'Fire Rate', precision = 2 },
   size = { label = 'Size', precision = 1 },
 }
 
@@ -347,7 +348,8 @@ function Items:acquire(definition, player, spot)
       if delta ~= 0 then
         changes[#changes + 1] = {
           label = display.label,
-          text = string.format('%+.' .. display.precision .. 'f %s', delta, display.label),
+          text = display.exact and (Player.formatDamage(delta, true) .. ' ' .. display.label)
+            or string.format('%+.' .. display.precision .. 'f %s', delta, display.label),
           positive = delta > 0,
         }
       end
@@ -489,7 +491,7 @@ function Items:rerollPassiveInventory(player, x, y)
   stats.luck = 0
   stats.flames = 0
   stats.screwdrivers = 0
-  stats.fireRate = 0
+  stats.fireRate = 0 -- a bonus on top of Player.BASE_SHOTS_PER_SECOND (2.75)
   stats.size = 1
   stats.dollars = dollars
   player.speed = player.baseSpeed
