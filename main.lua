@@ -347,11 +347,36 @@ function View.reflectHit(amount, damageClass)
   end
 end
 
+function View.addBloodPool(x, y, scale, alpha)
+  if not currentRoom or type(x) ~= 'number' or type(y) ~= 'number' then
+    return false
+  end
+  currentRoom.bloodPools = currentRoom.bloodPools or {}
+  local pools = currentRoom.bloodPools
+  pools[#pools + 1] = {
+    variant = math.random(1, 3),
+    x = x,
+    y = y,
+    flipX = math.random(0, 1) == 1,
+    flipY = math.random(0, 1) == 1,
+    scale = scale or 2,
+    alpha = alpha or 0.5,
+  }
+  if #pools > 35 then
+    table.remove(pools, 1)
+  end
+  return true
+end
+
 -- Utensils: a heart can drop where an enemy dies (20%, or 50% at full health). Hearts
 -- wait on the floor until Matthew needs them. Monsters never drop Dollars, Flames or
 -- Screwdrivers.
 function View.onEnemyKilled(enemy)
-  if not View.owns(View.ITEM.UTENSILS) or not currentRoom or not player
+  if enemy and enemy.kind ~= 'stationaryangel'
+      and type(enemy.x) == 'number' and type(enemy.y) == 'number' then
+    View.addBloodPool(enemy.x, enemy.y + 8, 2, 0.5)
+  end
+  if not View.owns(View.ITEM.UTENSILS) or not currentRoom or not player or not enemy
       or type(enemy.x) ~= 'number' or type(enemy.y) ~= 'number' then
     return
   end
@@ -532,12 +557,12 @@ local function loadTileAssets()
     cloudImage:setFilter('nearest', 'nearest')
   end
 
-  -- Obstacle art. box is 32 x 32 (drawn 2x per 64 px tile), bed is 128 x 64 (2x on the
-  -- 256 x 128 bed). Missing files fall back to the old placeholders instead of crashing.
+  -- Obstacle art. Missing files fall back to the old placeholders instead of crashing.
   View.obstacleImages = {}
   for name, path in pairs({
     box = 'resources/gfx/grid/obstacles_001_box.png',
     bed = 'resources/gfx/grid/obstacles_002_bed.png',
+    counter = 'resources/gfx/grid/kitchen_counter.png',
   }) do
     if love.filesystem.getInfo(path) then
       local image = love.graphics.newImage(path)
@@ -4612,6 +4637,10 @@ function drawWorld()
     end
   end
 
+  if currentRoom then
+    renderer:drawBloodPools(currentRoom.bloodPools, { x = 0, y = 0 })
+  end
+
   -- Controls painted on the floor of Floor 1's starting room only (like Isaac),
   -- under everything drawn after this: decorations, pickups, enemies, the player.
   if world.floorIndex == 1 and currentRoom and (currentRoom.start or roomIndex == 1) then
@@ -4634,6 +4663,8 @@ function drawWorld()
   if currentRoom then
     for _, decoration in ipairs(currentRoom.layout.decorations or {}) do
       local style = decoration.style or decoration.type
+      local isKitchenCounter = type(style) == 'string'
+        and (style:find('counter', 1, true) or style:find('cabinet', 1, true))
       if decoration.width then
         if style == 'couch' then
           love.graphics.setColor(0.35, 0.13, 0.09, 1)
@@ -4645,7 +4676,13 @@ function drawWorld()
           love.graphics.rectangle('fill', decoration.x, decoration.y, decoration.width, decoration.height, 5, 5)
           love.graphics.setColor(0.58, 0.38, 0.22, 1)
           love.graphics.rectangle('line', decoration.x + 5, decoration.y + 5, decoration.width - 10, decoration.height - 10, 3, 3)
-        elseif style == 'counter' or style == 'cabinet' then
+        elseif isKitchenCounter and View.obstacleImages and View.obstacleImages.counter then
+          local counterImage = View.obstacleImages.counter
+          love.graphics.setColor(1, 1, 1, 1)
+          love.graphics.draw(counterImage, decoration.x, decoration.y, 0,
+            decoration.width / counterImage:getWidth(),
+            decoration.height / counterImage:getHeight())
+        elseif isKitchenCounter then
           love.graphics.setColor(0.36, 0.38, 0.34, 1)
           love.graphics.rectangle('fill', decoration.x, decoration.y, decoration.width, decoration.height)
           love.graphics.setColor(0.68, 0.69, 0.62, 1)
@@ -4916,6 +4953,16 @@ end
 function startBossDeathSequence(boss)
   if not boss or boss.deathSequence then
     return
+  end
+  if type(boss.x) == 'number' and type(boss.y) == 'number' then
+    for _ = 1, math.random(4, 6) do
+      View.addBloodPool(
+        boss.x + math.random(-48, 48),
+        boss.y + 12 + math.random(-48, 48),
+        math.random(2, 3),
+        0.5
+      )
+    end
   end
   if View.runStats then
     View.runStats.bosses = View.runStats.bosses + 1

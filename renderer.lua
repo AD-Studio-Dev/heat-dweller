@@ -331,6 +331,15 @@ function Renderer.new(atlas)
   renderer.stickySweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_sticky.png')
   renderer.homingSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_homing.png')
   renderer.bloodSweatImage = loadOptionalImage('resources/gfx/effects/sweat_attack_blood_red.png')
+  local bloodPool3Path = 'resources/gfx/effects/blood_pool3.png'
+  if not love.filesystem.getInfo(bloodPool3Path) then
+    bloodPool3Path = 'resources/gfx/effects/blood_pool_3.png'
+  end
+  renderer.bloodPoolImages = {
+    [1] = loadOptionalImage('resources/gfx/effects/blood_pool.png'),
+    [2] = loadOptionalImage('resources/gfx/effects/blood_pool_2.png'),
+    [3] = loadOptionalImage(bloodPool3Path),
+  }
   renderer.scytheImage = loadOptionalImage('resources/gfx/items/collectibles/collectibles_020_scythe.png')
   renderer.knifeImage = loadOptionalImage('resources/gfx/items/collectibles/collectibles_018_kitchenknife.png')
   renderer.stellaHairImage = loadOptionalImage(STELLA_HAIR_PATH)
@@ -920,6 +929,29 @@ function Renderer:drawBossDebugMenu(bosses, selection)
   love.graphics.setColor(0.68, 0.55, 0.39, 0.9)
   love.graphics.printf('UP / DOWN - CHOOSE     ENTER / SPACE - TELEPORT     ESC - CLOSE',
     panelX + 16, panelY + panelHeight - 42, panelWidth - 32, 'center')
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Renderer:drawBloodPools(pools, camera)
+  camera = camera or { x = 0, y = 0 }
+  for _, pool in ipairs(pools or {}) do
+    local image = self.bloodPoolImages[pool.variant]
+    if image then
+      local imageWidth, imageHeight = image:getDimensions()
+      local scale = pool.scale or 2
+      love.graphics.setColor(1, 1, 1, pool.alpha or 0.5)
+      love.graphics.draw(
+        image,
+        math.floor(pool.x - camera.x),
+        math.floor(pool.y - camera.y),
+        0,
+        pool.flipX and -scale or scale,
+        pool.flipY and -scale or scale,
+        imageWidth / 2,
+        imageHeight / 2
+      )
+    end
+  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
