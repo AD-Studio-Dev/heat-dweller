@@ -1,7 +1,15 @@
--- Breathless enemy (shared logic for Breathless, Panicker and Puffer).
--- Flees the player and drops a fly every few seconds. Below 50% health the head
--- breaks off as a crying, tear-shooting drifter and the body wanders blindly.
--- panicker.lua and puffer.lua only pick a different sprite sheet.
+-- Breathless, Panicker and Puffer: one module for all three (panicker.lua and
+-- puffer.lua were merged in here). Each flees the player and drops a fly every few
+-- seconds. Below 50% health the head breaks off as a crying, tear-shooting drifter
+-- and the body wanders blindly.
+--
+-- Strength tiers (TIERS below), weakest to strongest:
+--   Breathless  14 HP, plain flies, head fires 1 tear
+--   Panicker    22 HP, aggressive flies, head fires a 2-shot spread
+--   Puffer      32 HP, aggressive flies, head fires a 3-shot aimed fan
+--
+-- Head tears are drawn with resources/gfx/effects/sweat_attack_enemy.png (white,
+-- untinted), falling back to the old blue circles if the file is missing.
 ---@diagnostic disable: undefined-global
 local Breathless = {}
 Breathless.__index = Breathless
@@ -23,20 +31,58 @@ local HEAD_FPS = 10
 local FORWARD_FPS = 12
 local SIDE_FPS = 12
 
-local FLEE_SPEED = 120
 local WANDER_SPEED = 55
-local SPAWN_INTERVAL = 3.0
 local SPAWN_PAUSE = 0.4
 local MOVE_EPSILON = 0.01
 
 local HEAD_DRIFT_SPEED = 45
 local HEAD_RADIUS = 22
 local HEAD_CONTACT_DAMAGE = 0.5
-local TEAR_INTERVAL = 1.4
-local TEAR_SPEED = 230
 local TEAR_RADIUS = 7
 local TEAR_DAMAGE = 0.5
 local TEAR_LIFETIME = 3
+
+-- Per-variant strength. `shots` / `spread` shape the detached head's volley:
+-- `spread` is the angle in radians between neighbouring shots.
+local TIERS = {
+  breathless = {
+    health = 14, fleeSpeed = 115, spawnInterval = 3.2, tearInterval = 1.6, tearSpeed = 215,
+    fly = 'fly', shots = 1, spread = 0,
+  },
+  panicker = {
+    health = 22, fleeSpeed = 145, spawnInterval = 2.6, tearInterval = 1.25, tearSpeed = 250,
+    fly = 'aggressive_fly', shots = 2, spread = 0.26,
+  },
+  puffer = {
+    health = 32, fleeSpeed = 105, spawnInterval = 2.2, tearInterval = 1.05, tearSpeed = 270,
+    fly = 'aggressive_fly', shots = 3, spread = 0.24,
+  },
+}
+Breathless.TIERS = TIERS
+
+local function tierOf(self)
+  return TIERS[self.kind] or TIERS.breathless
+end
+
+-- Enemy sweat sprite for the head's tears; false once a load has failed.
+local TEAR_SPRITE_PATH = 'resources/gfx/effects/sweat_attack_enemy.png'
+local tearSprite
+
+local function getTearSprite()
+  if tearSprite == nil then
+    tearSprite = false
+    if love.filesystem.getInfo(TEAR_SPRITE_PATH) then
+      local ok, image = pcall(love.graphics.newImage, TEAR_SPRITE_PATH)
+      if ok and image then
+        image:setFilter('nearest', 'nearest')
+        tearSprite = image
+      end
+    else
+      print('Enemy sweat sprite missing: ' .. TEAR_SPRITE_PATH)
+    end
+  end
+  return tearSprite or nil
+end
 
 local images = {} -- one image per variant, loaded on first use
 local headQuads = {}
@@ -90,13 +136,14 @@ function Breathless.load()
   for kind in pairs(SHEET_PATHS) do
     getImage(kind)
   end
+  getTearSprite()
 end
 
 function Breathless.new(config)
   config = config or {}
   buildQuads()
-  local health = config.health or 15
-  local kind = config.kind or 'breathless'
+  local kind = TIERS[config.kind] and config.kind or 'breathless'
+  local health = config.health or TIERS[kind].health
   return setmetatable({
     kind = kind,
     selfDrawn = true, -- main.lua calls enemy:draw(camera) instead of renderer:drawEnemy
@@ -112,7 +159,7 @@ function Breathless.new(config)
     vy = 0,
     animationTime = 0,
     headTime = 0,
-    spawnTimer = SPAWN_INTERVAL,
+    spawnTimer = TIERS[kind].spawnInterval,
     pauseTimer = 0,
     decapitated = false,
     head = nil,
@@ -122,6 +169,19 @@ function Breathless.new(config)
     damage = config.damage or 0.5,
     contactRadius = config.contactRadius or 40,
   }, Breathless)
+end
+
+-- Panicker (middle tier) and Puffer (strongest tier): same creature, own sheet.
+function Breathless.newPanicker(config)
+  config = config or {}
+  config.kind = 'panicker'
+  return Breathless.new(config)
+end
+
+function Breathless.newPuffer(config)
+  config = config or {}
+  config.kind = 'puffer'
+  return Breathless.new(config)
 end
 
 local function clampToRoom(self, world)
@@ -178,17 +238,23 @@ local function updateHead(self, dt, player, world)
 
   head.tearTimer = head.tearTimer - dt
   if head.tearTimer <= 0 then
-    head.tearTimer = TEAR_INTERVAL
-    local dx, dy = player.x - head.x, player.y - head.y
-    local distance = math.sqrt(dx * dx + dy * dy)
-    if distance > 0 then
-      self.tears[#self.tears + 1] = {
-        x = head.x,
-        y = head.y + 8,
-        vx = dx / distance * TEAR_SPEED,
-        vy = dy / distance * TEAR_SPEED,
-        life = TEAR_LIFETIME,
-      }
+    local tier = tierOf(self)
+    head.tearTimer = tier.tearInterval
+    local dx, dy = player.x - head.x, player.y - (head.y + 8)
+    if dx * dx + dy * dy > 0 then
+      -- Aimed at Matthew; Panicker splits it into 2, Puffer into a 3-shot fan.
+      local aim = math.atan2(dy, dx)
+      local middle = (tier.shots + 1) / 2
+      for shot = 1, tier.shots do
+        local angle = aim + (shot - middle) * tier.spread
+        self.tears[#self.tears + 1] = {
+          x = head.x,
+          y = head.y + 8,
+          vx = math.cos(angle) * tier.tearSpeed,
+          vy = math.sin(angle) * tier.tearSpeed,
+          life = TEAR_LIFETIME,
+        }
+      end
     end
   end
 
@@ -237,13 +303,14 @@ function Breathless:update(dt, player, world)
     self:decapitate()
   end
 
+  local tier = tierOf(self)
   if self.state == 'fleeing' then
     -- Exact inverse of the direction toward the player.
     local toTargetX, toTargetY = player.x - self.x, player.y - self.y
     local distance = math.sqrt(toTargetX * toTargetX + toTargetY * toTargetY)
     if distance > 0 then
-      self.vx = -toTargetX / distance * FLEE_SPEED
-      self.vy = -toTargetY / distance * FLEE_SPEED
+      self.vx = -toTargetX / distance * tier.fleeSpeed
+      self.vy = -toTargetY / distance * tier.fleeSpeed
     else
       self.vx, self.vy = 0, 0
     end
@@ -257,7 +324,7 @@ function Breathless:update(dt, player, world)
       self.pauseTimer = SPAWN_PAUSE
       self.vx, self.vy = 0, 0
       -- Breathless spawns plain flies; Panicker and Puffer spawn Aggressive Flies.
-      local FlyClass = require(self.kind == 'breathless' and 'fly' or 'aggressive_fly')
+      local FlyClass = require(tier.fly)
       spawned = { FlyClass:new(self.x, self.y) }
     end
   elseif self.state == 'spawning' then
@@ -265,7 +332,7 @@ function Breathless:update(dt, player, world)
     self.pauseTimer = self.pauseTimer - dt
     if self.pauseTimer <= 0 then
       self.state = 'fleeing'
-      self.spawnTimer = SPAWN_INTERVAL
+      self.spawnTimer = tier.spawnInterval
     end
   elseif self.state == 'wandering' then
     self.wanderTimer = self.wanderTimer - dt
@@ -350,11 +417,21 @@ function Breathless:draw(camera)
     )
   end
 
+  local sprite = getTearSprite()
   for _, tear in ipairs(self.tears) do
-    love.graphics.setColor(0.45, 0.75, 1, 0.95)
-    love.graphics.circle('fill', math.floor(tear.x - camera.x), math.floor(tear.y - camera.y), TEAR_RADIUS)
-    love.graphics.setColor(0.85, 0.95, 1, 0.9)
-    love.graphics.circle('fill', math.floor(tear.x - camera.x) - 2, math.floor(tear.y - camera.y) - 2, 2)
+    local tearX, tearY = math.floor(tear.x - camera.x), math.floor(tear.y - camera.y)
+    if sprite then
+      -- Whole-number scale that best fits the tear's diameter (keeps the pixel grid).
+      local width, height = sprite:getDimensions()
+      local scale = math.max(1, math.floor(TEAR_RADIUS * 2 / math.max(width, height) + 0.5))
+      love.graphics.setColor(1, 1, 1, 1)
+      love.graphics.draw(sprite, tearX, tearY, 0, scale, scale, math.floor(width / 2), math.floor(height / 2))
+    else
+      love.graphics.setColor(0.45, 0.75, 1, 0.95)
+      love.graphics.circle('fill', tearX, tearY, TEAR_RADIUS)
+      love.graphics.setColor(0.85, 0.95, 1, 0.9)
+      love.graphics.circle('fill', tearX - 2, tearY - 2, 2)
+    end
   end
   love.graphics.setColor(1, 1, 1, 1)
 end

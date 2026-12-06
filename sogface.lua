@@ -11,6 +11,14 @@
 -- same six-frame layout): +25% max HP, murky olive tears, and one guaranteed bonus
 -- pickup on defeat (main.lua reads `bonusPickup`).
 --
+-- Soggies: every other spit ejects 2 Soggy minions from its mouth (at most
+-- MAX_SOGGIES alive). resources/gfx/monsters/soggy.png is a 2-frame horizontal
+-- strip; they float toward Matthew over obstacles, can be shot, and all pop when
+-- Sogface dies. main.lua adds them to the shot / foam targets (getSoggyTargets).
+--
+-- Shots (and the Sewer Champion's, tinted olive) are drawn with
+-- resources/gfx/effects/sweat_attack_enemy.png, falling back to water blobs.
+--
 -- Sound effects (resources/sfx/, loaded once when this module is first required):
 --   sogface_inhale.wav / sogface_inhale_2.wav  cheek-puff telegraph (frames 3-4)
 --   sogface_spit.wav / sogface_spit_2.wav      the spit burst (frames 5-6)
@@ -35,19 +43,19 @@ local FRAME_WINDUP, FRAME_POP, FRAME_SPIT, FRAME_EXHAUSTED = 3, 4, 5, 6
 -- Tuning ---------------------------------------------------------------------
 local DRAW_SCALE = 3              -- 64 px frame -> 192 px on screen
 local RADIUS = 68                 -- body hitbox (circle)
-local BASE_HEALTH = 160           -- Basement (Crawler 140 < Sogface < Lil' Snake 180)
-local FLOOR_TWO_HEALTH = 200      -- Living Room
+local BASE_HEALTH = 115           -- Basement (Sewer Champion: 144)
+local FLOOR_TWO_HEALTH = 145      -- Living Room (Sewer Champion: 181)
 local WALL_INSET = 64             -- one tile of wall frame around the room
 local WALL_REACH = 0.75           -- fraction of RADIUS allowed to touch the wall
 
 local SPEED_X, SPEED_Y = 140, 110 -- steady diagonal drift (px / s)
 local SLOW_FACTOR = 0.25          -- drift speed during wind-up / spit / exhaustion
 
-local IDLE_MIN, IDLE_MAX = 3.5, 4.5
-local WINDUP_TIME = 2.0
+local IDLE_MIN, IDLE_MAX = 1.8, 2.5
+local WINDUP_TIME = 1.2
 local POP_TIME = 0.08
 local SPIT_TIME = 0.25
-local EXHAUST_TIME = 2.0
+local EXHAUST_TIME = 1.1
 local EXHAUST_RAMP = 0.4          -- last part of the hold eases speed back up
 
 local WATER_COLOR = { 0.31, 0.765, 0.969 }   -- #4FC3F7
@@ -79,6 +87,36 @@ local IMPACT_STIFFNESS = 260
 local IMPACT_DAMPING = 9
 local IMPACT_LIMIT = 0.5
 local HIT_FLASH_TIME = 0.12
+
+-- Hit knockback: each hit adds a small push away from the shot that decays back to
+-- the normal cruise drift (vx / vy keep their speed, so he is never pinned).
+local HIT_PUSH = 65               -- px / s added per hit
+local HIT_PUSH_MAX = 120          -- cap when several shots land at once
+local HIT_PUSH_DECAY = math.log(20) / 0.35 -- 95% of the push gone after 0.35 s
+local HIT_SQUASH = 0.08           -- impactX / impactY jolt per hit
+
+-- Soggy minions (resources/gfx/monsters/soggy.png) -------------------------------
+local SOGGY_PATH = 'resources/gfx/monsters/soggy.png'
+local SOGGY_FRAMES = 2
+local SOGGY_SCALE = 2
+local SOGGY_PER_SPIT = 2
+local MAX_SOGGIES = 4
+local SOGGY_HEALTH = 14
+local SOGGY_RADIUS = 20
+local SOGGY_SPEED = 85            -- chase speed toward Matthew
+local SOGGY_STEER = 2.2           -- how fast the burst turns into the chase (1 / s)
+local SOGGY_BURST = 230           -- ejection speed out of the mouth
+local SOGGY_DAMAGE = 10           -- half a heart
+local SOGGY_CONTACT_COOLDOWN = 0.9
+local SOGGY_KNOCKBACK = 110
+local SOGGY_FLASH_TIME = 0.15
+local SOGGY_TWEEN_RATE = math.pi / 0.4 -- frame 1 / frame 2 swap every 0.4 s
+local SOGGY_SQUASH = 0.14
+local SOGGY_BOB = 2.5
+local SEWER_TINT = { 0.72, 0.85, 0.62, 1 } -- Sewer Champion's soggies and shots
+
+-- Enemy sweat sprite for Sogface's shots.
+local SHOT_SPRITE_PATH = 'resources/gfx/effects/sweat_attack_enemy.png'
 
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end
 
@@ -227,6 +265,45 @@ function Sogface.getPortrait(variant)
   return nil
 end
 
+-- Loads an optional image once (nearest filter); nil if missing or broken.
+local optionalImages = {}
+local function loadOptionalImage(path)
+  if optionalImages[path] == nil then
+    optionalImages[path] = false
+    if love.filesystem.getInfo(path) then
+      local ok, image = pcall(love.graphics.newImage, path)
+      if ok and image then
+        image:setFilter('nearest', 'nearest')
+        optionalImages[path] = image
+      else
+        print('Sogface asset could not be loaded: ' .. path)
+      end
+    else
+      print('Sogface asset missing: ' .. path)
+    end
+  end
+  return optionalImages[path] or nil
+end
+
+-- soggy.png as { image, frameW, frameH, quads }, or nil (drawn as blobs instead).
+function Sogface.loadSoggySheet()
+  if Sogface.soggySheet ~= nil then
+    return Sogface.soggySheet or nil
+  end
+  Sogface.soggySheet = false
+  local image = loadOptionalImage(SOGGY_PATH)
+  if image then
+    local width, height = image:getDimensions()
+    local sheet = { image = image, frameW = width / SOGGY_FRAMES, frameH = height, quads = {} }
+    for index = 1, SOGGY_FRAMES do
+      sheet.quads[index] = love.graphics.newQuad(
+        (index - 1) * sheet.frameW, 0, sheet.frameW, sheet.frameH, width, height)
+    end
+    Sogface.soggySheet = sheet
+  end
+  return Sogface.soggySheet or nil
+end
+
 -- Construction ---------------------------------------------------------------
 
 local function randomIdleTime()
@@ -242,6 +319,8 @@ function Sogface.new(world, options)
   end
   local sewer = variant == Sogface.VARIANT_SEWER
   Sogface.loadAssets(variant)
+  Sogface.loadSoggySheet()
+  loadOptionalImage(SHOT_SPRITE_PATH)
   local health = BASE_HEALTH
   if (world.floorIndex or 1) >= 2 then
     health = FLOOR_TWO_HEALTH
@@ -283,8 +362,12 @@ function Sogface.new(world, options)
     bobY = 0,
     sx = 1,
     sy = 1,
+    pushVX = 0,
+    pushVY = 0,
     projectiles = {},
     puddles = {},
+    soggies = {},
+    soggyPops = {},
   }, Sogface)
 end
 
@@ -294,8 +377,52 @@ function Sogface:isInvulnerable()
   return not self.alive
 end
 
--- Returns true when this hit kills it.
-function Sogface:takeDamage(amount)
+-- Unit direction a hit pushes something at (x, y): along the shot's flight when the
+-- caller passes the projectile (a table with vx / vy), away from a point when it
+-- passes coordinates, otherwise away from where Matthew was last seen.
+local function hitDirection(x, y, source, sourceY, fallbackX, fallbackY)
+  local dx, dy
+  if type(source) == 'table' then
+    if source.vx and source.vy and (source.vx ~= 0 or source.vy ~= 0) then
+      dx, dy = source.vx, source.vy
+    elseif source.x and source.y then
+      dx, dy = x - source.x, y - source.y
+    end
+  elseif type(source) == 'number' and type(sourceY) == 'number' then
+    dx, dy = x - source, y - sourceY
+  end
+  if not dx and fallbackX then
+    dx, dy = x - fallbackX, y - fallbackY
+  end
+  local length = dx and math.sqrt(dx * dx + dy * dy) or 0
+  if length < 0.001 then
+    return 0, 0
+  end
+  return dx / length, dy / length
+end
+
+-- A subtle shove plus a squash along the hit axis. Melee / knockback items can call
+-- this directly with their own strength (px / s).
+function Sogface:applyKnockback(dirX, dirY, strength)
+  if not self.alive or (dirX == 0 and dirY == 0) then
+    return
+  end
+  strength = strength or HIT_PUSH
+  self.pushVX = self.pushVX + dirX * strength
+  self.pushVY = self.pushVY + dirY * strength
+  local speed = math.sqrt(self.pushVX * self.pushVX + self.pushVY * self.pushVY)
+  if speed > HIT_PUSH_MAX then
+    self.pushVX, self.pushVY = self.pushVX / speed * HIT_PUSH_MAX, self.pushVY / speed * HIT_PUSH_MAX
+  end
+  -- Squashed along the push: hit from the side -> narrower, from above -> shorter.
+  local alongX, alongY = math.abs(dirX), math.abs(dirY)
+  self.impactX = self.impactX - HIT_SQUASH * alongX + HIT_SQUASH * 0.6 * alongY
+  self.impactY = self.impactY - HIT_SQUASH * alongY + HIT_SQUASH * 0.6 * alongX
+end
+
+-- Returns true when this hit kills it. `source` (optional) is the projectile, or
+-- sourceX / sourceY a point the hit came from; used for the knockback direction.
+function Sogface:takeDamage(amount, source, sourceY)
   if not self.alive then
     return false
   end
@@ -304,9 +431,176 @@ function Sogface:takeDamage(amount)
   if self.health <= 0 then
     self.alive = false
     self.projectiles = {}
+    self.pushVX, self.pushVY = 0, 0
+    self:popAllSoggies()
+    return true
+  end
+  local dirX, dirY = hitDirection(self.x, self.y, source, sourceY, self.lastPlayerX, self.lastPlayerY)
+  self:applyKnockback(dirX, dirY, HIT_PUSH)
+  return false
+end
+
+-- Soggies ----------------------------------------------------------------------
+
+local Soggy = {}
+Soggy.__index = Soggy
+
+function Soggy:isInvulnerable()
+  return not self.alive
+end
+
+-- Returns true when this hit kills it (it pops).
+function Soggy:takeDamage(amount, source, sourceY)
+  if not self.alive then
+    return false
+  end
+  self.health = math.max(0, self.health - (amount or 0))
+  self.flashTimer = SOGGY_FLASH_TIME
+  local owner = self.owner
+  local dirX, dirY = hitDirection(self.x, self.y, source, sourceY,
+    owner and owner.lastPlayerX, owner and owner.lastPlayerY)
+  self.vx = self.vx + dirX * SOGGY_KNOCKBACK
+  self.vy = self.vy + dirY * SOGGY_KNOCKBACK
+  if self.health <= 0 then
+    self.alive = false
+    if owner then
+      owner:addSoggyPop(self)
+    end
     return true
   end
   return false
+end
+
+function Sogface:addSoggyPop(soggy)
+  self.soggyPops[#self.soggyPops + 1] = { x = soggy.x, y = soggy.y, timer = 0.3, duration = 0.3 }
+end
+
+function Sogface:popAllSoggies()
+  for _, soggy in ipairs(self.soggies) do
+    if soggy.alive then
+      soggy.alive = false
+      self:addSoggyPop(soggy)
+    end
+  end
+  self.soggies = {}
+end
+
+function Sogface:countSoggies()
+  local count = 0
+  for _, soggy in ipairs(self.soggies) do
+    if soggy.alive then
+      count = count + 1
+    end
+  end
+  return count
+end
+
+-- Living Soggies, for main.lua's shot and foam targets. Same tables every call.
+function Sogface:getSoggyTargets()
+  local targets = {}
+  for _, soggy in ipairs(self.soggies) do
+    if soggy.alive then
+      targets[#targets + 1] = soggy
+    end
+  end
+  return targets
+end
+
+-- Spits up to SOGGY_PER_SPIT Soggies out of the mouth, fanned away from Matthew's
+-- side so they burst out and then curl back toward him.
+function Sogface:spawnSoggies(player, mouthY)
+  local room = MAX_SOGGIES - self:countSoggies()
+  local count = math.min(SOGGY_PER_SPIT, room)
+  if count <= 0 then
+    return
+  end
+  local aim = player and atan2(player.y - mouthY, player.x - self.x) or math.pi / 2
+  for index = 1, count do
+    local angle = aim + (index - (count + 1) / 2) * 1.3 + (math.random() - 0.5) * 0.3
+    self.soggies[#self.soggies + 1] = setmetatable({
+      kind = 'soggy',
+      owner = self,
+      x = self.x + math.cos(angle) * self.radius * 0.4,
+      y = mouthY + math.sin(angle) * self.radius * 0.2,
+      vx = math.cos(angle) * SOGGY_BURST,
+      vy = math.sin(angle) * SOGGY_BURST,
+      radius = SOGGY_RADIUS,
+      width = SOGGY_RADIUS * 2,
+      height = SOGGY_RADIUS * 2,
+      health = SOGGY_HEALTH,
+      maxHealth = SOGGY_HEALTH,
+      alive = true,
+      ignoresObstacles = true, -- floats over box blocks and furniture
+      contactCooldown = 0.4,
+      flashTimer = 0,
+      phase = math.random() * math.pi * 2,
+      animationTime = 0,
+    }, Soggy)
+  end
+end
+
+function Sogface:updateSoggies(dt, player)
+  for index = #self.soggyPops, 1, -1 do
+    local pop = self.soggyPops[index]
+    pop.timer = pop.timer - dt
+    if pop.timer <= 0 then
+      table.remove(self.soggyPops, index)
+    end
+  end
+
+  local world = self.world
+  local reach = WALL_INSET + SOGGY_RADIUS
+  local steer = math.min(1, dt * SOGGY_STEER)
+  local playerRadius = player and math.max(player.width or 32, player.height or 32) / 2 or 0
+  for index = #self.soggies, 1, -1 do
+    local soggy = self.soggies[index]
+    if not soggy.alive then
+      table.remove(self.soggies, index)
+    else
+      soggy.animationTime = soggy.animationTime + dt
+      soggy.flashTimer = math.max(0, soggy.flashTimer - dt)
+      soggy.contactCooldown = math.max(0, soggy.contactCooldown - dt)
+
+      -- Ease from the current velocity (burst / knockback) into a float toward Matthew.
+      local desiredX, desiredY = 0, 0
+      if player then
+        local dx, dy = player.x - soggy.x, player.y - soggy.y
+        local distance = math.sqrt(dx * dx + dy * dy)
+        if distance > 1 then
+          desiredX, desiredY = dx / distance * SOGGY_SPEED, dy / distance * SOGGY_SPEED
+        end
+      end
+      soggy.vx = soggy.vx + (desiredX - soggy.vx) * steer
+      soggy.vy = soggy.vy + (desiredY - soggy.vy) * steer
+
+      -- Keep a little apart from each other so they don't merge into one blob.
+      for _, other in ipairs(self.soggies) do
+        if other ~= soggy and other.alive then
+          local dx, dy = soggy.x - other.x, soggy.y - other.y
+          local distanceSquared = dx * dx + dy * dy
+          local minimum = SOGGY_RADIUS * 1.8
+          if distanceSquared > 0.01 and distanceSquared < minimum * minimum then
+            local distance = math.sqrt(distanceSquared)
+            local push = (minimum - distance) * 4
+            soggy.vx = soggy.vx + dx / distance * push * dt * 10
+            soggy.vy = soggy.vy + dy / distance * push * dt * 10
+          end
+        end
+      end
+
+      soggy.x = math.max(reach, math.min(world.width - reach, soggy.x + soggy.vx * dt))
+      soggy.y = math.max(reach, math.min(world.height - reach, soggy.y + soggy.vy * dt))
+
+      if player and soggy.contactCooldown <= 0 then
+        local dx, dy = player.x - soggy.x, player.y - soggy.y
+        local contact = SOGGY_RADIUS + playerRadius * 0.8
+        if dx * dx + dy * dy <= contact * contact then
+          player:takeDamage(SOGGY_DAMAGE)
+          soggy.contactCooldown = SOGGY_CONTACT_COOLDOWN
+        end
+      end
+    end
+  end
 end
 
 -- State machine --------------------------------------------------------------
@@ -354,6 +648,11 @@ function Sogface:fire(player)
       angles[#angles + 1] = aim + (index - middle) * FAN_SPREAD
     end
     speed = FAN_SPEED
+  end
+
+  -- Every other spit also coughs up Soggies (capped at MAX_SOGGIES alive).
+  if self.attackCount % 2 == 0 then
+    self:spawnSoggies(player, mouthY)
   end
 
   for _, angle in ipairs(angles) do
@@ -441,8 +740,16 @@ function Sogface:update(dt, player, solids)
   self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
   self:updateProjectiles(dt, player, solids)
   if not self.alive then
+    if #self.soggies > 0 then
+      self:popAllSoggies() -- killed some other way: the minions go with him
+    end
+    self:updateSoggies(dt, nil)
     return
   end
+  if player then
+    self.lastPlayerX, self.lastPlayerY = player.x, player.y
+  end
+  self:updateSoggies(dt, player)
 
   self.animationTime = self.animationTime + dt
   self.contactCooldown = math.max(0, self.contactCooldown - dt)
@@ -483,19 +790,26 @@ function Sogface:update(dt, player, solids)
   local reach = WALL_INSET + self.radius * WALL_REACH
   local minX, maxX = reach, world.width - reach
   local minY, maxY = reach, world.height - reach
-  self.x = self.x + self.vx * moveFactor * dt
-  self.y = self.y + self.vy * moveFactor * dt
+  -- Hit knockback rides on top of the cruise drift and decays smoothly.
+  local pushDecay = math.exp(-HIT_PUSH_DECAY * dt)
+  self.pushVX, self.pushVY = (self.pushVX or 0) * pushDecay, (self.pushVY or 0) * pushDecay
+  self.x = self.x + (self.vx * moveFactor + self.pushVX) * dt
+  self.y = self.y + (self.vy * moveFactor + self.pushVY) * dt
 
   local hitX, hitY = false, false
   if self.x < minX then
     self.x, self.vx, hitX = minX, math.abs(self.vx), true
+    self.pushVX = math.max(0, self.pushVX) -- a shove never pins him to a wall
   elseif self.x > maxX then
     self.x, self.vx, hitX = maxX, -math.abs(self.vx), true
+    self.pushVX = math.min(0, self.pushVX)
   end
   if self.y < minY then
     self.y, self.vy, hitY = minY, math.abs(self.vy), true
+    self.pushVY = math.max(0, self.pushVY)
   elseif self.y > maxY then
     self.y, self.vy, hitY = maxY, -math.abs(self.vy), true
+    self.pushVY = math.min(0, self.pushVY)
   end
   if hitX then -- squashed against a side wall: narrower, taller
     self.impactX = self.impactX - IMPACT_AMOUNT
@@ -593,10 +907,21 @@ end
 
 -- Drawing ----------------------------------------------------------------------
 
-local function drawWater(projectile, cameraX, cameraY, color, dark, shine)
+-- One shot: the enemy sweat sprite (white, or olive for the Sewer Champion) at the
+-- whole-number scale closest to the shot's diameter; water blob if it is missing.
+local function drawWater(projectile, cameraX, cameraY, color, dark, shine, tint)
   local x = math.floor(projectile.x - cameraX)
   local y = math.floor(projectile.y - cameraY)
   local radius = projectile.radius
+  local sprite = loadOptionalImage(SHOT_SPRITE_PATH)
+  if sprite then
+    local width, height = sprite:getDimensions()
+    local scale = math.max(1, math.floor(radius * 2 / math.max(width, height) + 0.5))
+    tint = tint or { 1, 1, 1, 1 }
+    love.graphics.setColor(tint[1], tint[2], tint[3], tint[4] or 1)
+    love.graphics.draw(sprite, x, y, 0, scale, scale, math.floor(width / 2), math.floor(height / 2))
+    return
+  end
   love.graphics.push()
   love.graphics.translate(x, y)
   love.graphics.rotate(projectile.angle or 0)
@@ -676,10 +1001,63 @@ function Sogface:draw(camera)
     end
   end
 
+  self:drawSoggies(cameraX, cameraY)
+
+  local shotTint = self.variant == Sogface.VARIANT_SEWER and SEWER_TINT or nil
   for _, projectile in ipairs(self.projectiles) do
-    drawWater(projectile, cameraX, cameraY, waterColor, waterDark, waterShine)
+    drawWater(projectile, cameraX, cameraY, waterColor, waterDark, waterShine, shotTint)
   end
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Soggies: two frames swapped on a slow sine (frame 1 while it rises, frame 2 while it
+-- falls) with a matching squash-and-stretch and a gentle float; red flash when hit.
+function Sogface:drawSoggies(cameraX, cameraY)
+  local sheet = Sogface.loadSoggySheet()
+  local tint = self.variant == Sogface.VARIANT_SEWER and SEWER_TINT or { 1, 1, 1, 1 }
+  for _, soggy in ipairs(self.soggies) do
+    if soggy.alive then
+      local wave = math.sin(soggy.phase + soggy.animationTime * SOGGY_TWEEN_RATE)
+      local scaleX, scaleY = 1 + wave * SOGGY_SQUASH, 1 - wave * SOGGY_SQUASH
+      local bob = math.floor(math.sin(soggy.phase + soggy.animationTime * SOGGY_TWEEN_RATE * 0.5)
+        * SOGGY_BOB + 0.5)
+      local x = math.floor(soggy.x - cameraX)
+      local y = math.floor(soggy.y - cameraY)
+
+      love.graphics.setColor(0, 0, 0, 0.2)
+      love.graphics.ellipse('fill', x, y + SOGGY_RADIUS, SOGGY_RADIUS * 0.75, 6)
+
+      local flash = soggy.flashTimer > 0
+      if flash then
+        love.graphics.setColor(1, 0.35, 0.35, 1)
+      else
+        love.graphics.setColor(tint[1], tint[2], tint[3], tint[4] or 1)
+      end
+      if sheet then
+        local frame = wave >= 0 and 1 or 2
+        love.graphics.draw(sheet.image, sheet.quads[frame], x, y + bob, 0,
+          scaleX * SOGGY_SCALE, scaleY * SOGGY_SCALE, sheet.frameW / 2, sheet.frameH / 2)
+      else
+        love.graphics.ellipse('fill', x, y + bob, SOGGY_RADIUS * scaleX, SOGGY_RADIUS * scaleY)
+      end
+    end
+  end
+
+  -- Pops: a quick expanding, fading ring where a Soggy burst.
+  for _, pop in ipairs(self.soggyPops) do
+    local progress = 1 - pop.timer / pop.duration
+    local x, y = math.floor(pop.x - cameraX), math.floor(pop.y - cameraY)
+    love.graphics.setColor(tint[1] * 0.75, tint[2] * 0.8, tint[3] * 0.85, (1 - progress) * 0.8)
+    love.graphics.setLineWidth(3)
+    love.graphics.circle('line', x, y, SOGGY_RADIUS * (0.6 + progress * 0.9))
+    love.graphics.setLineWidth(1)
+    for drop = 0, 5 do
+      local angle = drop * math.pi / 3 + 0.3
+      local distance = SOGGY_RADIUS * (0.4 + progress * 1.2)
+      love.graphics.circle('fill', math.floor(x + math.cos(angle) * distance),
+        math.floor(y + math.sin(angle) * distance), 3 * (1 - progress) + 1)
+    end
+  end
 end
 
 return Sogface

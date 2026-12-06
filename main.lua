@@ -10,9 +10,7 @@ local Scar = require('scar')
 local Spider = require('spider')
 local Fly = require('fly')
 local AggressiveFly = require('aggressive_fly')
-local Breathless = require('breathless')
-local Panicker = require('panicker')
-local Puffer = require('puffer')
+local Breathless = require('breathless') -- also builds Panickers and Puffers
 local Aimless = require('aimless')
 local Linked = require('linked')
 local Centipede = require('centipede')
@@ -3112,6 +3110,9 @@ function love.update(dt)
   end
   if View.sogface then
     foamTargets[#foamTargets + 1] = View.sogface
+    for _, soggy in ipairs(View.sogface:getSoggyTargets()) do
+      foamTargets[#foamTargets + 1] = soggy
+    end
   end
   if View.malice and View.malice.alive then
     foamTargets[#foamTargets + 1] = View.malice
@@ -3334,6 +3335,9 @@ local function getLivingRoomTargets()
   end
   if stuffing and stuffing.alive then targets[#targets + 1] = stuffing end
   if View.sogface and View.sogface.alive then targets[#targets + 1] = View.sogface end
+  if View.sogface then -- its Soggy minions can be shot too (same tables every call)
+    View.addPartTargets(targets, 'soggy', View.sogface:getSoggyTargets(), View.sogface:getSoggyTargets())
+  end
   if View.malice and View.malice.alive then targets[#targets + 1] = View.malice end
   if View.big_broach and View.big_broach.alive then
     targets[#targets + 1] = View.big_broach
@@ -5127,9 +5131,9 @@ function spawnRoomEnemies(room)
     elseif definition.type == 'breathless' then
       enemy = Breathless.new(definition)
     elseif definition.type == 'panicker' then
-      enemy = Panicker.new(definition)
+      enemy = Breathless.newPanicker(definition)
     elseif definition.type == 'puffer' then
-      enemy = Puffer.new(definition)
+      enemy = Breathless.newPuffer(definition)
     elseif definition.type == 'aimless' then
       enemy = Aimless.new(definition)
     elseif definition.type == 'linked' then
