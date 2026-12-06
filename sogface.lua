@@ -109,7 +109,7 @@ local SOGGY_BURST = 230           -- ejection speed out of the mouth
 local SOGGY_DAMAGE = 10           -- half a heart
 local SOGGY_CONTACT_COOLDOWN = 0.9
 local SOGGY_KNOCKBACK = 110
-local SOGGY_FLASH_TIME = 0.15
+local SOGGY_FLASH_TIME = 0.11
 local SOGGY_TWEEN_RATE = math.pi / 0.4 -- frame 1 / frame 2 swap every 0.4 s
 local SOGGY_SQUASH = 0.14
 local SOGGY_BOB = 2.5
@@ -455,7 +455,7 @@ function Soggy:takeDamage(amount, source, sourceY)
     return false
   end
   self.health = math.max(0, self.health - (amount or 0))
-  self.flashTimer = SOGGY_FLASH_TIME
+  self.hitFlashTimer = SOGGY_FLASH_TIME
   local owner = self.owner
   local dirX, dirY = hitDirection(self.x, self.y, source, sourceY,
     owner and owner.lastPlayerX, owner and owner.lastPlayerY)
@@ -532,7 +532,7 @@ function Sogface:spawnSoggies(player, mouthY)
       alive = true,
       ignoresObstacles = true, -- floats over box blocks and furniture
       contactCooldown = 0.4,
-      flashTimer = 0,
+      hitFlashTimer = 0,
       phase = math.random() * math.pi * 2,
       animationTime = 0,
     }, Soggy)
@@ -558,7 +558,7 @@ function Sogface:updateSoggies(dt, player)
       table.remove(self.soggies, index)
     else
       soggy.animationTime = soggy.animationTime + dt
-      soggy.flashTimer = math.max(0, soggy.flashTimer - dt)
+      soggy.hitFlashTimer = math.max(0, soggy.hitFlashTimer - dt)
       soggy.contactCooldown = math.max(0, soggy.contactCooldown - dt)
 
       -- Ease from the current velocity (burst / knockback) into a float toward Matthew.
@@ -979,6 +979,11 @@ function Sogface:draw(camera)
       shakeX = math.floor(math.sin(self.animationTime * 50) * 2.5 * progress + 0.5)
     end
 
+    local Renderer = require('renderer')
+    local previousShader
+    if self.hitFlashTimer > 0 then
+      previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
+    end
     if image then
       local quad = sheet.quads[self:getFrameIndex()]
       local originX, originY = sheet.frameW / 2, sheet.frameH / 2
@@ -986,18 +991,14 @@ function Sogface:draw(camera)
       love.graphics.setColor(1, 1, 1, alpha)
       love.graphics.draw(image, quad, drawX, bodyY, 0,
         scaleX * DRAW_SCALE, scaleY * DRAW_SCALE, originX, originY)
-      if self.hitFlashTimer > 0 then -- white flash on hit
-        love.graphics.setBlendMode('add')
-        love.graphics.setColor(1, 1, 1, math.min(1, self.hitFlashTimer / HIT_FLASH_TIME) * alpha)
-        love.graphics.draw(image, quad, drawX, bodyY, 0,
-          scaleX * DRAW_SCALE, scaleY * DRAW_SCALE, originX, originY)
-        love.graphics.setBlendMode('alpha')
-      end
     else
       -- Sprite sheet missing: a plain blue blob so the fight is still playable.
       love.graphics.setColor(waterDark[1], waterDark[2], waterDark[3], alpha)
       love.graphics.ellipse('fill', screenX + shakeX, bodyY,
         self.radius * scaleX, self.radius * scaleY)
+    end
+    if self.hitFlashTimer > 0 then
+      Renderer.endRedFlash(previousShader)
     end
   end
 
@@ -1027,11 +1028,11 @@ function Sogface:drawSoggies(cameraX, cameraY)
       love.graphics.setColor(0, 0, 0, 0.2)
       love.graphics.ellipse('fill', x, y + SOGGY_RADIUS, SOGGY_RADIUS * 0.75, 6)
 
-      local flash = soggy.flashTimer > 0
-      if flash then
-        love.graphics.setColor(1, 0.35, 0.35, 1)
-      else
-        love.graphics.setColor(tint[1], tint[2], tint[3], tint[4] or 1)
+      love.graphics.setColor(tint[1], tint[2], tint[3], tint[4] or 1)
+      local Renderer = require('renderer')
+      local previousShader
+      if soggy.hitFlashTimer > 0 then
+        previousShader = Renderer.beginRedFlash(math.min(1, soggy.hitFlashTimer / SOGGY_FLASH_TIME))
       end
       if sheet then
         local frame = wave >= 0 and 1 or 2
@@ -1039,6 +1040,9 @@ function Sogface:drawSoggies(cameraX, cameraY)
           scaleX * SOGGY_SCALE, scaleY * SOGGY_SCALE, sheet.frameW / 2, sheet.frameH / 2)
       else
         love.graphics.ellipse('fill', x, y + bob, SOGGY_RADIUS * scaleX, SOGGY_RADIUS * scaleY)
+      end
+      if soggy.hitFlashTimer > 0 then
+        Renderer.endRedFlash(previousShader)
       end
     end
   end

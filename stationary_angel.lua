@@ -118,7 +118,7 @@ function StationaryAngel:takeContinuousDamage(amount)
   if not self.alive then
     return false
   end
-  self.hitFlashTimer = 0.08
+  self.hitFlashTimer = 0.11
   self.health = math.max(0, self.health - (tonumber(amount) or 0) * self:getDamageMultiplier())
   self.lastHealth = self.health
   if self.health <= 0 then
@@ -140,7 +140,7 @@ function StationaryAngel:takeDamage(amount)
 
   self.hitStack = self.hitStack + 1
   self.hitStackTimer = HIT_STACK_WINDOW
-  self.hitFlashTimer = 0.08
+  self.hitFlashTimer = 0.11
   self.health = math.max(0, self.health - dealt)
   self.lastHealth = self.health
 

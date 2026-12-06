@@ -103,6 +103,7 @@ function TheGeometric.new(world)
     alive = true,
     bodyAlive = true,
     shieldActive = false,
+    hitFlashTimer = 0,
     world = world,
     animationTime = 0,
     facing = 'forward',
@@ -222,7 +223,7 @@ function TheGeometric:damageHead(head, amount)
     return false
   end
 
-  head.hitFlashTimer = 0.14
+  head.hitFlashTimer = 0.11
   head.health = math.max(0, head.health - amount)
   if head.health <= 0 then
     head.alive = false
@@ -295,6 +296,7 @@ function TheGeometric:takeDamage(amount)
     return false
   end
 
+  self.hitFlashTimer = 0.11
   if self.phase == 'final' then
     self.health = math.max(0, self.health - amount)
     if self.health <= 0 then
@@ -658,6 +660,7 @@ function TheGeometric:update(dt, player, walls)
 
   self.animationTime = self.animationTime + dt
   self.contactCooldown = math.max(0, self.contactCooldown - dt)
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
   self.finalBounceCooldown = math.max(0, (self.finalBounceCooldown or 0) - dt)
   self:updateProjectiles(dt, player, walls)
   for index = #self.headShatters, 1, -1 do

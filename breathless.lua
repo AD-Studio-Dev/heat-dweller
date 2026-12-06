@@ -152,6 +152,8 @@ function Breathless.new(config)
     width = 64,
     height = 64,
     health = health,
+    lastHealth = health,
+    hitFlashTimer = 0,
     maxHealth = config.maxHealth or health,
     alive = true,
     state = 'fleeing', -- fleeing | spawning | wandering
@@ -294,6 +296,11 @@ function Breathless:update(dt, player, world)
     return nil
   end
 
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   local spawned
   self.animationTime = self.animationTime + dt
   self.headTime = self.headTime + dt
@@ -390,6 +397,11 @@ function Breathless:draw(camera)
   local image = getImage(self.kind)
 
   love.graphics.setColor(1, 1, 1, 1)
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / 0.11))
+  end
   local bodyQuad, scaleX
   if isMoving(self) then
     bodyQuad, scaleX = self:getBodyQuad()
@@ -415,6 +427,9 @@ function Breathless:draw(camera)
       image, headQuads[frame], math.floor(head.x - camera.x), math.floor(head.y - camera.y),
       0, SPRITE_SCALE, SPRITE_SCALE, CELL / 2, CELL / 2
     )
+  end
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
   end
 
   local sprite = getTearSprite()

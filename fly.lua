@@ -50,6 +50,8 @@ function Fly:new(x, y)
     width = 40,
     height = 40,
     health = 5,
+    lastHealth = 5,
+    hitFlashTimer = 0,
     damage = 0.5,
     speed = 285,
     acceleration = 900,
@@ -146,6 +148,11 @@ function Fly:update(dt, player, world)
   if not self.alive then
     return
   end
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   local speedScale = Wet.update(self, dt)
 
   local wasAppearing = self.state == 'appearing'
@@ -229,9 +236,17 @@ function Fly:drawFrame(image, quad, camera)
   love.graphics.setColor(0, 0, 0, 0.25 * alpha)
   love.graphics.ellipse('fill', screenX, screenY + 20, 14, 5)
   love.graphics.setColor(1, 1, 1, alpha)
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / 0.11))
+  end
   love.graphics.draw(image, quad, screenX, screenY, 0,
     self.facingLeft and -Fly.SCALE or Fly.SCALE, Fly.SCALE,
     Fly.FRAME_WIDTH / 2, Fly.FRAME_HEIGHT / 2)
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
+  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 

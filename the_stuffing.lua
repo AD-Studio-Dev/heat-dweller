@@ -19,6 +19,7 @@ function TheStuffing.new(world)
     radius = 140,
     health = 420,
     maxHealth = 420,
+    hitFlashTimer = 0,
     alive = true,
     world = world,
     animationTime = 0,
@@ -55,6 +56,7 @@ function TheStuffing:takeDamage(amount)
     return false
   end
 
+  self.hitFlashTimer = 0.11
   self.health = math.max(0, self.health - amount)
   if self.health <= self.maxHealth * 0.5 and self.phase == 1 then
     self:beginPhaseTwo()
@@ -128,6 +130,7 @@ function TheStuffing:fireProjectile(player)
 end
 
 function TheStuffing:update(dt, player, walls)
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
   if not self.alive then
     return
   end

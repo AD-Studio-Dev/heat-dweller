@@ -68,6 +68,8 @@ function Aimless.new(config)
     width = 64,
     height = 64,
     health = config.health or 7,
+    lastHealth = config.health or 7,
+    hitFlashTimer = 0,
     maxHealth = config.health or 7,
     damage = config.damage or 0.5,
     speed = config.speed or SPEED,
@@ -88,6 +90,11 @@ function Aimless:update(dt, player, world)
   if not self.alive then
     return nil
   end
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   local speedScale = Wet.update(self, dt)
   self.animationTime = self.animationTime + dt
   self.attackCooldown = math.max(0, self.attackCooldown - dt)
@@ -132,11 +139,19 @@ function Aimless:draw(camera)
   local row = rows[self.dirX ~= 0 and 2 or 1]
   local frame = math.floor(self.animationTime * FPS) % FRAMES_PER_ROW + 1
   love.graphics.setColor(1, 1, 1, 1)
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / 0.11))
+  end
   love.graphics.draw(
     image, row[frame],
     math.floor(self.x - camera.x), math.floor(self.y - camera.y),
     0, SPRITE_SCALE, SPRITE_SCALE, CELL / 2, CELL / 2
   )
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
+  end
 end
 
 return Aimless

@@ -16,6 +16,8 @@ function Centipede.new(config)
     height = baseHeight,
     scale = scale,
     health = config.health or 10,
+    lastHealth = config.health or 10,
+    hitFlashTimer = 0,
     maxHealth = config.maxHealth or config.health or 8,
     damage = config.damage or 0.7,
     speed = config.speed or 180,
@@ -38,6 +40,11 @@ function Centipede:update(dt, player)
     return nil
   end
 
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   local speedScale = Wet.update(self, dt)
   local distanceX = player.x - self.x
   local distanceY = player.y - self.y

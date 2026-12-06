@@ -37,6 +37,8 @@ function Crawler.new(world)
     height = 96,
     health = 140,
     maxHealth = 140,
+    lastHealth = 140,
+    hitFlashTimer = 0,
     alive = true,
     animationTime = 0,
     babySpawnTimer = 0,
@@ -105,6 +107,11 @@ function Crawler:moveAlongPerimeter(distance)
 end
 
 function Crawler:update(dt)
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.lastHealth and self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   if not self.alive then
     return
   end

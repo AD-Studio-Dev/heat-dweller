@@ -22,6 +22,8 @@ function BabyWidow.new(world, config)
     width = 64,
     height = 64,
     health = config.health or 50,
+    lastHealth = config.health or 50,
+    hitFlashTimer = 0,
     damage = config.damage or 0.35,
     contactRadius = 42,
     attackInterval = 0.9,
@@ -41,6 +43,11 @@ function BabyWidow.new(world, config)
 end
 
 function BabyWidow:update(dt, player)
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.lastHealth and self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   if not self.alive then
     return 0
   end

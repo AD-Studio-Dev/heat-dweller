@@ -64,6 +64,8 @@ function Linked.new(config)
     width = HALF_OFFSET * 2 + 64, -- hitbox covers both bodies
     height = 64,
     health = config.health or 10,
+    lastHealth = config.health or 10,
+    hitFlashTimer = 0,
     maxHealth = config.health or 10,
     damage = config.damage or 0.5,
     speed = config.speed or SPEED,
@@ -84,6 +86,11 @@ function Linked:update(dt, player, world)
   if not self.alive then
     return nil
   end
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   local speedScale = Wet.update(self, dt)
   self.animationTime = self.animationTime + dt
   self.attackCooldown = math.max(0, self.attackCooldown - dt)
@@ -136,11 +143,19 @@ function Linked:draw(camera)
   local row = rows[first + math.floor(index / COLUMNS)]
   local quad = row[index % COLUMNS + 1]
   love.graphics.setColor(1, 1, 1, 1)
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / 0.11))
+  end
   love.graphics.draw(
     image, quad,
     math.floor(self.x - camera.x), math.floor(self.y - camera.y),
     0, SPRITE_SCALE, SPRITE_SCALE, CELL_W / 2, CELL_H / 2
   )
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
+  end
 end
 
 return Linked

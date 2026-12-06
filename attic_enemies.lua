@@ -31,6 +31,7 @@ local SHEETS = {
   dread = { path = 'resources/gfx/monsters/dread.png', width = 48, height = 64, frames = 12 },
 }
 local SCALE = 2 -- every sheet here; pixelgrid.lua only allows whole-number scales
+local HIT_FLASH_TIME = 0.11
 
 -- The visible pixels of each frame, measured from the art, so hitboxes sit where the
 -- sprite is. Each box is { centre x, centre y, half width, half height } in sheet pixels
@@ -154,7 +155,7 @@ local function takeDamage(self, amount)
     return false
   end
   self.health = math.max(0, self.health - (tonumber(amount) or 0))
-  self.hitFlash = 0.1
+  self.hitFlashTimer = HIT_FLASH_TIME
   if self.health <= 0 then
     self.alive = false
     return true
@@ -190,6 +191,7 @@ function Minion.new(minionType, x, y)
   return setmetatable({
     kind = minionType, selfDrawn = true, summoned = true,
     x = x, y = y, health = spec.health, maxHealth = spec.health, alive = true,
+    hitFlashTimer = 0,
     radius = spec.radius, width = spec.width, height = spec.height, speed = spec.speed,
     emergeTimer = MINION_EMERGE_TIME, animationTime = math.random(), turnTimer = 0,
     dirX = 0, dirY = 0, facingLeft = false,
@@ -208,7 +210,7 @@ function Minion:update(dt, player, world)
   end
   local spec = MINION_KINDS[self.kind]
   self.animationTime = self.animationTime + dt
-  self.hitFlash = math.max(0, (self.hitFlash or 0) - dt)
+  self.hitFlashTimer = math.max(0, (self.hitFlashTimer or 0) - dt)
   if self.emergeTimer > 0 then
     self.emergeTimer = math.max(0, self.emergeTimer - dt)
     return
@@ -269,12 +271,16 @@ function Minion:draw(camera)
   local rise = self.emergeTimer / MINION_EMERGE_TIME
   love.graphics.setColor(0, 0, 0, 0.3)
   love.graphics.ellipse('fill', math.floor(x), math.floor(y + spec.shadow), 20, 6)
-  if (self.hitFlash or 0) > 0 then
-    love.graphics.setColor(1, 0.45, 0.45, 1)
-  else
-    love.graphics.setColor(1, 1, 1, 1 - rise * 0.8)
+  love.graphics.setColor(1, 1, 1, 1 - rise * 0.8)
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
   end
   drawFrame(self.kind, self:frame(), x, y + self:riseOffset(), self.facingLeft)
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
+  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -302,6 +308,7 @@ function Dread.new(definition)
     kind = 'dread', selfDrawn = true,
     x = definition.x, y = definition.y,
     health = DREAD_HEALTH, maxHealth = DREAD_HEALTH, alive = true,
+    hitFlashTimer = 0,
     radius = DREAD_RADIUS, width = 56, height = 96, speed = DREAD_CHASE_SPEED,
     state = 'chase', stateTimer = DREAD_CHASE_TIME, animationTime = 0, turnTimer = 0,
     dirX = 0, dirY = 1, facingLeft = false, sideways = false,
@@ -322,7 +329,7 @@ function Dread:update(dt, player, world)
     self.alive = false
     return
   end
-  self.hitFlash = math.max(0, (self.hitFlash or 0) - dt)
+  self.hitFlashTimer = math.max(0, (self.hitFlashTimer or 0) - dt)
   -- The sprint can't be blocked by furniture, so the hit always arrives.
   self.ignoresObstacles = self.state == 'berserk' or nil
   local animationRate = 1
@@ -429,14 +436,20 @@ function Dread:draw(camera)
   local alpha = self:alpha()
   love.graphics.setColor(0, 0, 0, 0.3 * alpha)
   love.graphics.ellipse('fill', x, y + 58, 28, 8)
-  if (self.hitFlash or 0) > 0 then
-    love.graphics.setColor(1, 0.45, 0.45, math.max(alpha, 0.5)) -- hits still show
-  elseif self.state == 'berserk' then
+  if self.state == 'berserk' then
     love.graphics.setColor(1, 0.55, 0.55, 1)
   else
     love.graphics.setColor(1, 1, 1, alpha)
   end
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
+  end
   drawFrame('dread', self:frame(), x, y, self.sideways and self.facingLeft)
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
+  end
 
   local text = self:timerText()
   if text then
@@ -490,6 +503,7 @@ function Malice.new(world)
     ignoresObstacles = true, -- she floats
     state = 'drift', stateTimer = MALICE_FIRST_DRIFT, attack = 'spread',
     animationTime = 0, age = 0, targetX = world.width / 2, targetY = world.height * 0.4,
+    hitFlashTimer = 0,
     volleyTimer = nil,
     projectiles = {}, particles = {},
   }, Malice)
@@ -666,7 +680,7 @@ function Malice:update(dt, player, world, enemies)
 
   self.age = self.age + dt
   self.animationTime = self.animationTime + dt
-  self.hitFlash = math.max(0, (self.hitFlash or 0) - dt)
+  self.hitFlashTimer = math.max(0, (self.hitFlashTimer or 0) - dt)
   self.stateTimer = self.stateTimer - dt
 
   if self.state == 'drift' then
@@ -729,12 +743,16 @@ function Malice:draw(camera)
   love.graphics.setColor(0, 0, 0, 0.28 * alpha)
   love.graphics.ellipse('fill', math.floor(x), math.floor(y + 122), 62 - bob, 14)
 
-  if (self.hitFlash or 0) > 0 then
-    love.graphics.setColor(1, 0.6, 0.6, alpha)
-  else
-    love.graphics.setColor(1, 1, 1, alpha)
+  love.graphics.setColor(1, 1, 1, alpha)
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
   end
   drawFrame('malice', self:frame(), x + shake, y + bob)
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
+  end
 
   for _, particle in ipairs(self.particles) do
     local remaining = particle.life / particle.maxLife

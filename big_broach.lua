@@ -448,6 +448,11 @@ local function drawOrbitFly(fly, cameraX, cameraY)
   local x = math.floor(fly.x - cameraX)
   local y = math.floor(fly.y - cameraY)
   local wingLift = (math.floor(fly.flap / 0.04) % 2 == 0) and -4 or 2
+  local Renderer = require('renderer')
+  local previousShader
+  if fly.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, fly.hitFlashTimer / HIT_FLASH_TIME))
+  end
   love.graphics.setColor(0.9, 0.93, 0.95, 0.85)
   love.graphics.ellipse('fill', x - 6, y + wingLift, 6, 3.5)
   love.graphics.ellipse('fill', x + 6, y + wingLift, 6, 3.5)
@@ -457,10 +462,7 @@ local function drawOrbitFly(fly, cameraX, cameraY)
   love.graphics.rectangle('fill', x - 3, y - 1, 2, 2)
   love.graphics.rectangle('fill', x + 1, y - 1, 2, 2)
   if fly.hitFlashTimer > 0 then
-    love.graphics.setBlendMode('add')
-    love.graphics.setColor(1, 1, 1, math.min(1, fly.hitFlashTimer / HIT_FLASH_TIME))
-    love.graphics.circle('fill', x, y, 8)
-    love.graphics.setBlendMode('alpha')
+    Renderer.endRedFlash(previousShader)
   end
 end
 
@@ -491,25 +493,34 @@ function BigBroach:draw(camera)
     local quad = BigBroach.quads[self:getFrameIndex()]
     local originX, originY = BigBroach.frameW / 2, BigBroach.frameH / 2
     love.graphics.setColor(1, 1, 1, alpha)
+    local Renderer = require('renderer')
+    local previousShader
+    if self.hitFlashTimer > 0 then
+      previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
+    end
     love.graphics.draw(image, quad, screenX, bodyY, 0, scale, scaleY, originX, originY)
-    -- The sprite is nearly black, so a multiply tint would barely show; the red warning
-    -- and the hit flash are additive overlays of the same frame instead.
+    if self.hitFlashTimer > 0 then
+      Renderer.endRedFlash(previousShader)
+    end
+    -- The attack warning remains additive; hit flashes use the red-offset shader above.
     if self:isRedFlashOn() then
       love.graphics.setBlendMode('add')
       love.graphics.setColor(1, 0.25, 0.25, 0.9)
       love.graphics.draw(image, quad, screenX, bodyY, 0, scale, scaleY, originX, originY)
       love.graphics.setBlendMode('alpha')
     end
-    if self.hitFlashTimer > 0 then
-      love.graphics.setBlendMode('add')
-      love.graphics.setColor(1, 1, 1, math.min(1, self.hitFlashTimer / HIT_FLASH_TIME) * alpha)
-      love.graphics.draw(image, quad, screenX, bodyY, 0, scale, scaleY, originX, originY)
-      love.graphics.setBlendMode('alpha')
-    end
   else
     -- Sprite sheet missing: a plain dark blob so the fight is still playable.
     love.graphics.setColor(self:isRedFlashOn() and 0.8 or 0.1, 0.05, 0.05, alpha)
+    local Renderer = require('renderer')
+    local previousShader
+    if self.hitFlashTimer > 0 then
+      previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
+    end
     love.graphics.circle('fill', screenX, bodyY, self.radius)
+    if self.hitFlashTimer > 0 then
+      Renderer.endRedFlash(previousShader)
+    end
   end
 
   for _, fly in ipairs(self.flies) do

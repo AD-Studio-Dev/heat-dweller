@@ -13,6 +13,8 @@ function Spider.new(config)
     width = 64,
     height = 64,
     health = config.health or 7,
+    lastHealth = config.health or 7,
+    hitFlashTimer = 0,
     damage = config.damage or 0.5,
     speed = config.speed or 105,
     aggroRadius = 300,
@@ -31,6 +33,11 @@ function Spider:update(dt, player)
   if not self.alive then
     return
   end
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
+  if self.health < self.lastHealth then
+    self.hitFlashTimer = 0.11
+  end
+  self.lastHealth = self.health
   local speedScale = Wet.update(self, dt)
   self.moving = false
 

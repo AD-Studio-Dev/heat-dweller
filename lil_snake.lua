@@ -145,6 +145,7 @@ function LilSnake.new(world)
     height = 96,
     health = 180,
     maxHealth = 180,
+    hitFlashTimer = 0,
     speed = 180,
     alive = true,
     animationTimer = 0,
@@ -284,6 +285,7 @@ function LilSnake:takeDamage(amount)
   if not self.alive then
     return false
   end
+  self.hitFlashTimer = 0.11
   self.health = math.max(0, self.health - (amount or 0))
   if self.health <= 0 then
     self.alive = false
@@ -311,10 +313,12 @@ function LilSnake:update(dt, player)
     self:playDeathSound() -- killed by code that wrote health / alive directly
     return
   end
+  self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
   -- Safety net for damage that bypasses takeDamage(). lastHealth starts unset so a
   -- health value restored from a save is not mistaken for a hit.
   if self.lastHealth and self.health < self.lastHealth then
     self:playHurtSound()
+    self.hitFlashTimer = 0.11
   end
   self.lastHealth = self.health
   local speedScale = Wet.update(self, dt)
@@ -407,6 +411,11 @@ function LilSnake:draw(camera)
   local headScaleX = self.facing == 'left' and -2 or 2
   local headScaleY = self.facing == 'down' and -2 or 2
   love.graphics.setColor(1, 1, 1, 1)
+  local Renderer = require('renderer')
+  local previousShader
+  if self.hitFlashTimer > 0 then
+    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / 0.11))
+  end
 
   for index = self.segmentCount, 1, -1 do
     local segment = self:getSegmentPosition(index)
@@ -446,6 +455,9 @@ function LilSnake:draw(camera)
     24
   )
 
+  if self.hitFlashTimer > 0 then
+    Renderer.endRedFlash(previousShader)
+  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 

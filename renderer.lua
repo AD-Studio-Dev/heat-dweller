@@ -16,6 +16,46 @@ local function rawTranslate(dx, dy)
 end
 local Renderer = {}
 Renderer.__index = Renderer
+local RED_FLASH_SHADER_SOURCE = [[
+extern number intensity;
+vec4 effect(vec4 color, Image texture, vec2 texture_coords, vec2 screen_coords)
+{
+  vec4 pixel = Texel(texture, texture_coords) * color;
+  pixel.r = min(1.0, pixel.r + (150.0 / 255.0) * intensity);
+  return pixel;
+}
+]]
+local redFlashShader
+
+function Renderer.beginRedFlash(intensity)
+  if not redFlashShader then
+    return nil
+  end
+  local previousShader = love.graphics.getShader()
+  redFlashShader:send('intensity', math.max(0, math.min(1, intensity or 1)))
+  love.graphics.setShader(redFlashShader)
+  return previousShader
+end
+
+function Renderer.endRedFlash(previousShader)
+  if redFlashShader then
+    love.graphics.setShader(previousShader)
+  end
+end
+
+local function beginEntityRedFlash(entity)
+  local timer = entity.hitFlashTimer or 0
+  if timer <= 0 then
+    return nil, false
+  end
+  return Renderer.beginRedFlash(math.min(1, timer / 0.11)), true
+end
+
+local function endEntityRedFlash(previousShader, active)
+  if active then
+    Renderer.endRedFlash(previousShader)
+  end
+end
 
 local geometricFrameIndices = {
   headForward = 0,
@@ -256,6 +296,14 @@ local STELLA_HAIR_BY_HEAD = {
 
 function Renderer.new(atlas)
   LilSnake.load()
+  if not redFlashShader and love.graphics.newShader then
+    local ok, shader = pcall(love.graphics.newShader, RED_FLASH_SHADER_SOURCE)
+    if ok then
+      redFlashShader = shader
+    else
+      print('Red flash shader unavailable; hit flashes are disabled: ' .. tostring(shader))
+    end
+  end
   local renderer = setmetatable({ atlas = atlas }, Renderer)
   renderer.enemyImage = love.graphics.newImage('resources/gfx/monsters/scar.png')
   renderer.spiderImage = love.graphics.newImage('resources/gfx/monsters/spider.png')
@@ -889,8 +937,10 @@ function Renderer:drawEnemy(enemy, camera)
     -- Frame 1 when stationary; 1 -> 2 -> 3 -> 4 every 0.1 s while walking (spider.lua).
     local spiderFrame = enemy.moving and (math.floor((enemy.walkTime or 0) / 0.1) % 4 + 1) or 1
     love.graphics.setColor(1, 1, 1, 1)
+    local previousShader, flashing = beginEntityRedFlash(enemy)
     -- 16 px art at 4x = 64 px, the spider's hitbox size.
     love.graphics.draw(self.spiderImage, self.spiderQuads[spiderFrame], math.floor(enemy.x - camera.x), math.floor(enemy.y - camera.y), 0, 4, 4, 8, 8)
+    endEntityRedFlash(previousShader, flashing)
     return
   end
 
@@ -906,6 +956,7 @@ function Renderer:drawEnemy(enemy, camera)
     local sourceHeight = self.centipedeImage:getHeight() or 32
 
     love.graphics.setColor(1, 1, 1, 1)
+    local previousShader, flashing = beginEntityRedFlash(enemy)
     love.graphics.draw(
       self.centipedeImage,
       math.floor(enemy.x - camera.x),
@@ -916,6 +967,7 @@ function Renderer:drawEnemy(enemy, camera)
       sourceWidth / 2,
       sourceHeight / 2
     )
+    endEntityRedFlash(previousShader, flashing)
     return
   end
 
@@ -932,6 +984,7 @@ function Renderer:drawEnemy(enemy, camera)
   end
 
   love.graphics.setColor(1, 1, 1, 1)
+  local previousShader, flashing = beginEntityRedFlash(enemy)
   love.graphics.draw(
     self.enemyImage,
     quad,
@@ -943,6 +996,7 @@ function Renderer:drawEnemy(enemy, camera)
     16,
     16
   )
+  endEntityRedFlash(previousShader, flashing)
 end
 
 -- Stationary Angel: ground telegraph, divine beam, then the (shaking, shrinking)
@@ -998,11 +1052,8 @@ function Renderer:drawStationaryAngel(angel, camera)
   local shakeX = (math.random() * 2 - 1) * intensity
   local shakeY = (math.random() * 2 - 1) * intensity
   local bob = math.sin(angel.animationTime * 2) * 3
-  if angel.hitFlashTimer and angel.hitFlashTimer > 0 then
-    love.graphics.setColor(1, 0.6, 0.6, 1)
-  else
-    love.graphics.setColor(1, 1, 1, 1)
-  end
+  love.graphics.setColor(1, 1, 1, 1)
+  local previousShader, flashing = beginEntityRedFlash(angel)
   love.graphics.draw(
     image,
     snap(angel.x - camera.x + shakeX),
@@ -1013,6 +1064,7 @@ function Renderer:drawStationaryAngel(angel, camera)
     imageWidth / 2,
     imageHeight / 2
   )
+  endEntityRedFlash(previousShader, flashing)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -1059,6 +1111,7 @@ function Renderer:drawCrawler(crawler, camera)
     love.graphics.setColor(1, 1, 1, 1)
   end
 
+  local previousShader, flashing = beginEntityRedFlash(crawler)
   love.graphics.draw(
     self.crawlerImage,
     self.crawlerQuads[frameIndex],
@@ -1070,6 +1123,7 @@ function Renderer:drawCrawler(crawler, camera)
     48,
     48
   )
+  endEntityRedFlash(previousShader, flashing)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -1081,7 +1135,10 @@ function Renderer:drawBabyWidow(babyWidow, camera)
   local scale = babyWidow.attackWindup > 0 and 3 or 2
   local flash = babyWidow.attackWindup > 0 and 0.35 or 0
   love.graphics.setColor(1, 1 - flash, 1 - flash, 1)
+  local previousShader, flashing = beginEntityRedFlash(babyWidow)
   love.graphics.draw(self.crawlerImage, self.crawlerQuads[babyWidow:getFrame()], math.floor(babyWidow.x - camera.x), math.floor(babyWidow.y - camera.y), 0, scale, scale, 48, 48)
+  endEntityRedFlash(previousShader, flashing)
+  love.graphics.setColor(1, 1, 1, 1)
 end
 
 function Renderer:drawAcidProjectile(projectile, camera)
@@ -1129,6 +1186,7 @@ function Renderer:drawStuffing(boss, camera)
 
   local scale = 4
   love.graphics.setColor(1, 1, 1, 1)
+  local previousShader, flashing = beginEntityRedFlash(boss)
   love.graphics.draw(
     image,
     quads[frameIndex],
@@ -1140,6 +1198,7 @@ function Renderer:drawStuffing(boss, camera)
     32,
     32
   )
+  endEntityRedFlash(previousShader, flashing)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -1178,6 +1237,7 @@ function Renderer:drawGeometric(boss, camera)
   if boss.phase == 'final' then
     local scaleX = boss.finalVx < 0 and -4 or 4
     love.graphics.setColor(1, 1, 1, 1)
+    local previousShader, flashing = beginEntityRedFlash(boss)
     love.graphics.draw(
       self.geometricImage,
       self.geometricQuads[frame],
@@ -1189,6 +1249,7 @@ function Renderer:drawGeometric(boss, camera)
       32,
       32
     )
+    endEntityRedFlash(previousShader, flashing)
     drawGeometricProjectiles(self, boss, camera, shakeX, shakeY)
     love.graphics.setColor(1, 1, 1, 1)
     return
@@ -1202,6 +1263,7 @@ function Renderer:drawGeometric(boss, camera)
     else
       love.graphics.setColor(1, 1, 1, 1)
     end
+    local previousShader, flashing = beginEntityRedFlash(boss)
     love.graphics.draw(
       self.geometricImage,
       self.geometricQuads[frame],
@@ -1213,6 +1275,7 @@ function Renderer:drawGeometric(boss, camera)
       32,
       32
     )
+    endEntityRedFlash(previousShader, flashing)
   end
 
   if boss.attackWindup > 0 and not boss.shieldActive and boss.phase ~= 'body_recovery' then
@@ -1249,11 +1312,8 @@ function Renderer:drawGeometric(boss, camera)
       local blinking = boss.animationTime % 3 < 0.12
       local headFrame = head.facing == 'left' and (blinking and 3 or 2)
         or (blinking and 1 or 0)
-      if head.hitFlashTimer > 0 then
-        love.graphics.setColor(1, 1, 1, 1)
-      else
-        love.graphics.setColor(1, 0.72, 0.24, 1)
-      end
+      love.graphics.setColor(1, 0.72, 0.24, 1)
+      local previousShader, flashing = beginEntityRedFlash(head)
       love.graphics.draw(
         self.geometricImage,
         self.geometricQuads[headFrame],
@@ -1265,6 +1325,7 @@ function Renderer:drawGeometric(boss, camera)
         32,
         32
       )
+      endEntityRedFlash(previousShader, flashing)
     end
   end
 
