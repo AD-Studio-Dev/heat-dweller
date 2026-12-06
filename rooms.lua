@@ -789,7 +789,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   if floorType == 'basement' or floorType == 'living_room' then
     bossTypes = { 'crawler', 'lilsnake', 'sogface' }
   elseif floorType == 'kitchen' then
-    bossTypes = { 'geometric', 'big_broach' }
+    bossTypes = { 'elemental_twins' }
   elseif floorType == 'bedroom' then
     bossTypes = { 'stuffing', 'big_broach' }
   elseif floorType == 'attic' then
@@ -813,6 +813,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     crawler = 'Crawler Nest',
     lilsnake = "Lil' Snake Den",
     geometric = 'Geometric Core',
+    elemental_twins = 'Elemental Twins',
     stuffing = 'The Stuffing',
     sogface = 'Sogface Lair',
     big_broach = 'Big Broach Nest',

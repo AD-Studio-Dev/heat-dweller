@@ -26,6 +26,7 @@
 -- Everything lives in this module (state, projectiles, puddles, drawing) so
 -- main.lua only needs one reference (View.sogface) and no new top-level locals.
 ---@diagnostic disable: undefined-global
+local PixelGrid = require('pixelgrid')
 local Sogface = {}
 Sogface.__index = Sogface
 
@@ -77,9 +78,9 @@ local CONTACT_COOLDOWN = 1.0
 local MAX_PUDDLES = 36
 local PUDDLE_LIFE = 4.0
 
-local IDLE_FREQ = 5               -- idle squash / stretch speed (rad / s)
-local IDLE_AMPLITUDE = 0.16       -- idle scaleX / scaleY swing
-local IDLE_BOB = 3                -- idle vertical float, in px
+local IDLE_FREQ = 2.6              -- idle squash / stretch speed (rad / s)
+local IDLE_AMPLITUDE = 0.045       -- idle scaleX / scaleY swing
+local IDLE_BOB = 2                 -- idle vertical float, in px
 -- Wall-bounce jelly: a damped spring on the scale offsets. Stiffness sets how fast it
 -- wobbles, damping how quickly it settles (lower damping = more wobbles).
 local IMPACT_AMOUNT = 0.34
@@ -110,8 +111,8 @@ local SOGGY_DAMAGE = 10           -- half a heart
 local SOGGY_CONTACT_COOLDOWN = 0.9
 local SOGGY_KNOCKBACK = 110
 local SOGGY_FLASH_TIME = 0.11
-local SOGGY_TWEEN_RATE = math.pi / 0.4 -- frame 1 / frame 2 swap every 0.4 s
-local SOGGY_SQUASH = 0.14
+local SOGGY_TWEEN_RATE = math.pi / 0.65 -- frame 1 / frame 2 swap every 0.65 s
+local SOGGY_SQUASH = 0.06
 local SOGGY_BOB = 2.5
 local SEWER_TINT = { 0.72, 0.85, 0.62, 1 } -- Sewer Champion's soggies and shots
 
@@ -622,7 +623,7 @@ function Sogface:setState(state, duration)
   elseif state == 'spit' then
     playRandomSfx(Sogface.sfx.spit) -- the burst (frames 5-6)
     -- Recoil pop: snap narrow and tall, then ease back to normal.
-    self.sx, self.sy = 0.8, 1.24
+    self.sx, self.sy = 0.91, 1.11
     if self.onScreenShake then
       self.onScreenShake(5, 'sogface_spit')
     end
@@ -859,7 +860,7 @@ end
 
 -- Pose ------------------------------------------------------------------------
 
--- Idle tween: scaleX = 1 + s*0.16, scaleY = 1 - s*0.16 with s = sin(t*5).
+-- Idle tween: scaleX = 1 + s*0.055, scaleY = 1 - s*0.055 with s = sin(t*2.6).
 -- s >= 0 is squished wide (frame 1), s < 0 is stretched tall (frame 2).
 function Sogface:getIdleScale()
   local wave = math.sin(self.animationTime * IDLE_FREQ)
@@ -871,8 +872,11 @@ function Sogface:getTargetScale()
   if state == 'idle' then
     return self:getIdleScale()
   elseif state == 'windup' then
-    local progress = 1 - math.max(0, self.stateTimer) / self.stateDuration
-    return 1 + 0.16 * progress, 1 + 0.12 * progress -- swelling as pressure builds
+    local progress = math.max(0, math.min(1,
+      1 - math.max(0, self.stateTimer) / self.stateDuration))
+    local eased = progress < 0.5 and 4 * progress * progress * progress
+      or 1 - ((-2 * progress + 2) ^ 3) / 2
+    return 1 + 0.09 * eased, 1 + 0.07 * eased
   elseif state == 'pop' then
     return 1.14, 1.12
   elseif state == 'exhausted' then
@@ -989,7 +993,8 @@ function Sogface:draw(camera)
       local originX, originY = sheet.frameW / 2, sheet.frameH / 2
       local drawX = screenX + shakeX
       love.graphics.setColor(1, 1, 1, alpha)
-      love.graphics.draw(image, quad, drawX, bodyY, 0,
+      local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+      draw(image, quad, drawX, bodyY, 0,
         scaleX * DRAW_SCALE, scaleY * DRAW_SCALE, originX, originY)
     else
       -- Sprite sheet missing: a plain blue blob so the fight is still playable.
@@ -1016,6 +1021,7 @@ end
 function Sogface:drawSoggies(cameraX, cameraY)
   local sheet = Sogface.loadSoggySheet()
   local tint = self.variant == Sogface.VARIANT_SEWER and SEWER_TINT or { 1, 1, 1, 1 }
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
   for _, soggy in ipairs(self.soggies) do
     if soggy.alive then
       local wave = math.sin(soggy.phase + soggy.animationTime * SOGGY_TWEEN_RATE)
@@ -1036,7 +1042,7 @@ function Sogface:drawSoggies(cameraX, cameraY)
       end
       if sheet then
         local frame = wave >= 0 and 1 or 2
-        love.graphics.draw(sheet.image, sheet.quads[frame], x, y + bob, 0,
+        draw(sheet.image, sheet.quads[frame], x, y + bob, 0,
           scaleX * SOGGY_SCALE, scaleY * SOGGY_SCALE, sheet.frameW / 2, sheet.frameH / 2)
       else
         love.graphics.ellipse('fill', x, y + bob, SOGGY_RADIUS * scaleX, SOGGY_RADIUS * scaleY)

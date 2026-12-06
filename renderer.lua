@@ -317,6 +317,9 @@ function Renderer.new(atlas)
   renderer.geometricImage = love.graphics.newImage('resources/gfx/bosses/the_geometric.png')
   renderer.stuffingImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing.png')
   renderer.stuffingCharredImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing_charred.png')
+  renderer.elementalTwinsImage = love.graphics.newImage('resources/gfx/bosses/elemental_twins.png')
+  renderer.elementalTwinsImage:setFilter('nearest', 'nearest')
+  renderer.elementalTwinsShadowImage = loadOptionalImage('resources/gfx/effects/shadow.png')
   renderer.geometricPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_geometric.png')
   renderer.stuffingPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_stuffing.png')
   renderer.acidImage = love.graphics.newImage('resources/gfx/effects/acid_attack.png')
@@ -461,6 +464,7 @@ function Renderer.new(atlas)
   renderer.geometricImage:setFilter('nearest', 'nearest')
   renderer.stuffingImage:setFilter('nearest', 'nearest')
   renderer.stuffingCharredImage:setFilter('nearest', 'nearest')
+  renderer.elementalTwinsImage:setFilter('nearest', 'nearest')
   renderer.geometricPortrait:setFilter('nearest', 'nearest')
   renderer.stuffingPortrait:setFilter('nearest', 'nearest')
   renderer.acidImage:setFilter('nearest', 'nearest')
@@ -522,6 +526,14 @@ function Renderer.new(atlas)
     renderer.stuffingCharredQuads[frame] = love.graphics.newQuad(
       frame * 64, 0, 64, 64, renderer.stuffingCharredImage:getDimensions()
     )
+  end
+  renderer.elementalTwinsQuads = {}
+  local twinsWidth, twinsHeight = renderer.elementalTwinsImage:getDimensions()
+  local twinsFrameWidth = twinsWidth / 16
+  for frame = 1, 16 do
+    renderer.elementalTwinsQuads[frame] = love.graphics.newQuad(
+      (frame - 1) * twinsFrameWidth, 0, twinsFrameWidth, twinsHeight,
+      twinsWidth, twinsHeight)
   end
   renderer.matthewPortraitQuad = love.graphics.newQuad(0, 0, 64, 64, renderer.matthewPortrait:getDimensions())
   renderer.crawlerPortraitQuad = love.graphics.newQuad(0, 0, 64, 64, renderer.crawlerPortrait:getDimensions())
@@ -636,6 +648,7 @@ function Renderer:drawBossHealthBarSprite(boss)
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and "LIL' SNAKE"
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
+    or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
     or boss.kind == 'stuffing' and 'THE STUFFING' or 'THE CRAWLER'
   love.graphics.setFont(self.smallFont)
   local labelX = math.floor((love.graphics.getWidth() - self.smallFont:getWidth(label)) / 2)
@@ -685,6 +698,7 @@ function Renderer:drawBossHealthBar(boss)
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and "LIL' SNAKE"
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
+    or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
     or boss.kind == 'stuffing' and 'THE STUFFING' or 'THE CRAWLER'
 
   love.graphics.setFont(self.smallFont)
@@ -702,6 +716,7 @@ function Renderer:drawBossHealthBar(boss)
   love.graphics.rectangle('fill', x, y, barWidth * healthRatio, height, 2, 2)
   local portrait = boss.kind == 'geometric' and self.geometricPortrait
     or boss.kind == 'lilsnake' and self.lilSnakePortrait
+    or boss.kind == 'elemental_twins' and self.elementalTwinsImage
     or boss.kind == 'stuffing' and self.stuffingPortrait
     or boss.kind == 'sogface' and require('sogface').getPortrait(boss.variant)
     or boss.kind == 'big_broach' and require('big_broach').getPortrait() or self.crawlerPortrait
@@ -715,6 +730,17 @@ function Renderer:drawBossHealthBar(boss)
       love.graphics.draw(image, quad, math.floor(portraitX), math.floor(portraitY), 0,
         iconSize / frameHeight, iconSize / frameHeight, (frameHeight - frameWidth) / -2, 0)
     end
+    return
+  end
+  if boss.kind == 'elemental_twins' then
+    local frameWidth, frameHeight = self.elementalTwinsImage:getDimensions()
+    frameWidth = frameWidth / 16
+    local scaleX, scaleY = iconSize / (2 * frameWidth), iconSize / frameHeight
+    love.graphics.draw(self.elementalTwinsImage, self.elementalTwinsQuads[1],
+      math.floor(portraitX), math.floor(portraitY), 0, scaleX, scaleY)
+    love.graphics.draw(self.elementalTwinsImage, self.elementalTwinsQuads[9],
+      math.floor(portraitX + iconSize / 2), math.floor(portraitY), 0, scaleX, scaleY)
+    love.graphics.setColor(1, 1, 1, 1)
     return
   end
   love.graphics.draw(
@@ -1255,6 +1281,100 @@ function Renderer:drawStuffing(boss, camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+function Renderer:drawElementalTwins(boss, camera)
+  if not boss or not boss.alive then
+    return
+  end
+
+  local x, feetY = math.floor(boss.x - camera.x), math.floor(boss.y - camera.y)
+  local bodyScaleY = 3 * (boss.scaleY or 1)
+  local shadowY = feetY - 22
+  local frameNumber = boss.moving and (math.floor(boss.animationTime * 9) % 8 + 1) or 1
+  if boss.activeTwin == 'fire' then
+    frameNumber = frameNumber + 8
+  end
+  local quad = self.elementalTwinsQuads[frameNumber]
+  local _, _, frameWidth, frameHeight = quad:getViewport()
+
+  for _, patch in ipairs(boss.frostPatches or {}) do
+    love.graphics.setColor(0.35, 0.82, 1, 0.22)
+    love.graphics.ellipse('fill', math.floor(patch.x - camera.x),
+      math.floor(patch.y - camera.y), patch.radius, patch.radius * 0.46)
+    love.graphics.setColor(0.65, 0.94, 1, 0.34)
+    love.graphics.setLineWidth(2)
+    love.graphics.ellipse('line', math.floor(patch.x - camera.x),
+      math.floor(patch.y - camera.y), patch.radius, patch.radius * 0.46)
+    love.graphics.setLineWidth(1)
+  end
+
+  if self.elementalTwinsShadowImage then
+    local image = self.elementalTwinsShadowImage
+    local shadowWidth, shadowHeight = image:getDimensions()
+    local shadowScale = 7
+    love.graphics.setColor(1, 1, 1, 0.32)
+    love.graphics.draw(image, x, shadowY, 0, shadowScale, shadowScale,
+      shadowWidth / 2, shadowHeight / 2)
+  else
+    love.graphics.setColor(0, 0, 0, 0.32)
+    love.graphics.ellipse('fill', x, shadowY, boss.width * 0.56, 13)
+  end
+
+  if boss.swapFlashTimer > 0 then
+    local progress = boss.swapFlashTimer / 0.25
+    love.graphics.setColor(0.72, 0.94, 1, progress * 0.38)
+    if boss.activeTwin == 'fire' then
+      love.graphics.setColor(1, 0.48, 0.18, progress * 0.38)
+    end
+    love.graphics.setLineWidth(4)
+    love.graphics.circle('line', x, feetY - frameHeight * 1.5,
+      frameWidth * (1.1 + (1 - progress) * 0.7))
+    love.graphics.setLineWidth(1)
+  end
+
+  local scaleX = 3 * (boss.scaleX or 1)
+  if boss.facingLeft then
+    scaleX = -scaleX
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  local previousShader, flashing = beginEntityRedFlash(boss)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  draw(self.elementalTwinsImage, quad, x, feetY, 0,
+    scaleX, bodyScaleY, frameWidth / 2, frameHeight)
+  endEntityRedFlash(previousShader, flashing)
+
+  for _, projectile in ipairs(boss.projectiles or {}) do
+    local px, py = math.floor(projectile.x - camera.x), math.floor(projectile.y - camera.y)
+    if self.geometricProjectileImage then
+      local tint = projectile.twin == 'ice' and { 0.55, 0.9, 1, 1 }
+        or { 1, 0.42, 0.18, 1 }
+      love.graphics.setColor(tint[1], tint[2], tint[3], tint[4])
+      love.graphics.draw(self.geometricProjectileImage, px, py,
+        math.atan2(projectile.vy, projectile.vx), 1, 1,
+        self.geometricProjectileImage:getWidth() / 2,
+        self.geometricProjectileImage:getHeight() / 2)
+    else
+      if projectile.twin == 'ice' then
+        love.graphics.setColor(0.55, 0.9, 1, 1)
+      else
+        love.graphics.setColor(1, 0.42, 0.18, 1)
+      end
+      love.graphics.circle('fill', px, py, projectile.radius or 9)
+    end
+  end
+
+  for _, particle in ipairs(boss.effectParticles or {}) do
+    local alpha = math.max(0, particle.life / particle.maxLife)
+    if particle.twin == 'ice' then
+      love.graphics.setColor(0.55, 0.9, 1, alpha)
+    else
+      love.graphics.setColor(1, 0.42, 0.18, alpha)
+    end
+    love.graphics.circle('fill', math.floor(particle.x - camera.x),
+      math.floor(particle.y - camera.y), 4 * alpha)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 local function drawGeometricProjectiles(self, boss, camera, shakeX, shakeY)
   for _, projectile in ipairs(boss.projectiles or {}) do
     local x = math.floor(projectile.x - camera.x + shakeX)
@@ -1493,6 +1613,9 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
     subtitle = bossVariant == 'sewer' and 'SEWER CHAMPION' or nil
   elseif bossType == 'stuffing' then
     portrait, nameImage, nameText = self.stuffingPortrait, self.stuffingNameImage, 'THE STUFFING'
+  elseif bossType == 'elemental_twins' then
+    portrait, portraitQuad, nameText = self.elementalTwinsImage,
+      self.elementalTwinsQuads[1], 'ELEMENTAL TWINS'
   elseif bossType == 'lilsnake' then
     portrait, nameImage, nameText = self.lilSnakePortrait, self.lilSnakeNameImage, "LIL' SNAKE"
   else
@@ -1531,7 +1654,11 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
   end
   local playerHalf = math.max(112, portraitWidth(playerImage, nil, playerScale) / 2,
     (playerNameImage and playerNameImage:getWidth() * INTRO_NAME_SCALE or textWidth(playerNameText or '')) / 2)
-  local bossHalf = math.max(200, portraitWidth(portrait, portraitQuad, bossScale) / 2,
+  local bossArtHalf = portraitWidth(portrait, portraitQuad, bossScale) / 2
+  if bossType == 'elemental_twins' then
+    bossArtHalf = portraitWidth(portrait, portraitQuad, bossScale) + 12
+  end
+  local bossHalf = math.max(200, bossArtHalf,
     (nameImage and nameImage:getWidth() * INTRO_NAME_SCALE or textWidth(nameText)) / 2)
   local playerX = playerCenterX - (playerCenterX + playerHalf) * (1 - slide)
   local bossX = bossCenterX + (width - bossCenterX + bossHalf) * (1 - slide)
@@ -1582,7 +1709,13 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
 
   -- Portraits, standing slightly above the shadow centre.
   drawPortrait(playerImage, nil, playerX, playerGroundY + 14, playerScale)
-  if portrait then
+  if bossType == 'elemental_twins' then
+    local offset = portraitWidth(portrait, portraitQuad, bossScale) * 0.52
+    drawPortrait(portrait, self.elementalTwinsQuads[1], bossX - offset,
+      bossGroundY + 20, bossScale)
+    drawPortrait(portrait, self.elementalTwinsQuads[9], bossX + offset,
+      bossGroundY + 20, bossScale)
+  elseif portrait then
     drawPortrait(portrait, portraitQuad, bossX, bossGroundY + 20, bossScale)
   end
 

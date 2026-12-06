@@ -54,27 +54,35 @@ function FlameBombs:explode(bomb, ctx)
   local radius = FlameBombs.BLAST_RADIUS
   local bounds = ctx.bounds
   for _, target in ipairs(ctx.targets and ctx.targets() or {}) do
-    local dx, dy = target.x - bomb.x, target.y - bomb.y
-    local distance = math.sqrt(dx * dx + dy * dy)
-    local reach = radius + (target.width or 0) * 0.25
-    if distance <= reach then
-      if ctx.damage then
-        ctx.damage(target, FlameBombs.BLAST_DAMAGE)
-      end
-      local size = target.maxHealth or target.health or 0
-      if target.alive ~= false and size < FlameBombs.BIG_TARGET_HEALTH then
-        if distance < 1 then
-          local angle = math.random() * math.pi * 2
-          dx, dy, distance = math.cos(angle), math.sin(angle), 1
+    if target ~= bomb.owner then
+      local dx, dy = target.x - bomb.x, target.y - bomb.y
+      local distance = math.sqrt(dx * dx + dy * dy)
+      local reach = radius + (target.width or 0) * 0.25
+      if distance <= reach then
+        if ctx.damage then
+          ctx.damage(target, FlameBombs.BLAST_DAMAGE)
         end
-        local push = FlameBombs.PUSH_DISTANCE * (1 - math.min(1, distance / reach)) + 12
-        target.x = target.x + dx / distance * push
-        target.y = target.y + dy / distance * push
-        if bounds then
-          target.x = clamp(target.x, bounds.left, bounds.right)
-          target.y = clamp(target.y, bounds.top, bounds.bottom)
+        local size = target.maxHealth or target.health or 0
+        if target.alive ~= false and size < FlameBombs.BIG_TARGET_HEALTH then
+          if distance < 1 then
+            local angle = math.random() * math.pi * 2
+            dx, dy, distance = math.cos(angle), math.sin(angle), 1
+          end
+          local push = FlameBombs.PUSH_DISTANCE * (1 - math.min(1, distance / reach)) + 12
+          target.x = target.x + dx / distance * push
+          target.y = target.y + dy / distance * push
+          if bounds then
+            target.x = clamp(target.x, bounds.left, bounds.right)
+            target.y = clamp(target.y, bounds.top, bounds.bottom)
+          end
         end
       end
+    end
+  end
+  if bomb.hostile and ctx.player then
+    local dx, dy = ctx.player.x - bomb.x, ctx.player.y - bomb.y
+    if dx * dx + dy * dy <= radius * radius then
+      ctx.player:takeDamage(bomb.damage or FlameBombs.BLAST_DAMAGE, 'boss')
     end
   end
 

@@ -19,6 +19,7 @@ local Crawler = require('crawler')
 local LilSnake = require('lil_snake')
 local TheGeometric = require('the_geometric')
 local TheStuffing = require('the_stuffing')
+local ElementalTwins = require('elemental_twins')
 local BabyWidow = require('baby_widow')
 local AcidProjectile = require('acid_projectile')
 local SweatProjectile = require('sweat_projectile')
@@ -100,6 +101,7 @@ local crawler
 local lilSnake
 local geometric
 local stuffing
+local elementalTwins
 local babyWidow
 local acidProjectiles
 local sweatProjectiles = {}
@@ -152,6 +154,7 @@ local debugBosses = {
   { name = 'The Crawler', type = 'crawler', floorIndex = 1 },
   { name = "Lil' Snake", type = 'lilsnake', floorIndex = 2 },
   { name = 'The Geometric', type = 'geometric', floorIndex = 3 },
+  { name = 'Elemental Twins', type = 'elemental_twins', floorIndex = 3 },
   { name = 'The Stuffing', type = 'stuffing', floorIndex = 4 },
   { name = 'Sogface', type = 'sogface', floorIndex = 1 },
   { name = 'Big Broach', type = 'big_broach', floorIndex = 3 },
@@ -1389,6 +1392,7 @@ local function resetPlayerRunState()
   lilSnake = nil
   geometric = nil
   stuffing = nil
+  elementalTwins = nil
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
@@ -1921,6 +1925,7 @@ function love.load()
   lilSnake = nil
   geometric = nil
   stuffing = nil
+  elementalTwins = nil
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
@@ -2075,6 +2080,13 @@ saveRun = function()
     'x', 'y', 'health', 'maxHealth', 'alive', 'phase', 'animationTime',
     'suctioning', 'pullStrength', 'projectileTimer', 'charred', 'stateTimer',
   }
+  local elementalTwinsFields = {
+    'x', 'y', 'health', 'maxHealth', 'alive', 'activeTwin', 'switchCount',
+    'nextSwitchHealth', 'hitFlashTimer', 'swapTimer', 'swapFlashTimer',
+    'attackTimer', 'windupTimer', 'dashTimer', 'dashX', 'dashY',
+    'contactCooldown', 'animationTime', 'moving', 'facingLeft', 'scaleX', 'scaleY',
+    'projectiles', 'frostPatches', 'effectParticles',
+  }
   local enemyFields = {
     'kind', 'x', 'y', 'health', 'alive', 'speed', 'aggravated',
     'animationTime', 'attackCooldown', 'state',
@@ -2145,6 +2157,7 @@ saveRun = function()
     lilSnake = saveEntity(lilSnake, snakeFields),
     geometric = saveEntity(geometric, geometricFields),
     stuffing = saveEntity(stuffing, stuffingFields),
+    elementalTwins = saveEntity(elementalTwins, elementalTwinsFields),
     sogface = saveEntity(View.sogface, {
       'x', 'y', 'health', 'maxHealth', 'alive', 'vx', 'vy', 'state', 'stateTimer',
       'stateDuration', 'animationTime', 'attackCount', 'contactCooldown',
@@ -2317,6 +2330,7 @@ continueRun = function()
   restoreEntity(lilSnake, snapshot.lilSnake)
   restoreEntity(geometric, snapshot.geometric)
   restoreEntity(stuffing, snapshot.stuffing)
+  restoreEntity(elementalTwins, snapshot.elementalTwins)
   restoreEntity(View.sogface, snapshot.sogface)
   restoreEntity(View.big_broach, snapshot.big_broach)
   restoreEntity(View.malice, snapshot.malice)
@@ -2438,7 +2452,8 @@ continueRun = function()
     end
     startBasementMusic()
   end
-  renderer:updateBossHealth(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice, 0)
+  renderer:updateBossHealth(crawler or lilSnake or geometric or stuffing or elementalTwins
+    or View.sogface or View.big_broach or View.malice, 0)
   mainMenu.hasSave = true
   mainMenu.message = nil
   return true
@@ -3137,6 +3152,9 @@ function love.update(dt)
   if stuffing then
     foamTargets[#foamTargets + 1] = stuffing
   end
+  if elementalTwins then
+    foamTargets[#foamTargets + 1] = elementalTwins
+  end
   if View.sogface then
     foamTargets[#foamTargets + 1] = View.sogface
     for _, soggy in ipairs(View.sogface:getSoggyTargets()) do
@@ -3182,6 +3200,9 @@ function love.update(dt)
   end
   if stuffing then
     stuffing:update(dt * View.fx:timeScale(stuffing), player, world.solidObstacles)
+  end
+  if elementalTwins then
+    elementalTwins:update(dt * View.fx:timeScale(elementalTwins), player, world, View.flames)
   end
   if View.sogface then
     View.sogface:update(dt * View.fx:timeScale(View.sogface), player, world.solidObstacles)
@@ -3263,7 +3284,8 @@ function love.update(dt)
   end
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice
+  local activeBoss = crawler or lilSnake or geometric or stuffing or elementalTwins
+    or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss then
     renderer:updateBossHealth(activeBoss, dt)
   else
@@ -3363,6 +3385,7 @@ local function getLivingRoomTargets()
     View.addPartTargets(targets, 'geometric', geometric:getTargets(), geometric:getTargets())
   end
   if stuffing and stuffing.alive then targets[#targets + 1] = stuffing end
+  if elementalTwins and elementalTwins.alive then targets[#targets + 1] = elementalTwins end
   if View.sogface and View.sogface.alive then targets[#targets + 1] = View.sogface end
   if View.sogface then -- its Soggy minions can be shot too (same tables every call)
     View.addPartTargets(targets, 'soggy', View.sogface:getSoggyTargets(), View.sogface:getSoggyTargets())
@@ -3434,6 +3457,7 @@ function View.enemyShotLists()
     end
   end
   addFrom(stuffing)
+  addFrom(elementalTwins)
   addFrom(crawler)
   addFrom(lilSnake)
   addFrom(geometric)
@@ -3767,6 +3791,7 @@ local function captureGameplayPauseFrame()
   renderer:drawCrawler(crawler, world.camera)
   renderer:drawGeometric(geometric, world.camera)
   renderer:drawStuffing(stuffing, world.camera)
+  renderer:drawElementalTwins(elementalTwins, world.camera)
   if stuffing and stuffing.projectiles then
     for _, projectile in ipairs(stuffing.projectiles) do
       renderer:drawStuffingProjectile(projectile, world.camera)
@@ -3801,7 +3826,8 @@ local function captureGameplayPauseFrame()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice)
+    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or elementalTwins
+      or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
     renderer:drawPickupNotification(pickupNotification, pickupNotificationElapsed, pickupNotificationDuration)
@@ -3847,6 +3873,7 @@ function drawGameplayScene(shakeX, shakeY)
   renderer:drawCrawler(crawler, world.camera)
   renderer:drawGeometric(geometric, world.camera)
   renderer:drawStuffing(stuffing, world.camera)
+  renderer:drawElementalTwins(elementalTwins, world.camera)
   if stuffing and stuffing.projectiles then
     for _, projectile in ipairs(stuffing.projectiles) do
       renderer:drawStuffingProjectile(projectile, world.camera)
@@ -4070,7 +4097,8 @@ View.drawFrame = function()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice)
+    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or elementalTwins
+      or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
     renderer:drawPickupNotification(
@@ -5075,6 +5103,8 @@ function updateBossDeathSequence(dt, boss)
         geometric = nil
       elseif stuffing == boss then
         stuffing = nil
+      elseif elementalTwins == boss then
+        elementalTwins = nil
       elseif View.sogface == boss then
         View.sogface = nil
       elseif View.big_broach == boss then
@@ -5102,7 +5132,8 @@ function areAllRoomEnemiesDefeated()
   end
 
   -- A boss variable stays set while it is alive and during its death sequence.
-  if crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice then
+  if crawler or lilSnake or geometric or stuffing or elementalTwins
+      or View.sogface or View.big_broach or View.malice then
     return false
   end
   return not babyWidow or not babyWidow.alive
@@ -5110,7 +5141,8 @@ end
 
 -- True while a boss is alive or still playing its death sequence.
 function bossBattleOngoing()
-  return (crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice) ~= nil
+  return (crawler or lilSnake or geometric or stuffing or elementalTwins
+    or View.sogface or View.big_broach or View.malice) ~= nil
 end
 
 local function attachGeometricFeedback(boss)
@@ -5125,6 +5157,7 @@ function spawnRoomEnemies(room)
   lilSnake = nil
   geometric = nil
   stuffing = nil
+  elementalTwins = nil
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
@@ -5165,6 +5198,11 @@ function spawnRoomEnemies(room)
       attachGeometricFeedback(geometric)
     elseif definition.type == 'stuffing' then
       stuffing = TheStuffing.new(world)
+    elseif definition.type == 'elemental_twins' then
+      elementalTwins = ElementalTwins.new(world)
+      elementalTwins.onScreenShake = function(strength)
+        triggerScreenShake(strength)
+      end
     elseif definition.type == 'sogface' then
       View.sogface = require('sogface').new(world)
       View.sogface.onScreenShake = function(strength)
@@ -6173,7 +6211,9 @@ function resumeGameAudio()
     end
 
     local bossEncounterActive = currentRoom and currentRoom.boss and not currentRoom.cleared
-    local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss and (crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice))
+    local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss
+      and (crawler or lilSnake or geometric or stuffing or elementalTwins
+        or View.sogface or View.big_broach or View.malice))
     if bossBattleActive or gameState == 'boss_intro' then
       if skyMusic then
         skyMusic:stop()
@@ -6203,7 +6243,8 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
     return
   end
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice
+  local activeBoss = crawler or lilSnake or geometric or stuffing or elementalTwins
+    or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
     if bossMusicPhase == 'active_start' then
@@ -6478,7 +6519,8 @@ function drawSpecialRoomContents()
     end
   end
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or View.sogface or View.big_broach or View.malice
+  local activeBoss = crawler or lilSnake or geometric or stuffing or elementalTwins
+    or View.sogface or View.big_broach or View.malice
   if activeBoss and activeBoss.deathSequence then
     local progress = 1 - activeBoss.deathSequence.timer / activeBoss.deathSequence.duration
     local radius = 18 + progress * 110

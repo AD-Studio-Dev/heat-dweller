@@ -174,7 +174,11 @@ function Player:getDamage()
 end
 
 function Player:getSpeed()
-  return self.speed + (self.bonusSpeed or 0)
+  local speed = self.speed + (self.bonusSpeed or 0)
+  if (self.frostSlowTimer or 0) > 0 then
+    speed = speed * 0.65
+  end
+  return speed
 end
 
 function Player:takeDamage(amount, damageClass, floorType)
@@ -276,6 +280,7 @@ function Player:update(dt, input, world)
   local previousWalkFacing = self.walkFacing
   local previousWalkSideways = self.walkSideways
   self.damageInvulnerabilityTimer = math.max(0, self.damageInvulnerabilityTimer - dt)
+  self.frostSlowTimer = math.max(0, (self.frostSlowTimer or 0) - dt)
   self.shootHeadTimer = math.max(0, self.shootHeadTimer - dt)
   self.shootBlinkTimer = math.max(0, self.shootBlinkTimer - dt)
   if self.isHurt then
