@@ -271,28 +271,30 @@ end
 
 local function blocksFloorHole(startX, startY, endX, endY, playerRadius, holes)
   for _, hole in ipairs(holes or {}) do
-    local radius = hole.radius + playerRadius
-    local moveX, moveY = endX - startX, endY - startY
-    local moveLengthSquared = moveX * moveX + moveY * moveY
-    local progress = 0
-    if moveLengthSquared > 0 then
-      progress = clamp(
-        ((hole.x - startX) * moveX + (hole.y - startY) * moveY) / moveLengthSquared,
-        0,
-        1
-      )
-    end
-    local closestX, closestY = startX + moveX * progress, startY + moveY * progress
-    local closestOffsetX, closestOffsetY = closestX - hole.x, closestY - hole.y
-    local startOffsetX, startOffsetY = startX - hole.x, startY - hole.y
-    local endOffsetX, endOffsetY = endX - hole.x, endY - hole.y
-    local closestDistanceSquared = closestOffsetX * closestOffsetX
-      + closestOffsetY * closestOffsetY
-    local startDistanceSquared = startOffsetX * startOffsetX + startOffsetY * startOffsetY
-    local endDistanceSquared = endOffsetX * endOffsetX + endOffsetY * endOffsetY
-    if closestDistanceSquared < radius * radius
-        and (startDistanceSquared >= radius * radius or endDistanceSquared < startDistanceSquared) then
-      return true
+    if not hole.teleport then
+      local radius = hole.radius + playerRadius
+      local moveX, moveY = endX - startX, endY - startY
+      local moveLengthSquared = moveX * moveX + moveY * moveY
+      local progress = 0
+      if moveLengthSquared > 0 then
+        progress = clamp(
+          ((hole.x - startX) * moveX + (hole.y - startY) * moveY) / moveLengthSquared,
+          0,
+          1
+        )
+      end
+      local closestX, closestY = startX + moveX * progress, startY + moveY * progress
+      local closestOffsetX, closestOffsetY = closestX - hole.x, closestY - hole.y
+      local startOffsetX, startOffsetY = startX - hole.x, startY - hole.y
+      local endOffsetX, endOffsetY = endX - hole.x, endY - hole.y
+      local closestDistanceSquared = closestOffsetX * closestOffsetX
+        + closestOffsetY * closestOffsetY
+      local startDistanceSquared = startOffsetX * startOffsetX + startOffsetY * startOffsetY
+      local endDistanceSquared = endOffsetX * endOffsetX + endOffsetY * endOffsetY
+      if closestDistanceSquared < radius * radius
+          and (startDistanceSquared >= radius * radius or endDistanceSquared < startDistanceSquared) then
+        return true
+      end
     end
   end
   return false

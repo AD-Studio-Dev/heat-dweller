@@ -758,9 +758,15 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
 
   local rooms = {}
   for id, cell in ipairs(cells) do
-    local isStart = id == 1
+    local isStart = id == 1 or (cell.x == 0 and cell.y == 0)
     -- Built first so enemy placement can avoid this room's walls and obstacles.
     local layout = makeLayout(random, floorType)
+    if isStart then
+      layout.walls = {}
+      layout.obstacles = {}
+      layout.floorHoles = {}
+      layout.decorations = {}
+    end
     local fights = not isStart and id ~= shopId and id ~= itemId and id ~= bossId
     local room = {
       id = id,
@@ -809,6 +815,16 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   bossRoom.bossType = bossPool[random(1, #bossPool)]
   limitBoxDensity(bossRoom.layout, floorType, BOSS_ROOM_MAX_BOX_TILES)
   bossRoom.roomType = 'boss'
+  bossRoom.layout.floorHoles = {}
+  local bossObstacleDecorations = {}
+  for _, obstacle in ipairs(bossRoom.layout.obstacles or {}) do
+    bossObstacleDecorations[obstacle] = true
+  end
+  for index = #(bossRoom.layout.decorations or {}), 1, -1 do
+    if not bossObstacleDecorations[bossRoom.layout.decorations[index]] then
+      table.remove(bossRoom.layout.decorations, index)
+    end
+  end
   local bossNames = {
     crawler = 'Crawler Nest',
     lilsnake = "Lil' Snake Den",

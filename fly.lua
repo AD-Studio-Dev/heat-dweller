@@ -80,6 +80,20 @@ function Fly:new(x, y)
   }, Fly)
 end
 
+function Fly:launch(directionX, directionY, speed)
+  local length = math.sqrt(directionX * directionX + directionY * directionY)
+  if length > 0 then
+    self.velocityX = directionX / length * (speed or 260)
+    self.velocityY = directionY / length * (speed or 260)
+  end
+  self.state = 'tracking'
+  self.animationName = 'idle'
+  self.animationFrame = 1
+  self.animationTimer = 0
+  self.spawnAlpha = 1
+  self.fadeTimer = 0
+end
+
 function Fly:updateAnimation(dt)
   local frames = Fly.frames[self.animationName]
   self.animationTimer = self.animationTimer + dt

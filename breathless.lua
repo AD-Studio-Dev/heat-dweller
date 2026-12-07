@@ -34,6 +34,15 @@ local SIDE_FPS = 12
 local WANDER_SPEED = 55
 local SPAWN_PAUSE = 0.4
 local MOVE_EPSILON = 0.01
+local HEAD_POP_DURATION = 0.24
+local COUGH_SFX_PATHS = {
+  'resources/sfx/breathless_cough.wav',
+  'resources/sfx/breathless_gurgle.wav',
+}
+local COUGH_PITCH = { breathless = 1.08, panicker = 1.0, puffer = 0.88 }
+local coughSfx
+local coughSfxAttempted = false
+local registerSfxSource
 
 local HEAD_DRIFT_SPEED = 45
 local HEAD_RADIUS = 22
@@ -62,6 +71,35 @@ Breathless.TIERS = TIERS
 
 local function tierOf(self)
   return TIERS[self.kind] or TIERS.breathless
+end
+
+function Breathless.setSfxRegistrar(registrar)
+  registerSfxSource = registrar
+end
+
+local function playCough(kind)
+  if not coughSfxAttempted then
+    if not (love and love.audio and love.filesystem) then
+      return
+    end
+    coughSfxAttempted = true
+    for _, path in ipairs(COUGH_SFX_PATHS) do
+      if love.filesystem.getInfo(path) then
+        local ok, source = pcall(love.audio.newSource, path, 'static')
+        if ok and source then
+          coughSfx = (registerSfxSource and registerSfxSource(source)) or source
+          break
+        end
+        print('Could not load ' .. path .. ': ' .. tostring(source))
+      end
+    end
+  end
+
+  if coughSfx then
+    coughSfx:stop()
+    coughSfx:setPitch((COUGH_PITCH[kind] or 1) + (math.random() * 0.08 - 0.04))
+    coughSfx:play()
+  end
 end
 
 -- Enemy sweat sprite for the head's tears; false once a load has failed.
@@ -161,6 +199,7 @@ function Breathless.new(config)
     vy = 0,
     animationTime = 0,
     headTime = 0,
+    headPopTimer = 0,
     spawnTimer = TIERS[kind].spawnInterval,
     pauseTimer = 0,
     decapitated = false,
@@ -304,6 +343,7 @@ function Breathless:update(dt, player, world)
   local spawned
   self.animationTime = self.animationTime + dt
   self.headTime = self.headTime + dt
+  self.headPopTimer = math.max(0, self.headPopTimer - dt)
   self.attackCooldown = math.max(0, self.attackCooldown - dt)
 
   if not self.decapitated and self.health < self.maxHealth * 0.5 then
@@ -330,9 +370,17 @@ function Breathless:update(dt, player, world)
       self.state = 'spawning'
       self.pauseTimer = SPAWN_PAUSE
       self.vx, self.vy = 0, 0
+      self.headPopTimer = HEAD_POP_DURATION
+      playCough(self.kind)
       -- Breathless spawns plain flies; Panicker and Puffer spawn Aggressive Flies.
       local FlyClass = require(tier.fly)
-      spawned = { FlyClass:new(self.x, self.y) }
+      local fly = FlyClass:new(self.x, self.y - HEAD_OFFSET_Y)
+      local launchX, launchY = player.x - fly.x, player.y - fly.y
+      local launchLength = math.sqrt(launchX * launchX + launchY * launchY)
+      if launchLength > 0 then
+        fly:launch(launchX / launchLength, launchY / launchLength, 260)
+      end
+      spawned = { fly }
     end
   elseif self.state == 'spawning' then
     self.vx, self.vy = 0, 0
@@ -415,9 +463,12 @@ function Breathless:draw(camera)
   if not self.decapitated then
     local headY = math.floor(self.y - HEAD_OFFSET_Y)
     local frame = headFrameIndex(isMoving(self), self.headTime)
+    local pop = self.headPopTimer > 0
+      and math.sin((1 - self.headPopTimer / HEAD_POP_DURATION) * math.pi) or 0
     love.graphics.draw(
       image, headQuads[frame], bodyX, math.floor(headY - camera.y),
-      0, scaleX, SPRITE_SCALE, CELL / 2, CELL / 2
+      0, scaleX * (1 - 0.08 * pop), SPRITE_SCALE * (1 + 0.16 * pop),
+      CELL / 2, CELL / 2
     )
   elseif self.head then
     -- Detached head: no offset, always crying/animated.

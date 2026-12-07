@@ -575,6 +575,18 @@ local function loadTileAssets()
       print('Obstacle art not found, using the placeholder: ' .. path)
     end
   end
+  local floorHolePath = 'resources/gfx/grid/floor_hole.png'
+  if love.filesystem.getInfo(floorHolePath) then
+    local ok, image = pcall(love.graphics.newImage, floorHolePath)
+    if ok and image then
+      image:setFilter('nearest', 'nearest')
+      View.obstacleImages.floorHole = image
+    else
+      print('Could not load ' .. floorHolePath .. ': ' .. tostring(image))
+    end
+  else
+    print('Obstacle art not found, using the placeholder: ' .. floorHolePath)
+  end
 
   tileOverlays = {}
   local files = love.filesystem.getDirectoryItems(TILE_OVERLAY_DIRECTORY)
@@ -601,7 +613,13 @@ end
 -- room looks the same every visit and after Continue (nothing goes in the save).
 local function generateRoomDecals(room)
   local decals = {}
-  if not room or room.shop or room.cultistDeal or #tileOverlays == 0 then
+  if not room or room.shop or room.cultistDeal then
+    return decals
+  end
+  local isStartRoom = room.roomType == 'start' or room.kind == 'start' or room.start
+    or (room.gridX == 0 and room.gridY == 0)
+  local isBossRoom = room.roomType == 'boss' or room.kind == 'boss' or room.boss
+  if isStartRoom or isBossRoom or #tileOverlays == 0 then
     return decals
   end
 
@@ -1726,6 +1744,7 @@ local function initializeAudio()
     end
     return registerSfxSource(source)
   end
+  Breathless.setSfxRegistrar(registerSfxSource)
   extraSfx.deathSound = loadOptionalSfx('resources/sfx/death_sound.wav')
   extraSfx.startRun = loadOptionalSfx('resources/sfx/run_start.wav')
   extraSfx.metalSweat = loadOptionalSfx('resources/sfx/metal_sweat.wav')
@@ -3175,8 +3194,10 @@ function love.update(dt)
   if crawler then
     foamTargets[#foamTargets + 1] = crawler
   end
-  if lilSnake then
-    foamTargets[#foamTargets + 1] = lilSnake
+  if lilSnake and lilSnake.alive then
+    for _, target in ipairs(lilSnake:getTargets()) do
+      foamTargets[#foamTargets + 1] = target
+    end
   end
   if geometric then
     for _, target in ipairs(geometric:getTargets()) do
@@ -3414,7 +3435,11 @@ local function getLivingRoomTargets()
     if enemy.alive then targets[#targets + 1] = enemy end
   end
   if crawler and crawler.alive then targets[#targets + 1] = crawler end
-  if lilSnake and lilSnake.alive then targets[#targets + 1] = lilSnake end
+  if lilSnake and lilSnake.alive then
+    for _, target in ipairs(lilSnake:getTargets()) do
+      targets[#targets + 1] = target
+    end
+  end
   if geometric then
     View.addPartTargets(targets, 'geometric', geometric:getTargets(), geometric:getTargets())
   end
@@ -4716,27 +4741,33 @@ function drawWorld()
     end
   end
 
-  if currentRoom then
-    renderer:drawBloodPools(currentRoom.bloodPools, { x = 0, y = 0 })
-  end
-
-  -- Controls painted on the floor of Floor 1's starting room only (like Isaac),
-  -- under everything drawn after this: decorations, pickups, enemies, the player.
-  if world.floorIndex == 1 and currentRoom and (currentRoom.start or roomIndex == 1) then
-    if View.controlsImage == nil then
-      View.controlsImage = false
-      if love.filesystem.getInfo('resources/gfx/grid/controls.png') then
-        View.controlsImage = love.graphics.newImage('resources/gfx/grid/controls.png')
-        View.controlsImage:setFilter('nearest', 'nearest')
+  local isStartRoom = currentRoom and (currentRoom.kind == 'start'
+    or currentRoom.roomType == 'start' or currentRoom.start
+    or (currentRoom.gridX == 0 and currentRoom.gridY == 0) or roomIndex == 1)
+  if world.floorIndex == 1 and floorType == 'basement' and isStartRoom then
+    if not View.controls2ImageAttempted then
+      View.controls2ImageAttempted = true
+      local imagePath = 'resources/gfx/grid/controls2.png'
+      if love.filesystem.getInfo(imagePath) then
+        local ok, image = pcall(love.graphics.newImage, imagePath)
+        if ok and image then
+          image:setFilter('nearest', 'nearest')
+          View.controls2Image = image
+        else
+          print('Could not load ' .. imagePath .. ': ' .. tostring(image))
+        end
       end
     end
-    if View.controlsImage then
-      local controlsWidth, controlsHeight = View.controlsImage:getDimensions()
+    local image = View.controls2Image
+    if image then
       love.graphics.setColor(1, 1, 1, 1)
-      love.graphics.draw(View.controlsImage,
-        math.floor((world.width - controlsWidth) / 2),
-        math.floor((world.height - controlsHeight) / 2))
+      love.graphics.draw(image, world.width / 2, world.height / 2,
+        0, 1, 1, image:getWidth() / 2, image:getHeight() / 2)
     end
+  end
+
+  if currentRoom then
+    renderer:drawBloodPools(currentRoom.bloodPools, { x = 0, y = 0 })
   end
 
   if currentRoom then
@@ -4841,13 +4872,29 @@ function drawWorld()
     end
 
     for _, hole in ipairs(currentRoom.layout.floorHoles or {}) do
-      love.graphics.setColor(0.035, 0.025, 0.02, 1)
-      love.graphics.ellipse('fill', hole.x, hole.y + 5, hole.radius + 5, hole.radius * 0.72)
-      love.graphics.setColor(0.25, 0.2, 0.16, 1)
-      love.graphics.ellipse('line', hole.x, hole.y + 5, hole.radius + 5, hole.radius * 0.72)
-      love.graphics.setColor(0.08, 0.06, 0.045, 1)
-      love.graphics.ellipse('fill', hole.x, hole.y, hole.radius, hole.radius * 0.68)
+      local floorHoleImage = View.obstacleImages and View.obstacleImages.floorHole
+      if floorHoleImage then
+        love.graphics.setColor(1, 1, 1, 1)
+        love.graphics.draw(floorHoleImage, hole.x, hole.y, 0, 2, 2, 16, 8)
+      else
+        love.graphics.setColor(0.035, 0.025, 0.02, 1)
+        love.graphics.ellipse('fill', hole.x, hole.y + 5, hole.radius + 5, hole.radius * 0.72)
+        love.graphics.setColor(0.25, 0.2, 0.16, 1)
+        love.graphics.ellipse('line', hole.x, hole.y + 5, hole.radius + 5, hole.radius * 0.72)
+        love.graphics.setColor(0.08, 0.06, 0.045, 1)
+        love.graphics.ellipse('fill', hole.x, hole.y, hole.radius, hole.radius * 0.68)
+      end
+      if hole.teleport then
+        local pulse = (math.sin(animationTime * 3.8 + hole.x * 0.02) + 1) * 0.5
+        love.graphics.setColor(0.7 + pulse * 0.25, 0.08,
+          0.55 + (1 - pulse) * 0.4, 0.55 + pulse * 0.2)
+        love.graphics.setLineWidth(3)
+        love.graphics.ellipse('line', hole.x, hole.y,
+          hole.radius + 3, hole.radius * 0.68 + 3)
+        love.graphics.setLineWidth(1)
+      end
     end
+    love.graphics.setColor(1, 1, 1, 1)
     love.graphics.setColor(isShop and 0.32 or isCultistDeal and 0.25 or 0.18, isShop and 0.2 or isCultistDeal and 0.08 or 0.17, isShop and 0.08 or isCultistDeal and 0.24 or 0.17, 1)
     local boxImage = View.obstacleImages and View.obstacleImages.box
     for _, wall in ipairs(currentRoom.layout.walls) do

@@ -3,7 +3,12 @@ local Viper = {}
 Viper.__index = Viper
 local Wet = require('wet')
 local PixelGrid = require('pixelgrid')
-local TRAIL_COIL_RADIUS = 160
+local TRAIL_COIL_RADIUS = 210
+local HEAD_RADIUS = 32
+local PATH_TILE_SIZE = 64
+local PATH_BODY_RADIUS = 64
+local PATH_BODY_COST = 18
+local CARDINAL_DIRECTIONS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
 
 Viper.frameData = {
   headRight = { x = 0, y = 0, w = 48, h = 48, duration = 0.1 },
@@ -139,13 +144,16 @@ end
 
 local function createCoiledTrail(x, y, world, sampleSpacing, segmentSpacing, segments)
   local boundary = 48
+  local radialStep = segmentSpacing / (2 * math.pi)
+  local angle = 0
   local radius = TRAIL_COIL_RADIUS
   local trail = { { x = x, y = y, lengthToNext = 0 } }
   local sampleCount = (segments + 1) * math.ceil(segmentSpacing / sampleSpacing) + 2
   for index = 1, sampleCount do
-    local angle = index * sampleSpacing / radius
+    angle = angle + sampleSpacing / math.sqrt(radius * radius + radialStep * radialStep)
+    radius = math.max(segmentSpacing, TRAIL_COIL_RADIUS - radialStep * angle)
     local nextX = math.max(boundary, math.min(world.width - boundary,
-      x + radius * (math.cos(angle) - 1)))
+      x + radius * math.cos(angle) - TRAIL_COIL_RADIUS))
     local nextY = math.max(boundary, math.min(world.height - boundary,
       y + radius * math.sin(angle)))
     local previous = trail[#trail]
@@ -160,7 +168,7 @@ function Viper.new(world)
 
   local x = world.width / 2
   local y = world.height / 2
-  local segmentSpacing = 64
+  local segmentSpacing = 52
   local trailSampleSpacing = 8
   local segments = 12
   local trail = createCoiledTrail(x, y, world, trailSampleSpacing, segmentSpacing, segments)
@@ -195,6 +203,7 @@ function Viper.new(world)
     spawnPositioned = false,
     projectiles = {},
     popEffects = {},
+    teleportLock = nil,
   }, Viper)
 end
 
@@ -235,6 +244,29 @@ function Viper:getSegmentPosition(index)
   return self:getTrailPosition(self.segmentSpacing * index)
 end
 
+function Viper:getTargets()
+  local targets = { self }
+  if not self.alive then
+    return targets
+  end
+  for index = 1, self.activeSegments do
+    local segment = self:getSegmentPosition(index)
+    targets[#targets + 1] = {
+      x = segment.x,
+      y = segment.y,
+      width = 56,
+      height = 56,
+      radius = 28,
+      alive = self.alive,
+      pierceKey = self,
+      takeDamage = function(_, amount)
+        return self:takeDamage(amount)
+      end,
+    }
+  end
+  return targets
+end
+
 function Viper:recordHeadMovement(distance)
   if distance <= 0 then
     return
@@ -257,32 +289,246 @@ function Viper:recordHeadMovement(distance)
   self.trailDistance = 0
 end
 
-local function getCardinalDirection(offsetX, offsetY)
-  if math.abs(offsetX) >= math.abs(offsetY) then
-    return offsetX < 0 and -1 or 1, 0
-  end
-  return 0, offsetY < 0 and -1 or 1
-end
-
-function Viper:chooseLocomotionDirection(player)
-  local offsetX, offsetY = player.x - self.x, player.y - self.y
-  local directionX, directionY = self.locomotionDirectionX, self.locomotionDirectionY
-  if offsetX ~= 0 or offsetY ~= 0 then
-    local targetX, targetY = getCardinalDirection(offsetX, offsetY)
-    if math.random() < 0.65 then
-      directionX, directionY = targetX, targetY
-    else
-      local alternatives
-      if directionX ~= 0 then
-        alternatives = { { directionX, 0 }, { 0, -1 }, { 0, 1 } }
-      else
-        alternatives = { { 0, directionY }, { -1, 0 }, { 1, 0 } }
-      end
-      local choice = alternatives[math.random(1, #alternatives)]
-      directionX, directionY = choice[1], choice[2]
+local function collidesWithWorld(x, y, radius, world, viperHoles)
+  for _, obstacle in ipairs(world.solidObstacles or {}) do
+    local closestX = math.max(obstacle.x, math.min(x, obstacle.x + obstacle.width))
+    local closestY = math.max(obstacle.y, math.min(y, obstacle.y + obstacle.height))
+    local offsetX, offsetY = x - closestX, y - closestY
+    if offsetX * offsetX + offsetY * offsetY <= radius * radius then
+      return true
     end
   end
 
+  local function overlapsHole(hole)
+    if hole.teleport == true or hole.solid == false then
+      return false
+    end
+    local minimumDistance = radius + (hole.radius or 0)
+    local offsetX, offsetY = x - hole.x, y - hole.y
+    return offsetX * offsetX + offsetY * offsetY <= minimumDistance * minimumDistance
+  end
+
+  for _, hole in ipairs(world.floorHoles or {}) do
+    if overlapsHole(hole) then
+      return true
+    end
+  end
+  if viperHoles ~= world.floorHoles then
+    for _, hole in ipairs(viperHoles or {}) do
+      if overlapsHole(hole) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function findPathDirection(self, player, blockedDirectionX, blockedDirectionY, allowReverse)
+  local world = self.world
+  local columns = math.floor(world.width / PATH_TILE_SIZE)
+  local rows = math.floor(world.height / PATH_TILE_SIZE)
+  if columns < 1 or rows < 1 then
+    return nil, nil
+  end
+
+  local function keyFor(column, row)
+    return (row - 1) * columns + column
+  end
+  local function coordinatesFor(key)
+    local row = math.floor((key - 1) / columns) + 1
+    return (key - 1) % columns + 1, row
+  end
+  local function toCell(value, count)
+    return math.max(1, math.min(count, math.floor(value / PATH_TILE_SIZE) + 1))
+  end
+
+  local blocked, bodyCosts = {}, {}
+  local boundary = math.max(self.width, self.height) / 2
+  for row = 1, rows do
+    for column = 1, columns do
+      local x = (column - 0.5) * PATH_TILE_SIZE
+      local y = (row - 0.5) * PATH_TILE_SIZE
+      local key = keyFor(column, row)
+      if x < boundary or x > world.width - boundary
+          or y < boundary or y > world.height - boundary
+          or collidesWithWorld(x, y, HEAD_RADIUS, world, self.holes) then
+        blocked[key] = true
+      end
+    end
+  end
+
+  for segmentIndex = 2, self.activeSegments do
+    local segment = self:getSegmentPosition(segmentIndex)
+    for row = 1, rows do
+      for column = 1, columns do
+        local x = (column - 0.5) * PATH_TILE_SIZE
+        local y = (row - 0.5) * PATH_TILE_SIZE
+        local offsetX, offsetY = x - segment.x, y - segment.y
+        if offsetX * offsetX + offsetY * offsetY <= PATH_BODY_RADIUS * PATH_BODY_RADIUS then
+          local key = keyFor(column, row)
+          bodyCosts[key] = (bodyCosts[key] or 0) + PATH_BODY_COST
+        end
+      end
+    end
+  end
+
+  local playerX, playerY = player and player.x or self.x, player and player.y or self.y
+  local startColumn, startRow = toCell(self.x, columns), toCell(self.y, rows)
+  local goalColumn, goalRow = toCell(playerX, columns), toCell(playerY, rows)
+  local startKey = keyFor(startColumn, startRow)
+  local goalKey = keyFor(goalColumn, goalRow)
+  blocked[startKey] = nil
+
+  if blocked[goalKey] then
+    local nearestKey, nearestDistance
+    for row = 1, rows do
+      for column = 1, columns do
+        local key = keyFor(column, row)
+        if not blocked[key] then
+          local distance = math.abs(column - goalColumn) + math.abs(row - goalRow)
+          if not nearestDistance or distance < nearestDistance then
+            nearestKey, nearestDistance = key, distance
+          end
+        end
+      end
+    end
+    goalKey = nearestKey
+    if not goalKey then
+      return nil, nil
+    end
+    goalColumn, goalRow = coordinatesFor(goalKey)
+  end
+  if startKey == goalKey then
+    return nil, nil
+  end
+
+  local previousX = self.locomotionDirectionX or 0
+  local previousY = self.locomotionDirectionY or 0
+  local open = { startKey }
+  local openSet = { [startKey] = true }
+  local closed, cameFrom = {}, {}
+  local gScore = { [startKey] = 0 }
+
+  while #open > 0 do
+    local bestIndex, bestCost = 1, math.huge
+    for index, key in ipairs(open) do
+      local column, row = coordinatesFor(key)
+      local heuristic = math.abs(column - goalColumn) + math.abs(row - goalRow)
+      local cost = gScore[key] + heuristic
+      if cost < bestCost then
+        bestIndex, bestCost = index, cost
+      end
+    end
+
+    local currentKey = table.remove(open, bestIndex)
+    openSet[currentKey] = nil
+    if currentKey == goalKey then
+      local firstStep = currentKey
+      while cameFrom[firstStep] and cameFrom[firstStep] ~= startKey do
+        firstStep = cameFrom[firstStep]
+      end
+      local column, row = coordinatesFor(firstStep)
+      return column - startColumn, row - startRow
+    end
+    closed[currentKey] = true
+
+    local currentColumn, currentRow = coordinatesFor(currentKey)
+    for _, direction in ipairs(CARDINAL_DIRECTIONS) do
+      local directionX, directionY = direction[1], direction[2]
+      local nextColumn, nextRow = currentColumn + directionX, currentRow + directionY
+      local nextKey = keyFor(nextColumn, nextRow)
+      local isFirstStep = currentKey == startKey
+      local blockedFirstStep = isFirstStep and directionX == blockedDirectionX
+        and directionY == blockedDirectionY
+      local isReverse = isFirstStep and directionX == -previousX and directionY == -previousY
+      if nextColumn >= 1 and nextColumn <= columns and nextRow >= 1 and nextRow <= rows
+          and not blocked[nextKey] and not closed[nextKey]
+          and not blockedFirstStep and (allowReverse or not isReverse) then
+        local tentativeScore = gScore[currentKey] + 1 + (bodyCosts[nextKey] or 0)
+        if tentativeScore < (gScore[nextKey] or math.huge) then
+          cameFrom[nextKey] = currentKey
+          gScore[nextKey] = tentativeScore
+          if not openSet[nextKey] then
+            open[#open + 1] = nextKey
+            openSet[nextKey] = true
+          end
+        end
+      end
+    end
+  end
+  return nil, nil
+end
+
+function Viper:chooseLocomotionDirection(player, blockedDirectionX, blockedDirectionY)
+  local directionX, directionY = findPathDirection(
+    self, player, blockedDirectionX, blockedDirectionY, false)
+  if not directionX then
+    directionX, directionY = findPathDirection(
+      self, player, blockedDirectionX, blockedDirectionY, true)
+  end
+
+  local function fallback(allowReverse)
+    local previousX = self.locomotionDirectionX or 0
+    local previousY = self.locomotionDirectionY or 0
+    local targetX, targetY = player and player.x or self.x, player and player.y or self.y
+    local lookaheadDistance = 96
+    local boundary = math.max(self.width, self.height) / 2
+    local bestX, bestY, bestScore = nil, nil, math.huge
+
+    for _, direction in ipairs(CARDINAL_DIRECTIONS) do
+      local candidateX, candidateY = direction[1], direction[2]
+      local isReverse = candidateX == -previousX and candidateY == -previousY
+      if not (candidateX == blockedDirectionX and candidateY == blockedDirectionY)
+          and (allowReverse or not isReverse) then
+        local lookaheadX = self.x + candidateX * lookaheadDistance
+        local lookaheadY = self.y + candidateY * lookaheadDistance
+        local hitsWall = lookaheadX < boundary or lookaheadX > self.world.width - boundary
+          or lookaheadY < boundary or lookaheadY > self.world.height - boundary
+        local hitsObstacle = false
+        for distance = 8, lookaheadDistance, 8 do
+          if collidesWithWorld(self.x + candidateX * distance,
+              self.y + candidateY * distance, HEAD_RADIUS, self.world, self.holes) then
+            hitsObstacle = true
+            break
+          end
+        end
+
+        local closestBodyDistance = math.huge
+        for index = 2, self.activeSegments do
+          local segment = self:getSegmentPosition(index)
+          local along = math.max(0, math.min(lookaheadDistance,
+            (segment.x - self.x) * candidateX + (segment.y - self.y) * candidateY))
+          local offsetX = segment.x - (self.x + candidateX * along)
+          local offsetY = segment.y - (self.y + candidateY * along)
+          closestBodyDistance = math.min(closestBodyDistance,
+            math.sqrt(offsetX * offsetX + offsetY * offsetY))
+        end
+
+        local bodyPenalty = closestBodyDistance < PATH_BODY_RADIUS
+          and (10000 + (PATH_BODY_RADIUS - closestBodyDistance) * 100) or 0
+        local obstaclePenalty = (hitsWall or hitsObstacle) and 1000000 or 0
+        local distanceToPlayer = math.abs(targetX - lookaheadX) + math.abs(targetY - lookaheadY)
+        local directionBonus = not hitsWall and not hitsObstacle
+          and closestBodyDistance >= PATH_BODY_RADIUS
+          and candidateX == previousX and candidateY == previousY and -8 or 0
+        local score = obstaclePenalty + bodyPenalty + distanceToPlayer + directionBonus
+          + math.random() * 0.01
+        if score < bestScore then
+          bestX, bestY, bestScore = candidateX, candidateY, score
+        end
+      end
+    end
+    return bestX, bestY
+  end
+
+  if not directionX then
+    directionX, directionY = fallback(false)
+  end
+  if not directionX then
+    directionX, directionY = fallback(true)
+  end
+  directionX = directionX or self.locomotionDirectionX or 1
+  directionY = directionY or self.locomotionDirectionY or 0
   self.locomotionDirectionX, self.locomotionDirectionY = directionX, directionY
   self.locomotionTurnTimer = 0.45 + math.random() * 0.65
   return directionX, directionY
@@ -309,6 +555,7 @@ function Viper:spawnFloorHole(player)
     y = self.y,
     radius = radius,
     lifetime = 20,
+    teleport = true,
   }
 end
 
@@ -366,8 +613,21 @@ function Viper:updateFloorHoles(dt)
   for index = #self.holes, 1, -1 do
     local hole = self.holes[index]
     hole.lifetime = (hole.lifetime or 20) - dt
+    hole.cooldown = math.max(0, (hole.cooldown or 0) - dt)
     if hole.lifetime <= 0 then
       table.remove(self.holes, index)
+    end
+  end
+  if self.teleportLock then
+    local lockStillActive = false
+    for _, hole in ipairs(self.holes) do
+      if hole == self.teleportLock then
+        lockStillActive = true
+        break
+      end
+    end
+    if not lockStillActive then
+      self.teleportLock = nil
     end
   end
 end
@@ -382,6 +642,137 @@ local function overlapsSolid(x, y, radius, solids)
     end
   end
   return false
+end
+
+local function moveHeadSafely(self, directionX, directionY, distance, world)
+  local moved = 0
+  local stepSize = 8
+  while moved < distance do
+    local step = math.min(stepSize, distance - moved)
+    local nextX = self.x + directionX * step
+    local nextY = self.y + directionY * step
+    if collidesWithWorld(nextX, nextY, HEAD_RADIUS, world, self.holes) then
+      return moved, true
+    end
+    self.x, self.y = nextX, nextY
+    moved = moved + step
+  end
+  return moved, false
+end
+
+local function isSafeTeleportPosition(x, y, player, world, holes)
+  local edge = world.wall or 0
+  local playerRadius = math.max(player.width or 32, player.height or 32) / 2
+  if x < edge + playerRadius or x > world.width - edge - playerRadius
+      or y < edge + playerRadius or y > world.height - edge - playerRadius
+      or overlapsSolid(x, y, playerRadius, world.solidObstacles) then
+    return false
+  end
+  for _, hole in ipairs(holes) do
+    local minDistance = (hole.radius or 0) + playerRadius
+    local offsetX, offsetY = x - hole.x, y - hole.y
+    if offsetX * offsetX + offsetY * offsetY < minDistance * minDistance then
+      return false
+    end
+  end
+  return true
+end
+
+local function findSafeTeleportPosition(source, player, world, holes)
+  for direction = 0, 15 do
+    local angle = direction * math.pi / 8
+    local x = source.x + math.cos(angle) * 192
+    local y = source.y + math.sin(angle) * 192
+    if isSafeTeleportPosition(x, y, player, world, holes) then
+      return x, y
+    end
+  end
+
+  local edge = world.wall or 0
+  local playerRadius = math.max(player.width or 32, player.height or 32) / 2
+  local minX, maxX = edge + playerRadius, world.width - edge - playerRadius
+  local minY, maxY = edge + playerRadius, world.height - edge - playerRadius
+  for y = minY, maxY, 32 do
+    for x = minX, maxX, 32 do
+      local offsetX, offsetY = x - source.x, y - source.y
+      if offsetX * offsetX + offsetY * offsetY >= 160 * 160
+          and isSafeTeleportPosition(x, y, player, world, holes) then
+        return x, y
+      end
+    end
+  end
+  return nil, nil
+end
+
+local function addTeleportPuff(self, x, y)
+  self.popEffects[#self.popEffects + 1] = {
+    x = x,
+    y = y,
+    life = 0.24,
+    maxLife = 0.24,
+    kind = 'teleport',
+  }
+end
+
+function Viper:teleportFromHole(player, source, world)
+  local destination
+  for _, hole in ipairs(self.holes) do
+    if hole ~= source and hole.teleport and (hole.lifetime or 0) > 0 then
+      destination = hole
+      break
+    end
+  end
+
+  local destinationX, destinationY
+  if destination then
+    destinationX, destinationY = destination.x, destination.y
+  else
+    destinationX, destinationY = findSafeTeleportPosition(source, player, world, self.holes)
+    if not destinationX then
+      source.cooldown = 0.8
+      return false
+    end
+  end
+
+  addTeleportPuff(self, source.x, source.y)
+  source.cooldown = 0.8
+  if destination then
+    destination.cooldown = 0.8
+    self.teleportLock = destination
+  end
+  player.x, player.y = destinationX, destinationY
+  player.velocityX, player.velocityY = 0, 0
+  addTeleportPuff(self, destinationX, destinationY)
+  return true
+end
+
+function Viper:updateTeleportPitfalls(player, world)
+  if not player then
+    return
+  end
+
+  if self.teleportLock then
+    local lock = self.teleportLock
+    local offsetX, offsetY = player.x - lock.x, player.y - lock.y
+    local lockRadius = (lock.radius or 30) * 0.75
+    if offsetX * offsetX + offsetY * offsetY > lockRadius * lockRadius then
+      self.teleportLock = nil
+    end
+  end
+
+  for _, hole in ipairs(self.holes) do
+    if hole.teleport and hole ~= self.teleportLock and (hole.cooldown or 0) <= 0 then
+      local offsetX, offsetY = player.x - hole.x, player.y - hole.y
+      local triggerRadius = (hole.radius or 30) * 0.75
+      if offsetX * offsetX + offsetY * offsetY <= triggerRadius * triggerRadius then
+        if (player.damageInvulnerabilityTimer or 0) <= 0 then
+          player:takeDamage(10)
+        end
+        self:teleportFromHole(player, hole, world)
+        return
+      end
+    end
+  end
 end
 
 function Viper:updateProjectiles(dt, player, world)
@@ -440,6 +831,7 @@ end
 
 function Viper:update(dt, player, world)
   world = world or self.world
+  self.world = world
   if not self.spawnPositioned then
     local offsetX, offsetY = player.x - self.x, player.y - self.y
     if offsetX * offsetX + offsetY * offsetY < 280 * 280 then
@@ -484,13 +876,37 @@ function Viper:update(dt, player, world)
     self.facing = directionY < 0 and 'up' or 'down'
   end
 
-  local oldX, oldY = self.x, self.y
   local movement = self.speed * speedScale * dt
   local boundary = math.max(self.width, self.height) / 2
-  self.x = math.max(boundary, math.min(world.width - boundary, self.x + directionX * movement))
-  self.y = math.max(boundary, math.min(world.height - boundary, self.y + directionY * movement))
-  local distanceMoved = math.abs(self.x - oldX) + math.abs(self.y - oldY)
+  local targetX = self.x + directionX * movement
+  local targetY = self.y + directionY * movement
+  local hitBoundary = directionX < 0 and targetX <= boundary
+    or directionX > 0 and targetX >= world.width - boundary
+    or directionY < 0 and targetY <= boundary
+    or directionY > 0 and targetY >= world.height - boundary
+  targetX = math.max(boundary, math.min(world.width - boundary, targetX))
+  targetY = math.max(boundary, math.min(world.height - boundary, targetY))
+  local requestedDistance = math.abs(targetX - self.x) + math.abs(targetY - self.y)
+  local distanceMoved, hitObstacle = moveHeadSafely(
+    self, directionX, directionY, requestedDistance, world)
   self:recordHeadMovement(distanceMoved)
+  if hitObstacle then
+    self:chooseLocomotionDirection(player, directionX, directionY)
+    directionX, directionY = self.locomotionDirectionX, self.locomotionDirectionY
+    if directionX ~= 0 then
+      self.facing = directionX < 0 and 'left' or 'right'
+    else
+      self.facing = directionY < 0 and 'up' or 'down'
+    end
+  elseif hitBoundary then
+    self:chooseLocomotionDirection(player)
+    directionX, directionY = self.locomotionDirectionX, self.locomotionDirectionY
+    if directionX ~= 0 then
+      self.facing = directionX < 0 and 'left' or 'right'
+    else
+      self.facing = directionY < 0 and 'up' or 'down'
+    end
+  end
 
   if distanceMoved > 0 then
     self.holeSpawnTimer = self.holeSpawnTimer + dt
@@ -501,6 +917,7 @@ function Viper:update(dt, player, world)
     self.holeSpawnTimer = self.holeSpawnTimer - 2
     self:spawnFloorHole(player)
   end
+  self:updateTeleportPitfalls(player, world)
 end
 
 -- Returns 'head', 'body' or nil depending on what part of the snake overlaps
@@ -542,8 +959,9 @@ function Viper:draw(camera)
   else
     frameName = 'headRight'
   end
-  local headScaleX = self.facing == 'left' and -2 or 2
-  local headScaleY = self.facing == 'down' and -2 or 2
+  local breath = math.sin(self.animationTime * 3.8)
+  local headScaleX = (self.facing == 'left' and -1 or 1) * (2 - 0.05 * breath)
+  local headScaleY = (self.facing == 'down' and -1 or 1) * (2 + 0.08 * breath)
   love.graphics.setColor(1, 1, 1, 1)
   local Renderer = require('renderer')
   local previousShader
@@ -586,7 +1004,7 @@ function Viper:draw(camera)
     )
   end
 
-  love.graphics.draw(
+  draw(
     Viper.image,
     Viper.frames[frameName].quad,
     math.floor(self.x - camera.x + shakeX),
@@ -597,6 +1015,17 @@ function Viper:draw(camera)
     24,
     24
   )
+
+  for _, effect in ipairs(self.popEffects) do
+    if effect.kind == 'teleport' then
+      local progress = 1 - effect.life / effect.maxLife
+      love.graphics.setColor(0.94, 0.88, 1, 1 - progress)
+      love.graphics.setLineWidth(3)
+      love.graphics.circle('line', effect.x - camera.x, effect.y - camera.y,
+        8 + progress * 24)
+      love.graphics.setLineWidth(1)
+    end
+  end
 
   if self.hitFlashTimer > 0 then
     Renderer.endRedFlash(previousShader)
