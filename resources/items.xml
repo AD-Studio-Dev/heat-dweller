@@ -14,7 +14,7 @@
 <item 
     id="1"
     name="Burnt Chilli"
-    description="Smells like dad"
+    description="DMG up + HP up"
     type="Passive"
     quality="4"
     itempool="shop,secret,event"
@@ -91,7 +91,7 @@
 <item 
     id="6"
     name="Mr. Patches"
-    description="He keeps you company..."
+    description="Stitched protector + Luck up"
     type="Passive"
     quality="2"
     itempool="cultistdeal"
@@ -121,7 +121,7 @@
 <item 
     id="8"
     name="Cyborg"
-    description="Half man, half machine"
+    description="Heavy piercing shots"
     type="Passive"
     quality="3"
     itempool="shop,secret,event,floor_reward"
@@ -136,7 +136,7 @@
 <item 
     id="9"
     name="Playdough Shield"
-    description="Right back at ya'"
+    description="Reflects projectiles"
     type="Passive"
     quality="3"
     itempool="secret,event,floor_reward,shop"
@@ -150,7 +150,7 @@
 <item 
     id="10"
     name="Burnt Compass"
-    description="The path is lit"
+    description="Reveals secret rooms"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -193,7 +193,7 @@
 <item 
     id="13"
     name="Charger"
-    description="Shock therapy"
+    description="High voltage, high cost"
     type="Active"
     quality="2"
     itempool="secret,event"
@@ -208,7 +208,7 @@
 <item 
     id="14"
     name="Duality"
-    description="What's this do?"
+    description="One-time fate reroll"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -223,7 +223,7 @@
 <item 
     id="15"
     name="Garlic"
-    description="Bad breath"
+    description="Harmful aura"
     type="Passive"
     quality="2"
     itempool="secret,event"
@@ -236,7 +236,7 @@
 <item 
     id="16"
     name="Snowman"
-    description="Why is this here?"
+    description="Revenge turret"
     type="Active"
     quality="1"
     itempool="secret,event"
@@ -251,7 +251,7 @@
 <item 
     id="17"
     name="Utensils"
-    description="Time to eat"
+    description="Kills drop hearts"
     type="Passive"
     quality="3"
     itempool="secret,event,floor_reward,shop"
@@ -265,7 +265,7 @@
 <item 
     id="18"
     name="Kitchen Knife"
-    description="Stabby"
+    description="Bleeding blades"
     type="Passive"
     quality="3"
     itempool="secret,event,floor_reward,shop"
@@ -292,7 +292,7 @@
 <item 
     id="20"
     name="Scythe"
-    description="Swing swing!"
+    description="Piercing harvest"
     type="Passive"
     quality="2"
     itempool="cultistdeal"
@@ -306,7 +306,7 @@
 <item 
     id="21"
     name="Bread"
-    description="Hopefully not stale"
+    description="Fifty-fifty nutrition"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -337,7 +337,7 @@
 <item 
     id="23"
     name="Fire Extinguisher"
-    description="Powerful foam laser"
+    description="Pressurized foam blast"
     type="Passive"
     quality="4"
     itempool="secret,event,shop"
@@ -353,7 +353,7 @@
 <item 
     id="24"
     name="Mallet"
-    description="Smash... ouch"
+    description="Reckless room shockwave"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -368,7 +368,7 @@
 <item 
     id="25"
     name="Monocle"
-    description="Mm... fancy"
+    description="Deflects incoming hits"
     type="Passive"
     quality="1"
     itempool="secret,event"
@@ -381,7 +381,7 @@
 <item 
     id="26"
     name="Lollipop"
-    description="Round and round"
+    description="Spinning attack"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -410,7 +410,7 @@
 <item 
     id="28"
     name="Can of Beans"
-    description="Magical fruit"
+    description="Poisonous farts"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -423,7 +423,7 @@
 <item 
     id="29"
     name="Remote"
-    description="Whack n' Zap"
+    description="Close-range shock swing"
     type="Passive"
     quality="3"
     itempool="event"
@@ -495,7 +495,7 @@
 <item 
     id="34"
     name="Face Cream"
-    description="Glow up"
+    description="Slow regeneration"
     type="Passive"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -508,7 +508,7 @@
 <item 
     id="35"
     name="Hand Mirror"
-    description="Mirror, mirror"
+    description="Double reflection"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -541,7 +541,7 @@
 <item 
     id="37"
     name="Spoiled Ice Cream"
-    description="Left in the freezer"
+    description="Swarm of friendly flies"
     type="Active"
     quality="2"
     itempool="secret,event,floor_reward"
@@ -556,7 +556,7 @@
 <item 
     id="38"
     name="Mom&apos;s Oven Mitts"
-    description="Too hot to handle"
+    description="Rerolls room items"
     type="Active"
     quality="4"
     itempool="treasure,shop,secret"
@@ -572,7 +572,7 @@
 <item 
     id="39"
     name="Mr. Buh"
-    description="He&apos;s got your back!"
+    description="Floating shield"
     type="Passive"
     quality="2"
     itempool="shop,secret,event,floor_reward"
@@ -586,7 +586,7 @@
 <item 
     id="40"
     name="Unlit Candle"
-    description="Ignite the dark..."
+    description="Homing shots + Flame up"
     type="Passive"
     quality="3"
     itempool="cultistdeal"

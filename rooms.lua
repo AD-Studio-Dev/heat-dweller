@@ -826,7 +826,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     end
   end
   local bossNames = {
-    crawler = 'Crawler Nest',
+    crawler = 'Clump Nest',
     lilsnake = "Lil' Snake Den",
     geometric = 'Geometric Core',
     elemental_twins = 'Elemental Twins',

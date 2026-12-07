@@ -5,6 +5,7 @@
 -- `malice.projectiles`, which Mr. Buh already knows how to block.
 ---@diagnostic disable: undefined-global
 local Attic = {}
+local PixelGrid = require('pixelgrid')
 
 local function raw(path)
   if not love.filesystem.getInfo(path) then
@@ -22,6 +23,8 @@ end
 
 local SHEETS = {
   malice = { path = 'resources/gfx/bosses/malice.png', width = 96, height = 128, frames = 3 },
+  malice_head = { path = 'resources/gfx/bosses/malice_head.png',
+    width = 96, height = 96, frames = 1 },
   malice_minion_small = { path = 'resources/gfx/monsters/malice_minion_small.png',
     width = 32, height = 24, frames = 10 },
   malice_minion_medium = { path = 'resources/gfx/monsters/malice_minion_medium.png',
@@ -488,6 +491,11 @@ local SECOND_VOLLEY_DELAY = 0.3
 local BURST_COUNT, BURST_SPEED = 14, 220
 local SUMMON_CHANCE, MINION_LIMIT = 0.4, 5
 local SUMMON_MIN_DISTANCE = 190 -- from the player
+local MALICE_ARMOR_DECAY = 55
+local MALICE_PHASE_TWO_THRESHOLD = MALICE_HEALTH * 0.5
+local MALICE_PHASE_TRANSITION_TIME = 0.85
+local MALICE_CHARGE_SPEED = 640
+local MALICE_CHARGE_PAUSE = 0.28
 
 local Malice = {}
 Malice.__index = Malice
@@ -503,13 +511,32 @@ function Malice.new(world)
     ignoresObstacles = true, -- she floats
     state = 'drift', stateTimer = MALICE_FIRST_DRIFT, attack = 'spread',
     animationTime = 0, age = 0, targetX = world.width / 2, targetY = world.height * 0.4,
+    phase = 1, phaseTransitionTimer = 0, armorLoad = 0, facingLeft = false,
     hitFlashTimer = 0,
     volleyTimer = nil,
     projectiles = {}, particles = {},
   }, Malice)
 end
 
-Malice.takeDamage = takeDamage
+function Malice:takeDamage(amount)
+  if not self.alive or (self.phaseTransitionTimer or 0) > 0 then
+    return false
+  end
+  local incoming = math.max(0, tonumber(amount) or 0)
+  local armorScale = 1 / (1 + math.max(0, (self.armorLoad or 0) - 35) / 45)
+  local mitigated = incoming * math.max(0.22, armorScale)
+  if self.phase ~= 2 then
+    mitigated = math.min(mitigated, math.max(0, self.health - MALICE_PHASE_TWO_THRESHOLD))
+  end
+  self.armorLoad = (self.armorLoad or 0) + mitigated
+  self.health = math.max(0, self.health - mitigated)
+  self.hitFlashTimer = HIT_FLASH_TIME
+  if self.health <= 0 then
+    self.alive = false
+    return true
+  end
+  return false
+end
 
 -- Frame 1 drifting, 2 charging up, 3 attacking.
 function Malice:frame()
@@ -526,6 +553,9 @@ function Malice:bobOffset()
 end
 
 function Malice:getHitbox()
+  if self.phase == 2 then
+    return hitbox('malice_head', 1, self.x, self.y + self:bobOffset(), self.facingLeft)
+  end
   return hitbox('malice', self:frame(), self.x, self.y + self:bobOffset(), false)
 end
 
@@ -540,26 +570,79 @@ local function livingMinions(enemies)
 end
 
 function Malice:dismissMinions(enemies)
-  for _, enemy in ipairs(enemies) do
+  for _, enemy in ipairs(enemies or {}) do
     if enemy.summoned then
       enemy.alive = false
     end
   end
 end
 
-function Malice:fireShot(angle, speed)
+function Malice:enterPhaseTwo(enemies)
+  self.phase = 2
+  self.phaseTransitionTimer = MALICE_PHASE_TRANSITION_TIME
+  self.projectiles = {}
+  self.particles = {}
+  self:dismissMinions(enemies)
+  self.state, self.stateTimer = 'p2_drift', 0.9
+  self.particleTimer, self.afterimageTimer = 0, 0
+  self.chargePauseTimer, self.chargeDashIndex = 0, 0
+  for index = 1, 36 do
+    local angle = math.random() * math.pi * 2
+    local speed = randomBetween(90, 260)
+    local life = randomBetween(0.35, 0.75)
+    self.particles[#self.particles + 1] = {
+      worldX = self.x, worldY = self.y + self:bobOffset(),
+      velocityX = math.cos(angle) * speed, velocityY = math.sin(angle) * speed,
+      life = life, maxLife = life, size = math.random(2, 5) * 2,
+      crimson = math.random() < 0.65,
+    }
+  end
+end
+
+function Malice:fireShot(angle, speed, kind)
   self.projectiles[#self.projectiles + 1] = {
     x = self.x, y = self.y + 10,
     velocityX = math.cos(angle) * speed, velocityY = math.sin(angle) * speed,
-    radius = SHOT_RADIUS, age = 0, alive = true,
+    radius = kind == 'shadow_orb' and 12 or SHOT_RADIUS,
+    damage = SHOT_DAMAGE, kind = kind or 'blood', age = 0, alive = true,
   }
 end
 
-function Malice:fireFan(player)
+function Malice:fireFan(player, speed, kind)
   local aim = math.atan2(player.y - (self.y + 10), player.x - self.x)
   for index = 1, SPREAD_COUNT do
-    self:fireShot(aim + (index - (SPREAD_COUNT + 1) / 2) * SPREAD_ANGLE, SPREAD_SPEED)
+    self:fireShot(aim + (index - (SPREAD_COUNT + 1) / 2) * SPREAD_ANGLE,
+      speed or SPREAD_SPEED, kind)
   end
+end
+
+function Malice:fireShadowRing()
+  for index = 0, 15 do
+    self:fireShot(index / 16 * math.pi * 2, 240, 'shadow_orb')
+  end
+end
+
+function Malice:fireShadowVolley(player)
+  local aim = math.atan2(player.y - (self.y + 10), player.x - self.x)
+  for index = 1, 5 do
+    self:fireShot(aim + (index - 3) * math.rad(12), 330, 'shadow_orb')
+  end
+end
+
+function Malice:beginCharge(player, world, dashIndex)
+  local left, right, top, bottom = roomBounds(world, 96, 96, 96)
+  self.chargeDashIndex = dashIndex
+  self.chargePauseTimer = 0
+  local aimX, aimY = clamp(player.x, left, right), clamp(player.y, top, bottom)
+  local aimDirX, aimDirY = toward(self.x, self.y, aimX, aimY)
+  self.chargeTargetX = clamp(aimX + aimDirX * 96, left, right)
+  self.chargeTargetY = clamp(aimY + aimDirY * 96, top, bottom)
+  self.chargeDirX, self.chargeDirY = toward(
+    self.x, self.y, self.chargeTargetX, self.chargeTargetY)
+  if math.abs(self.chargeDirX) > 0.01 then
+    self.facingLeft = self.chargeDirX < 0
+  end
+  self.state, self.stateTimer = 'p2_charge', 0
 end
 
 -- A ring with one shot aimed straight at the player.
@@ -604,7 +687,7 @@ function Malice:chooseAttack(enemies)
 end
 
 function Malice:updateParticles(dt)
-  if self.state == 'telegraph' then -- dark and crimson motes drawn in toward her
+  if self.state == 'telegraph' or self.state == 'p2_telegraph' then
     self.particleTimer = (self.particleTimer or 0) + dt
     while self.particleTimer >= 0.015 do
       self.particleTimer = self.particleTimer - 0.015
@@ -617,10 +700,28 @@ function Malice:updateParticles(dt)
         crimson = math.random() < 0.55,
       }
     end
+  elseif self.state == 'p2_charge' and (self.chargePauseTimer or 0) <= 0 then
+    self.afterimageTimer = (self.afterimageTimer or 0) + dt
+    while self.afterimageTimer >= 0.035 do
+      self.afterimageTimer = self.afterimageTimer - 0.035
+      local life = randomBetween(0.18, 0.32)
+      self.particles[#self.particles + 1] = {
+        worldX = self.x, worldY = self.y + self:bobOffset(),
+        velocityX = randomBetween(-35, 35), velocityY = randomBetween(-35, 35),
+        life = life, maxLife = life, size = math.random(3, 6) * 2,
+        crimson = math.random() < 0.75,
+      }
+    end
   end
   for index = #self.particles, 1, -1 do
     local particle = self.particles[index]
     particle.life = particle.life - dt
+    if particle.worldX then
+      particle.worldX = particle.worldX + particle.velocityX * dt
+      particle.worldY = particle.worldY + particle.velocityY * dt
+      particle.velocityX, particle.velocityY =
+        particle.velocityX * math.exp(-1.5 * dt), particle.velocityY * math.exp(-1.5 * dt)
+    end
     if particle.life <= 0 then
       table.remove(self.particles, index)
     end
@@ -645,7 +746,7 @@ function Malice:updateShots(dt, player, world)
     shot.x = shot.x + shot.velocityX * dt
     shot.y = shot.y + shot.velocityY * dt
     if touching(shot, player, shot.radius) then
-      player:takeDamage(SHOT_DAMAGE, 'boss')
+      player:takeDamage(shot.damage or SHOT_DAMAGE, 'boss')
       shot.alive = false
     elseif shot.age >= SHOT_LIFETIME or shot.x < left or shot.x > right
         or shot.y < top or shot.y > bottom or hitsSolid(shot, world.solidObstacles) then
@@ -659,6 +760,8 @@ end
 
 -- `enemies` is main.lua's live enemy list; summoned minions are added to it.
 function Malice:update(dt, player, world, enemies)
+  self.armorLoad = math.max(0, (self.armorLoad or 0) - MALICE_ARMOR_DECAY * dt)
+  self.phaseTransitionTimer = math.max(0, (self.phaseTransitionTimer or 0) - dt)
   if self.health <= 0 then
     self.alive = false
   end
@@ -681,9 +784,66 @@ function Malice:update(dt, player, world, enemies)
   self.age = self.age + dt
   self.animationTime = self.animationTime + dt
   self.hitFlashTimer = math.max(0, (self.hitFlashTimer or 0) - dt)
-  self.stateTimer = self.stateTimer - dt
+  self.stateTimer = (self.stateTimer or 0) - dt
 
-  if self.state == 'drift' then
+  if self.phase ~= 2 and self.health <= self.maxHealth * 0.5 then
+    self:enterPhaseTwo(enemies)
+  end
+
+  if self.phase == 2 then
+    if self.state == 'p2_drift' then
+      local left, right, top, bottom = roomBounds(world, 96, 96, 96)
+      local dirX, dirY = toward(self.x, self.y, player.x, player.y)
+      self.x = clamp(self.x + dirX * 135 * dt, left, right)
+      self.y = clamp(self.y + dirY * 135 * dt, top, bottom)
+      if math.abs(dirX) > 0.01 then
+        self.facingLeft = dirX < 0
+      end
+      if self.stateTimer <= 0 then
+        self.state, self.stateTimer = 'p2_telegraph', 0.55
+        self.particleTimer = 0
+      end
+    elseif self.state == 'p2_telegraph' then
+      if self.stateTimer <= 0 then
+        self:beginCharge(player, world, 1)
+      end
+    elseif self.state == 'p2_charge' then
+      if (self.chargePauseTimer or 0) > 0 then
+        self.chargePauseTimer = math.max(0, self.chargePauseTimer - dt)
+        if self.chargePauseTimer <= 0 then
+          self:beginCharge(player, world, 2)
+        end
+      else
+        local left, right, top, bottom = roomBounds(world, 96, 96, 96)
+        local _, _, distance = toward(self.x, self.y, self.chargeTargetX, self.chargeTargetY)
+        local step = math.min(distance, MALICE_CHARGE_SPEED * dt)
+        local nextX = self.x + self.chargeDirX * step
+        local nextY = self.y + self.chargeDirY * step
+        local clampedX = clamp(nextX, left, right)
+        local clampedY = clamp(nextY, top, bottom)
+        local hitBoundary = clampedX ~= nextX or clampedY ~= nextY
+        self.x, self.y = clampedX, clampedY
+        if math.abs(self.chargeDirX) > 0.01 then
+          self.facingLeft = self.chargeDirX < 0
+        end
+        if distance <= step or hitBoundary then
+          if self.chargeDashIndex == 1 then
+            self.chargePauseTimer = MALICE_CHARGE_PAUSE
+          else
+            self.state, self.stateTimer = 'p2_burst', 0.32
+            self:fireShadowRing()
+          end
+        end
+      end
+    elseif self.state == 'p2_burst' then
+      if self.stateTimer <= 0 then
+        self:fireShadowVolley(player)
+        self.state, self.stateTimer = 'p2_drift', randomBetween(1.1, 1.7)
+      end
+    else
+      self.state, self.stateTimer = 'p2_drift', randomBetween(1.1, 1.7)
+    end
+  elseif self.state == 'drift' then
     local left, right, top, bottom = roomBounds(world, 110, 120, 150)
     local dirX, dirY, distance = toward(self.x, self.y, self.targetX, self.targetY)
     if distance < 12 then
@@ -741,7 +901,8 @@ function Malice:draw(camera)
   end
 
   love.graphics.setColor(0, 0, 0, 0.28 * alpha)
-  love.graphics.ellipse('fill', math.floor(x), math.floor(y + 122), 62 - bob, 14)
+  love.graphics.ellipse('fill', math.floor(x), math.floor(y + (self.phase == 2 and 84 or 122)),
+    self.phase == 2 and 48 or 62 - bob, 14)
 
   love.graphics.setColor(1, 1, 1, alpha)
   local Renderer = require('renderer')
@@ -749,7 +910,29 @@ function Malice:draw(camera)
   if self.hitFlashTimer > 0 then
     previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
   end
-  drawFrame('malice', self:frame(), x + shake, y + bob)
+  if self.phase == 2 then
+    local sheet = SHEETS.malice_head
+    local pulse = math.sin(self.animationTime * 5.2)
+    local scaleX, scaleY = 1 + pulse * 0.025, 1 - pulse * 0.025
+    if self.state == 'p2_telegraph' then
+      local telegraph = 1 - clamp(self.stateTimer / 0.55, 0, 1)
+      scaleX, scaleY = scaleX * (1 + 0.045 * telegraph), scaleY * (1 - 0.09 * telegraph)
+    elseif self.state == 'p2_charge' and (self.chargePauseTimer or 0) <= 0 then
+      scaleX, scaleY = scaleX * 1.1, scaleY * 0.94
+    end
+    if sheet.image then
+      local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+      draw(sheet.image, sheet.quads[1], math.floor(x + shake), math.floor(y + bob), 0,
+        (self.facingLeft and -1 or 1) * SCALE * scaleX, SCALE * scaleY,
+        sheet.width / 2, sheet.height / 2)
+    else
+      love.graphics.rectangle('fill', math.floor(x + shake - sheet.width * scaleX),
+        math.floor(y + bob - sheet.height * scaleY),
+        sheet.width * 2 * scaleX, sheet.height * 2 * scaleY)
+    end
+  else
+    drawFrame('malice', self:frame(), x + shake, y + bob)
+  end
   if self.hitFlashTimer > 0 then
     Renderer.endRedFlash(previousShader)
   end
@@ -761,20 +944,27 @@ function Malice:draw(camera)
     else
       love.graphics.setColor(0.09, 0.02, 0.06, 1 - remaining * 0.4)
     end
+    local particleX, particleY
+    if particle.worldX then
+      particleX, particleY = particle.worldX - camera.x, particle.worldY - camera.y
+    else
+      particleX = x + particle.offsetX * remaining
+      particleY = y + bob + particle.offsetY * remaining
+    end
     love.graphics.rectangle('fill',
-      math.floor(x + particle.offsetX * remaining - particle.size / 2),
-      math.floor(y + bob + particle.offsetY * remaining - particle.size / 2),
-      particle.size, particle.size)
+      math.floor(particleX - particle.size / 2),
+      math.floor(particleY - particle.size / 2), particle.size, particle.size)
   end
 
   for _, shot in ipairs(self.projectiles) do
     local shotX, shotY = shot.x - camera.x, shot.y - camera.y
-    love.graphics.setColor(0.35, 0, 0.04, 0.55) -- a short smear behind it
+    local shadowOrb = shot.kind == 'shadow_orb'
+    love.graphics.setColor(shadowOrb and 0.12 or 0.35, 0, shadowOrb and 0.08 or 0.04, 0.55)
     love.graphics.circle('fill', math.floor(shotX - shot.velocityX * 0.035),
       math.floor(shotY - shot.velocityY * 0.035), shot.radius - 3)
-    love.graphics.setColor(0.22, 0, 0.03, 1)
+    love.graphics.setColor(shadowOrb and 0.1 or 0.22, 0, shadowOrb and 0.06 or 0.03, 1)
     love.graphics.circle('fill', math.floor(shotX), math.floor(shotY), shot.radius + 2)
-    love.graphics.setColor(0.76, 0.03, 0.09, 1)
+    love.graphics.setColor(shadowOrb and 0.55 or 0.76, 0.03, shadowOrb and 0.42 or 0.09, 1)
     love.graphics.circle('fill', math.floor(shotX), math.floor(shotY), shot.radius)
     love.graphics.setColor(1, 0.42, 0.4, 1)
     love.graphics.circle('fill', math.floor(shotX - 3), math.floor(shotY - 3), 3)

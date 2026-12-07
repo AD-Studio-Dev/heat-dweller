@@ -314,7 +314,9 @@ function Renderer.new(atlas)
   renderer.stationaryAngelImage:setFilter('nearest', 'nearest')
   renderer.divineBeamImage = love.graphics.newImage('resources/gfx/effects/divinebeam_attack.png')
   renderer.divineBeamImage:setFilter('nearest', 'nearest')
-  renderer.crawlerImage = love.graphics.newImage('resources/gfx/bosses/the_crawler.png')
+  renderer.clumpImage = love.graphics.newImage('resources/gfx/bosses/clump.png')
+  renderer.clumpImage:setFilter('nearest', 'nearest')
+  renderer.clumpShadowImage = loadOptionalImage('resources/gfx/effects/shadow.png')
   renderer.geometricImage = love.graphics.newImage('resources/gfx/bosses/the_geometric.png')
   renderer.stuffingImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing.png')
   renderer.stuffingCharredImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing_charred.png')
@@ -443,7 +445,7 @@ function Renderer.new(atlas)
     }
   end
   renderer.matthewPortrait = love.graphics.newImage('resources/gfx/ui/boss/playericon_001_matthew.png')
-  renderer.crawlerPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_crawler.png')
+  renderer.clumpNameImage = loadOptionalImage('resources/gfx/ui/boss/bossname_clump.png')
   renderer.viperPortrait = loadOptionalImage('resources/gfx/ui/boss/portrait_viper.png')
     or Viper.image
   renderer.viperPortraitQuad = Viper.frames.headRight.quad
@@ -451,11 +453,6 @@ function Renderer.new(atlas)
   renderer.playerIconImage = love.graphics.newImage('resources/gfx/ui/boss/playericon_001_matthew.png')
   renderer.vsImage = love.graphics.newImage('resources/gfx/ui/boss/vs.png')
   renderer.viperNameImage = loadOptionalImage('resources/gfx/ui/boss/bossname_viper.png')
-  local crawlerNamePath = 'resources/gfx/ui/boss/bossname_the_crawler.png'
-  if love.filesystem.getInfo(crawlerNamePath) then
-    renderer.crawlerNameImage = love.graphics.newImage(crawlerNamePath)
-    renderer.crawlerNameImage:setFilter('nearest', 'nearest')
-  end
   renderer.viperImage = Viper.image
   renderer.viperProjectileImage = renderer.geometricProjectileImage
   -- Boss intro name banners. Optional files: a missing one just falls back to text.
@@ -476,7 +473,6 @@ function Renderer.new(atlas)
   renderer.enemyImage:setFilter('nearest', 'nearest')
   renderer.spiderImage:setFilter('nearest', 'nearest')
   renderer.centipedeImage:setFilter('nearest', 'nearest')
-  renderer.crawlerImage:setFilter('nearest', 'nearest')
   renderer.geometricImage:setFilter('nearest', 'nearest')
   renderer.stuffingImage:setFilter('nearest', 'nearest')
   renderer.stuffingCharredImage:setFilter('nearest', 'nearest')
@@ -486,7 +482,6 @@ function Renderer.new(atlas)
   renderer.acidImage:setFilter('nearest', 'nearest')
   renderer.stuffingProjectileImage:setFilter('nearest', 'nearest')
   renderer.matthewPortrait:setFilter('nearest', 'nearest')
-  renderer.crawlerPortrait:setFilter('nearest', 'nearest')
   renderer.playerNameImage:setFilter('nearest', 'nearest')
   renderer.playerIconImage:setFilter('nearest', 'nearest')
   renderer.vsImage:setFilter('nearest', 'nearest')
@@ -519,10 +514,12 @@ function Renderer.new(atlas)
     renderer.stellaNameImage = love.graphics.newImage('resources/gfx/ui/boss/playername_002_stella.png')
     renderer.stellaNameImage:setFilter('nearest', 'nearest')
   end
-  renderer.crawlerQuads = {}
-  for frame = 0, 3 do
-    renderer.crawlerQuads[frame + 1] = love.graphics.newQuad(frame * 96, 0, 96, 96, renderer.crawlerImage:getDimensions())
+  renderer.clumpQuads = {}
+  for frame = 1, 6 do
+    renderer.clumpQuads[frame] = love.graphics.newQuad(
+      (frame - 1) * 96, 0, 96, 64, 576, 128)
   end
+  renderer.clumpQuads[7] = love.graphics.newQuad(0, 64, 96, 64, 576, 128)
   renderer.geometricQuads = {}
   for frame = 0, 5 do
     renderer.geometricQuads[frame] = love.graphics.newQuad(
@@ -550,7 +547,6 @@ function Renderer.new(atlas)
       twinsWidth, twinsHeight)
   end
   renderer.matthewPortraitQuad = love.graphics.newQuad(0, 0, 64, 64, renderer.matthewPortrait:getDimensions())
-  renderer.crawlerPortraitQuad = love.graphics.newQuad(0, 0, 64, 64, renderer.crawlerPortrait:getDimensions())
   renderer.heartsImage = love.graphics.newImage('resources/gfx/ui/hud/heartshud.png')
   renderer.heartsImage:setFilter('nearest', 'nearest')
   renderer.coinsIcon = love.graphics.newImage('resources/gfx/ui/hud/coins_icon.png')
@@ -662,11 +658,19 @@ function Renderer:drawBossHealthBarSprite(boss)
     or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
     or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
-    or boss.kind == 'stuffing' and 'THE STUFFING' or 'THE CRAWLER'
+    or boss.kind == 'stuffing' and 'THE STUFFING' or 'CLUMP'
   love.graphics.setFont(self.smallFont)
   local labelX = math.floor((love.graphics.getWidth() - self.smallFont:getWidth(label)) / 2)
   local labelY = y - self.smallFont:getHeight() - 2
-  if boss.kind == 'lilsnake' and self.viperNameImage then
+  if (boss.kind == 'crawler' or boss.kind == 'clump') and self.clumpNameImage then
+    local nameWidth, nameHeight = self.clumpNameImage:getDimensions()
+    local scale = math.min(2, 200 / nameWidth, 28 / nameHeight)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(self.clumpNameImage,
+      math.floor((love.graphics.getWidth() - nameWidth * scale) / 2),
+      math.floor(labelY - (nameHeight * scale - self.smallFont:getHeight()) / 2),
+      0, scale, scale)
+  elseif boss.kind == 'lilsnake' and self.viperNameImage then
     local nameWidth, nameHeight = self.viperNameImage:getDimensions()
     local scale = math.min(2, 200 / nameWidth, 28 / nameHeight)
     love.graphics.setColor(1, 1, 1, 1)
@@ -736,11 +740,16 @@ function Renderer:drawBossHealthBar(boss)
     or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
     or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
-    or boss.kind == 'stuffing' and 'THE STUFFING' or 'THE CRAWLER'
+    or boss.kind == 'stuffing' and 'THE STUFFING' or 'CLUMP'
 
   love.graphics.setFont(self.smallFont)
   love.graphics.setColor(0.98, 0.82, 0.56, 1)
-  if boss.kind == 'lilsnake' and self.viperNameImage then
+  if (boss.kind == 'crawler' or boss.kind == 'clump') and self.clumpNameImage then
+    local nameImageWidth, nameImageHeight = self.clumpNameImage:getDimensions()
+    local nameScale = math.min(1, nameWidth / nameImageWidth, 18 / nameImageHeight)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(self.clumpNameImage, panelX, y + 1, 0, nameScale, nameScale)
+  elseif boss.kind == 'lilsnake' and self.viperNameImage then
     local nameImageWidth, nameImageHeight = self.viperNameImage:getDimensions()
     local nameScale = math.min(1, nameWidth / nameImageWidth, 18 / nameImageHeight)
     love.graphics.setColor(1, 1, 1, 1)
@@ -758,12 +767,17 @@ function Renderer:drawBossHealthBar(boss)
   love.graphics.rectangle('fill', x, y, barWidth * self.bossHealthTail, height, 2, 2)
   love.graphics.setColor(1, 0.69, 0.18, 1)
   love.graphics.rectangle('fill', x, y, barWidth * healthRatio, height, 2, 2)
-  local portrait = boss.kind == 'geometric' and self.geometricPortrait
+  local portrait, portraitQuad
+  if boss.kind == 'crawler' or boss.kind == 'clump' then
+    portrait, portraitQuad = self.clumpImage, self.clumpQuads[1]
+  else
+    portrait = boss.kind == 'geometric' and self.geometricPortrait
     or boss.kind == 'lilsnake' and self.viperPortrait
     or boss.kind == 'elemental_twins' and self.elementalTwinsImage
     or boss.kind == 'stuffing' and self.stuffingPortrait
     or boss.kind == 'sogface' and require('sogface').getPortrait(boss.variant)
-    or boss.kind == 'big_broach' and require('big_broach').getPortrait() or self.crawlerPortrait
+    or boss.kind == 'big_broach' and require('big_broach').getPortrait()
+  end
   local portraitX = panelX + width - iconSize
   local portraitY = y + (height - iconSize) / 2
   love.graphics.setColor(1, 1, 1, 1)
@@ -787,7 +801,12 @@ function Renderer:drawBossHealthBar(boss)
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
-  if boss.kind == 'lilsnake' and portrait == Viper.image then
+  if portraitQuad then
+    local _, _, portraitWidth, portraitHeight = portraitQuad:getViewport()
+    love.graphics.draw(portrait, portraitQuad,
+      math.floor(portraitX), math.floor(portraitY), 0,
+      iconSize / portraitWidth, iconSize / portraitHeight)
+  elseif boss.kind == 'lilsnake' and portrait == Viper.image then
     love.graphics.draw(portrait, self.viperPortraitQuad,
       math.floor(portraitX), math.floor(portraitY), 0, iconSize / 48, iconSize / 48)
   else
@@ -1202,69 +1221,46 @@ function Renderer:drawCrawler(crawler, camera)
   end
 
   local shakeX, shakeY = getBossDrawOffset(crawler)
-  local dx = (crawler.x or 0) - (crawler.lastX or crawler.x or 0)
-  local dy = (crawler.y or 0) - (crawler.lastY or crawler.y or 0)
-  local scaleX = 1
-  local scaleY = 1
-  local baseFrame = math.floor(crawler.animationTime / 0.1) % 2 + 1
-  local frameIndex = baseFrame
-
-  if math.abs(dx) >= math.abs(dy) then
-    if dx > 0 then
-      scaleX = -1
-    end
-    frameIndex = baseFrame
-  else
-    frameIndex = 2 + baseFrame
-    if dy > 0 then
-      scaleY = -1
-    end
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  if self.clumpShadowImage then
+    local shadowWidth, shadowHeight = self.clumpShadowImage:getDimensions()
+    love.graphics.setColor(1, 1, 1, 0.32)
+    draw(self.clumpShadowImage,
+      math.floor(crawler.x - camera.x),
+      math.floor(crawler.y - camera.y + 24),
+      0, 192 / shadowWidth, 128 / shadowHeight,
+      shadowWidth / 2, shadowHeight / 2)
   end
-
-  local scale = 3
-  if crawler.phaseState == 'rage_pause' then
-    love.graphics.setColor(1, 0.28, 0.12, 1)
-    scale = 3
-  elseif crawler.phaseState == 'charging' then
-    local pulse = (math.sin(crawler.animationTime * 12) + 1) * 0.2
-    love.graphics.setColor(1, 0.25 + pulse, 0.08, 1)
-    scale = 3
-  elseif crawler.phaseState == 'wall_running' then
-    love.graphics.setColor(1, 0.18, 0.08, 1)
-    scale = 3
-  elseif crawler.phaseState == 'exhausted' then
-    love.graphics.setColor(0.48, 0.72, 1, 1)
-    scale = 3
-  else
-    love.graphics.setColor(1, 1, 1, 1)
-  end
-
   local previousShader, flashing = beginEntityRedFlash(crawler)
-  love.graphics.draw(
-    self.crawlerImage,
-    self.crawlerQuads[frameIndex],
-    math.floor(crawler.x - camera.x + shakeX),
-    math.floor(crawler.y - camera.y + shakeY),
-    0,
-    scale * scaleX,
-    scale * scaleY,
-    48,
-    48
-  )
-  endEntityRedFlash(previousShader, flashing)
-  love.graphics.setColor(1, 1, 1, 1)
-end
-
-function Renderer:drawBabyWidow(babyWidow, camera)
-  if not babyWidow or not babyWidow.alive then
-    return
+  local frame = crawler:getFrame()
+  local scaleX, scaleY = 2, 2
+  local x, y = crawler.x - camera.x + shakeX, crawler.y - camera.y + shakeY
+  local rotation = 0
+  if crawler.phase >= 2 then
+    rotation = crawler.rotation or 0
+  else
+    if (crawler.facingX or 1) < 0 then
+      scaleX = -scaleX
+    end
+    if crawler.phaseState == 'dash_telegraph' then
+      local squash = 1 + math.sin(crawler.animationTime * 42) * 0.08
+      scaleX = scaleX * squash
+      scaleY = scaleY / squash
+    elseif crawler.phaseState == 'brood_telegraph' then
+      x = x + math.sin(crawler.animationTime * 48) * 2
+    end
   end
-
-  local scale = babyWidow.attackWindup > 0 and 3 or 2
-  local flash = babyWidow.attackWindup > 0 and 0.35 or 0
+  local flash = crawler.phaseState == 'transition'
+    and (math.sin((crawler.transitionTimer or 0) * 48) + 1) * 0.35 or 0
   love.graphics.setColor(1, 1 - flash, 1 - flash, 1)
-  local previousShader, flashing = beginEntityRedFlash(babyWidow)
-  love.graphics.draw(self.crawlerImage, self.crawlerQuads[babyWidow:getFrame()], math.floor(babyWidow.x - camera.x), math.floor(babyWidow.y - camera.y), 0, scale, scale, 48, 48)
+  draw(self.clumpImage, self.clumpQuads[frame],
+    math.floor(x), math.floor(y), rotation, scaleX, scaleY, 48, 32)
+  for _, particle in ipairs(crawler.chitinParticles or {}) do
+    love.graphics.setColor(0.12, 0.08, 0.1,
+      math.min(1, particle.timer / 0.2))
+    love.graphics.circle('fill',
+      math.floor(particle.x - camera.x), math.floor(particle.y - camera.y), 4)
+  end
   endEntityRedFlash(previousShader, flashing)
   love.graphics.setColor(1, 1, 1, 1)
 end
@@ -1703,8 +1699,12 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
     portrait = self.viperPortrait
     portraitQuad = portrait == Viper.image and self.viperPortraitQuad or nil
     nameImage, nameText = self.viperNameImage, 'VIPER'
+  elseif bossType == 'crawler' or bossType == 'clump' then
+    portrait, portraitQuad = self.clumpImage, self.clumpQuads[1]
+    nameImage, nameText = self.clumpNameImage, 'CLUMP'
   else
-    portrait, nameImage, nameText = self.crawlerPortrait, self.crawlerNameImage, 'THE CRAWLER'
+    portrait, portraitQuad, nameImage, nameText =
+      self.clumpImage, self.clumpQuads[1], self.clumpNameImage, 'CLUMP'
   end
 
   -- Resolve the player side: Matthew uses the intro icon and name banner; anyone else

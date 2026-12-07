@@ -20,7 +20,6 @@ local Viper = require('viper')
 local TheGeometric = require('the_geometric')
 local TheStuffing = require('the_stuffing')
 local ElementalTwins = require('elemental_twins')
-local BabyWidow = require('baby_widow')
 local AcidProjectile = require('acid_projectile')
 local SweatProjectile = require('sweat_projectile')
 local Rooms = require('rooms')
@@ -78,10 +77,7 @@ local skyMusic
 local skyMusicFade
 local floorTransitionSound
 local bossIntroMusic
-local bossActiveStartMusic
-local bossLoopMusic
-local bossMusicPhase
-local bossMusicCrossfadeDuration = 0.2
+local bossFightMusic
 local waitingForPickupSound
 local roomRewardSpawned
 local roomIndex
@@ -102,7 +98,6 @@ local lilSnake
 local geometric
 local stuffing
 local elementalTwins
-local babyWidow
 local acidProjectiles
 local sweatProjectiles = {}
 local sweatSplashes = {}
@@ -126,7 +121,6 @@ local cutsceneFallbackTimer = 0
 local cutsceneFallbackDuration = 3
 local profile = { runsStarted = 0, bossesDefeated = 0, itemCounts = {},
   unlocked_oven_mitts = false }
-local spiderSpawnTimer
 local bossIntroTimer
 local bossIntroType
 local bossDefeated
@@ -138,7 +132,6 @@ local pickupNotificationElapsed
 local pickupNotificationDuration = 3.4
 local matthewHurtSounds
 local extraSfx = { sweatIndex = 0 } -- deathSound, sweatSounds, deathPlayed
-local babyWidowSounds
 local bossDefeatSound
 local shopOffers
 local cultistOffer
@@ -151,7 +144,7 @@ local characterCarouselTarget = 1
 local bossDebugMenuOpen = false
 local bossDebugSelection = 1
 local debugBosses = {
-  { name = 'The Crawler', type = 'crawler', floorIndex = 1 },
+  { name = 'CLUMP', type = 'crawler', floorIndex = 1 },
   { name = 'VIPER', type = 'lilsnake', floorIndex = 2 },
   { name = 'The Geometric', type = 'geometric', floorIndex = 3 },
   { name = 'Elemental Twins', type = 'elemental_twins', floorIndex = 3 },
@@ -743,11 +736,10 @@ local function hardStopMusicSources()
     kitchenMusic,
     skyMusic,
     bossIntroMusic,
-    bossActiveStartMusic,
-    bossLoopMusic,
+    bossFightMusic,
   }
 
-  for index = 1, 9 do -- explicit count: a missing track leaves a nil hole that ipairs would stop at
+  for index = 1, 7 do -- explicit count: a missing source can make #sources unreliable
     local source = sources[index]
     if source then
       source:stop()
@@ -768,8 +760,7 @@ end
 -- right before any boss track is started.
 local function restoreBossMusicVolumes()
   if bossIntroMusic then bossIntroMusic:setVolume(audioMusicVolume) end
-  if bossActiveStartMusic then bossActiveStartMusic:setVolume(audioMusicVolume) end
-  if bossLoopMusic then bossLoopMusic:setVolume(audioMusicVolume) end
+  if bossFightMusic then bossFightMusic:setVolume(audioMusicVolume) end
 end
 
 -- This floor's Cultist Deal chance (0-1): live until the boss room's roll, then fixed.
@@ -927,8 +918,7 @@ local function setAudioSettings(musicVolume, sfxVolume, shakeEnabled)
   end
   setFloorMusicVolume()
   if bossIntroMusic then bossIntroMusic:setVolume(audioMusicVolume) end
-  if bossActiveStartMusic then bossActiveStartMusic:setVolume(audioMusicVolume) end
-  if bossLoopMusic then bossLoopMusic:setVolume(audioMusicVolume) end
+  if bossFightMusic then bossFightMusic:setVolume(audioMusicVolume) end
   if basementOscMusic then basementOscMusic:setVolume(audioMusicVolume) end
   if kitchenMusic then kitchenMusic:setVolume(audioMusicVolume) end
   if skyMusic then skyMusic:setVolume(audioMusicVolume) end
@@ -1442,7 +1432,6 @@ local function resetPlayerRunState()
   View.big_broach = nil
   View.malice = nil
   View.runBosses = nil
-  babyWidow = nil
   acidProjectiles = {}
   activeFireZones = {}
   snowmanArmedTimer = 0
@@ -1459,7 +1448,6 @@ local function resetPlayerRunState()
   doorsLocked = true
   roomRewardSpawned = false
   bossDefeated = false
-  spiderSpawnTimer = 0
   bossIntroTimer = 0
   bossIntroType = nil
   floorTransitionTimer = nil
@@ -1628,9 +1616,7 @@ function View.completeRun()
 
   hardStopMusicSources()
   bossIntroMusic:stop()
-  bossActiveStartMusic:stop()
-  bossLoopMusic:stop()
-  bossMusicPhase = nil
+  bossFightMusic:stop()
   stopBasementMusic(false)
   stopKitchenMusic(false)
   stopSkyMusic(false)
@@ -1692,9 +1678,7 @@ local function restartRunAfterDeath()
 
   hardStopMusicSources()
   bossIntroMusic:stop()
-  bossActiveStartMusic:stop()
-  bossLoopMusic:stop()
-  bossMusicPhase = nil
+  bossFightMusic:stop()
   stopBasementMusic(false)
   stopKitchenMusic(false)
   stopSkyMusic(false)
@@ -1758,15 +1742,6 @@ local function initializeAudio()
     end
     extraSfx.sweatSounds = pool
   end
-  babyWidowSounds = {
-    enter = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_enter_stage.wav', 'static')),
-    summon = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_summon.wav', 'static')),
-    -- TODO: Use inhale/throwup for a defined Baby Widow attack telegraph/release.
-    inhale = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_inhale.wav', 'static')),
-    throwup = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_throwup.wav', 'static')),
-    coughing = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_coughing.wav', 'static')),
-    death = registerSfxSource(love.audio.newSource('resources/sfx/baby_widow_death.wav', 'static')),
-  }
   -- Living Room track (renamed from background_music.ogg). It is also the fallback
   -- for any floor whose own track is missing, so the old names stay as last resorts.
   backgroundMusic = View.loadMusicStream({
@@ -1792,12 +1767,9 @@ local function initializeAudio()
   bossIntroMusic = love.audio.newSource('resources/sfx/meet_boss.wav', 'stream')
   bossIntroMusic:setLooping(false)
   bossIntroMusic:setVolume(audioMusicVolume)
-  bossActiveStartMusic = love.audio.newSource('resources/music/boss_active_start.ogg', 'stream')
-  bossActiveStartMusic:setLooping(false)
-  bossActiveStartMusic:setVolume(audioMusicVolume)
-  bossLoopMusic = love.audio.newSource('resources/music/boss_active_loop.ogg', 'stream')
-  bossLoopMusic:setLooping(true)
-  bossLoopMusic:setVolume(audioMusicVolume)
+  bossFightMusic = love.audio.newSource('resources/music/basic_boss_fight.ogg', 'stream')
+  bossFightMusic:setLooping(true)
+  bossFightMusic:setVolume(audioMusicVolume)
   bossDefeatSound = nil
   local bossDefeatPaths = {
     'resources/sfx/boss_defeat.wav',
@@ -1976,11 +1948,9 @@ function love.load()
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
-  babyWidow = nil
   acidProjectiles = {}
   screenShakeTime = 0
   screenShakeStrength = 0
-  spiderSpawnTimer = 0
   bossIntroTimer = 0
   bossIntroType = nil
   bossDefeated = false
@@ -2101,9 +2071,11 @@ saveRun = function()
   end
 
   local bossFields = {
-    'x', 'y', 'health', 'alive', 'phase', 'phaseState', 'phaseStateTimer',
-    'pathIndex', 'animationTime', 'babySpawnTimer', 'babySpawned',
-    'rushDistanceRemaining', 'rushSpeed',
+    'kind', 'x', 'y', 'health', 'alive', 'phase', 'phaseState', 'stateTimer',
+    'nextAttack', 'animationTime', 'entryGraceTimer',
+    'facingX', 'facingY', 'dashX', 'dashY', 'dashTargetX', 'dashTargetY',
+    'broodShotsRemaining', 'broodShotTimer', 'rollAngle', 'rotation',
+    'bounceCount', 'transitionTimer', 'chitinParticles',
   }
   local snakeFields = {
     'x', 'y', 'health', 'alive', 'facing', 'animationTime', 'activeSegments',
@@ -2117,11 +2089,6 @@ saveRun = function()
     'headOrbitAngle', 'bodyInvulnerabilityTimer', 'shieldActive',
     'finalVx', 'finalVy', 'finalHeadHealth', 'headShatters',
     'finalShakeTimer',
-  }
-  local minionFields = {
-    'x', 'y', 'health', 'alive', 'pathIndex', 'animationTime',
-    'spiderSpawnTimer', 'attackCooldown', 'attackWindup',
-    'aggravated',
   }
   local stuffingFields = {
     'x', 'y', 'health', 'maxHealth', 'alive', 'phase', 'animationTime',
@@ -2149,6 +2116,7 @@ saveRun = function()
     'beamX', 'beamIndex', 'telegraphDuration', 'hitStack', 'hitStackTimer',
     -- Remote zap (frozen enemy)
     'zapTimer',
+    'crawlerSpawned',
   }
   local savedEnemies = {}
   for index, enemy in ipairs(enemies) do
@@ -2221,7 +2189,6 @@ saveRun = function()
     }),
     shadowMinions = View.Attic.packMinions(enemies),
     lilSnakeTrail = lilSnake and copySaveData(lilSnake.trail) or nil,
-    babyWidow = saveEntity(babyWidow, minionFields),
     acidProjectiles = {},
     shopOffers = {},
     roomOffers = {},
@@ -2396,11 +2363,6 @@ continueRun = function()
   if lilSnake and snapshot.lilSnakeTrail then
     lilSnake.trail = snapshot.lilSnakeTrail
   end
-  if crawler and snapshot.babyWidow then
-    crawler.babySpawned = true
-    spawnBabyWidow()
-    restoreEntity(babyWidow, snapshot.babyWidow)
-  end
   for index, enemySnapshot in ipairs(snapshot.enemies or {}) do
     local enemy = enemies[index]
     -- Skip a mismatch (the list shifts as enemies die), so one kind never takes
@@ -2461,11 +2423,9 @@ continueRun = function()
       backgroundMusic:stop()
       backgroundMusic:setVolume(0)
     end
-    bossMusicPhase = 'loop'
     bossIntroMusic:stop()
-    bossActiveStartMusic:stop()
     restoreBossMusicVolumes()
-    bossLoopMusic:play()
+    bossFightMusic:play()
   elseif world.floorType == 'kitchen' then
     stopBasementMusic(false)
     stopSkyMusic(false)
@@ -3106,27 +3066,6 @@ function love.update(dt)
     return
   end
 
-  if gameState == 'playing' and bossMusicPhase == 'active_start' then
-    local remaining = bossActiveStartMusic:getDuration() - bossActiveStartMusic:tell()
-    if remaining <= bossMusicCrossfadeDuration then
-      if not bossLoopMusic:isPlaying() then
-        bossLoopMusic:setVolume(0)
-        bossLoopMusic:play()
-      end
-      local progress = math.max(0, math.min(
-        1,
-        1 - math.max(0, remaining) / bossMusicCrossfadeDuration
-      ))
-      bossLoopMusic:setVolume(audioMusicVolume * progress)
-      bossActiveStartMusic:setVolume(audioMusicVolume * (1 - progress))
-    end
-    if not bossActiveStartMusic:isPlaying() then
-      bossLoopMusic:setVolume(audioMusicVolume)
-      bossActiveStartMusic:setVolume(audioMusicVolume)
-      bossMusicPhase = 'loop'
-    end
-  end
-
   if gameState ~= 'playing' then
     return
   end
@@ -3225,9 +3164,6 @@ function love.update(dt)
       foamTargets[#foamTargets + 1] = fly
     end
   end
-  if babyWidow then
-    foamTargets[#foamTargets + 1] = babyWidow
-  end
   for _, enemy in ipairs(enemies) do
     foamTargets[#foamTargets + 1] = enemy
   end
@@ -3243,8 +3179,13 @@ function love.update(dt)
     currentRoom and currentRoom.layout.walls or {}
   )
   if crawler then
-    if crawler:update(dt * View.fx:timeScale(crawler)) then
-      spawnBabyWidow()
+    local spawnedProjectiles, spawnedSpiders =
+      crawler:update(dt * View.fx:timeScale(crawler), player, world, enemies)
+    for _, projectile in ipairs(spawnedProjectiles) do
+      acidProjectiles[#acidProjectiles + 1] = projectile
+    end
+    for _, spider in ipairs(spawnedSpiders) do
+      enemies[#enemies + 1] = spider
     end
   end
   if lilSnake then
@@ -3276,18 +3217,6 @@ function love.update(dt)
   end
   if View.malice then -- adds the minions she summons to `enemies`
     View.malice:update(dt * View.fx:timeScale(View.malice), player, world, enemies)
-  end
-  if babyWidow then
-    local spiderCount = babyWidow:update(dt * View.fx:timeScale(babyWidow), player)
-    for _ = 1, spiderCount do
-      spawnBabySpider()
-    end
-    if not babyWidow.alive then
-      if crawler then
-        crawler:beginPhaseTwo()
-      end
-      babyWidow = nil
-    end
   end
   applyBossContactDamage()
   if player.stats.health <= 0 then
@@ -3365,14 +3294,6 @@ function love.update(dt)
   if currentRoom and currentRoom.boss and currentRoom.dealUnlocked and not roomRewardSpawned then
     items:spawnFloorReward(world.width / 2, View.bossRewardY())
     roomRewardSpawned = true
-  end
-
-  if crawler and crawler.alive then
-    spiderSpawnTimer = spiderSpawnTimer + dt
-    while spiderSpawnTimer >= 5 do
-      spawnSpider()
-      spiderSpawnTimer = spiderSpawnTimer - 5
-    end
   end
 
   autosaveTimer = autosaveTimer + dt
@@ -3455,7 +3376,6 @@ local function getLivingRoomTargets()
     View.addPartTargets(targets, 'broachFly', View.big_broach:getFlyTargets(),
       View.big_broach:getFlyTargets())
   end
-  if babyWidow and babyWidow.alive then targets[#targets + 1] = babyWidow end
   return targets
 end
 
@@ -3464,21 +3384,12 @@ local function damageTarget(target, amount)
     return
   end
   if target.takeDamage then
-    local defeatedTarget = target:takeDamage(amount)
-    if defeatedTarget and target == babyWidow and target.onDeath then
-      target.onDeath()
-    end
+    target:takeDamage(amount)
     return
   end
   target.health = math.max(0, target.health - amount)
-  if target == babyWidow and target.onDamaged then
-    target.onDamaged()
-  end
   if target.health == 0 then
     target.alive = false
-    if target == babyWidow and target.onDeath then
-      target.onDeath()
-    end
   end
 end
 
@@ -3520,7 +3431,6 @@ function View.enemyShotLists()
   addFrom(crawler)
   addFrom(lilSnake)
   addFrom(geometric)
-  addFrom(babyWidow)
   addFrom(View.sogface)
   addFrom(View.big_broach)
   addFrom(View.malice)
@@ -3859,7 +3769,6 @@ local function captureGameplayPauseFrame()
       renderer:drawStuffingProjectile(projectile, world.camera)
     end
   end
-  renderer:drawBabyWidow(babyWidow, world.camera)
   View.drawBonusPickups(world.camera)
   if lilSnake then
     lilSnake:draw(world.camera)
@@ -3946,7 +3855,6 @@ function drawGameplayScene(shakeX, shakeY)
       renderer:drawStuffingProjectile(projectile, world.camera)
     end
   end
-  renderer:drawBabyWidow(babyWidow, world.camera)
   View.drawBonusPickups(world.camera)
   if lilSnake then
     lilSnake:draw(world.camera)
@@ -4304,9 +4212,7 @@ function love.keypressed(key)
           print(mainMenu.message)
         end
         bossIntroMusic:stop()
-        bossActiveStartMusic:stop()
-        bossLoopMusic:stop()
-        bossMusicPhase = nil
+        bossFightMusic:stop()
         stopBasementMusic(false)
         View.stopFloorTrackMusic(false)
         backgroundMusic:stop()
@@ -4494,9 +4400,7 @@ function love.gamepadpressed(_, button)
           print(mainMenu.message)
         end
         bossIntroMusic:stop()
-        bossActiveStartMusic:stop()
-        bossLoopMusic:stop()
-        bossMusicPhase = nil
+        bossFightMusic:stop()
         stopBasementMusic(false)
         View.stopFloorTrackMusic(false)
         backgroundMusic:stop()
@@ -5127,7 +5031,6 @@ function startBossDeathSequence(boss)
   -- Doors, ladder, reward and the deal room open later, from openRoomDoorsIfClear(),
   -- once the death sequence is over AND every other enemy in the room is dead.
   hardStopMusicSources()
-  bossMusicPhase = nil
   triggerScreenShake(14)
 end
 
@@ -5230,7 +5133,7 @@ function areAllRoomEnemiesDefeated()
       or View.sogface or View.big_broach or View.malice then
     return false
   end
-  return not babyWidow or not babyWidow.alive
+  return true
 end
 
 -- True while a boss is alive or still playing its death sequence.
@@ -5255,7 +5158,6 @@ function spawnRoomEnemies(room)
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
-  babyWidow = nil
 
   if room.cleared then
     return
@@ -5283,6 +5185,9 @@ function spawnRoomEnemies(room)
       end
     elseif definition.type == 'crawler' then
       crawler = Crawler.new(world)
+      crawler.onScreenShake = function(strength)
+        triggerScreenShake(strength)
+      end
     elseif definition.type == 'lilsnake' then
       lilSnake = Viper.new(world)
       room.layout.floorHoles = room.layout.floorHoles or {}
@@ -5382,10 +5287,8 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   if currentRoom.itemRoom and not currentRoom.rewardSpawned and not suppressRoomReward then
     currentRoom.rewardSpawned = items:spawnTreasure(world.width / 2, world.height / 2)
   end
-  spiderSpawnTimer = 0
   bossDefeated = currentRoom.cleared and currentRoom.boss or false
   bossIntroType = currentRoom.bossType or 'crawler'
-  babyWidow = nil
   acidProjectiles = {}
   ladder = nil
   View.victoryExit = nil
@@ -5401,6 +5304,11 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     startY = View.ENTRY_OFFSET
   end
   player.x, player.y = startX, startY
+  if crawler then
+    world.solidObstacles = Rooms.solidRects(currentRoom.layout)
+    world.floorHoles = currentRoom.layout.floorHoles or {}
+    crawler:placeFromEntry(startX, startY, world)
+  end
 
   if currentRoom.boss and not currentRoom.cleared and not skipBossIntro then
     stopBasementMusic(true)
@@ -5409,11 +5317,9 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     View.stopFloorTrackMusic(true)
     backgroundMusic:stop()
     bossIntroMusic:stop()
-    bossActiveStartMusic:stop()
-    bossLoopMusic:stop()
+    bossFightMusic:stop()
     restoreBossMusicVolumes()
     bossIntroMusic:play()
-    bossMusicPhase = 'title'
     bossIntroTimer = 0
     gameState = 'boss_intro'
   else
@@ -5503,8 +5409,7 @@ function View.endBossIntro()
   end
   bossIntroMusic:stop()
   restoreBossMusicVolumes()
-  bossActiveStartMusic:play()
-  bossMusicPhase = 'active_start'
+  bossFightMusic:play()
   gameState = 'playing'
 end
 
@@ -5735,75 +5640,6 @@ end
 
 function startBossDebug(bossType)
   return startGame(bossType)
-end
-
-function spawnSpider()
-  local offset = 58
-  local x = crawler.x
-  local y = crawler.y
-  local margin = world.tileSize * 0.8
-
-  if crawler.y <= margin + 1 then
-    y = y + offset
-  elseif crawler.x >= world.width - margin - 1 then
-    x = x - offset
-  elseif crawler.y >= world.height - margin - 1 then
-    y = y - offset
-  else
-    x = x + offset
-  end
-
-  table.insert(enemies, Spider.new({ x = x, y = y }))
-end
-
-function spawnBabyWidow()
-  if babyWidow or not crawler then
-    return
-  end
-
-  babyWidow = BabyWidow.new(world, {
-    onDamaged = function()
-      babyWidowSounds.coughing:play()
-    end,
-    onDeath = function()
-      babyWidowSounds.death:play()
-    end,
-    onAttackStart = function()
-      babyWidowSounds.inhale:play()
-    end,
-    onAttackRelease = function(targetX, targetY)
-      triggerScreenShake(14)
-      babyWidowSounds.throwup:play()
-      table.insert(acidProjectiles, AcidProjectile.new(babyWidow.x, babyWidow.y, targetX, targetY))
-    end,
-  })
-  babyWidow.x = crawler.x
-  babyWidow.y = crawler.y
-  babyWidowSounds.enter:play()
-end
-
-function spawnBabySpider()
-  if not babyWidow then
-    return
-  end
-
-  local offset = 52
-  local x = babyWidow.x
-  local y = babyWidow.y
-  local margin = world.tileSize * 0.8
-
-  if babyWidow.y <= margin + 1 then
-    y = y + offset
-  elseif babyWidow.x >= world.width - margin - 1 then
-    x = x - offset
-  elseif babyWidow.y >= world.height - margin - 1 then
-    y = y - offset
-  else
-    x = x + offset
-  end
-
-  babyWidowSounds.summon:play()
-  table.insert(enemies, Spider.new({ x = x, y = y }))
 end
 
 function drawMenu()
@@ -6222,8 +6058,7 @@ function View.updateMusicDuck(dt)
   end
   register(backgroundMusic)
   register(bossIntroMusic)
-  register(bossActiveStartMusic)
-  register(bossLoopMusic)
+  register(bossFightMusic)
   register(basementOscMusic)
   register(kitchenMusic)
   register(skyMusic)
@@ -6266,8 +6101,7 @@ function pauseGameAudio(hard)
 
   duck(backgroundMusic)
   duck(bossIntroMusic)
-  duck(bossActiveStartMusic)
-  duck(bossLoopMusic)
+  duck(bossFightMusic)
   duck(basementOscMusic)
   duck(kitchenMusic)
   duck(skyMusic)
@@ -6341,14 +6175,7 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
     or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
-    if bossMusicPhase == 'active_start' then
-      bossActiveStartMusic:play()
-      bossLoopMusic:setVolume(0)
-      bossLoopMusic:play()
-    else
-      bossLoopMusic:setVolume(audioMusicVolume)
-      bossLoopMusic:play()
-    end
+    bossFightMusic:play()
   else
     resumeGameAudio()
   end
@@ -6376,9 +6203,7 @@ function transitionToNextFloor()
   View.stopFloorTrackMusic(false)
   hardStopMusicSources()
   bossIntroMusic:stop()
-  bossActiveStartMusic:stop()
-  bossLoopMusic:stop()
-  bossMusicPhase = nil
+  bossFightMusic:stop()
   playFloorTransitionSound()
   floorTransitionTimer = 0
   floorTransitionTargetIndex = world.floorIndex + 1
@@ -6409,9 +6234,7 @@ loadFloor = function(floorIndex)
   stopSkyMusic(false)
   View.stopFloorTrackMusic(false)
   bossIntroMusic:stop()
-  bossActiveStartMusic:stop()
-  bossLoopMusic:stop()
-  bossMusicPhase = nil
+  bossFightMusic:stop()
   backgroundMusic:stop()
 
   View.cult:endFloor(player) -- Floor Rage ends and its HP comes back
@@ -6450,7 +6273,6 @@ loadFloor = function(floorIndex)
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
-  babyWidow = nil
   acidProjectiles = {}
   ladder = nil
   View.victoryExit = nil
