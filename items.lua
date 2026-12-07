@@ -59,6 +59,7 @@ local function parseItemDefinitions(xml)
     shop_price = true,
     bob_speed = true,
     bob_height = true,
+    maxhealth = true,
     damage = true,
     health = true,
     speed = true,
@@ -84,6 +85,7 @@ local function parseItemDefinitions(xml)
   local effectNames = {
     damage = 'damage',
     health = 'health',
+    maxhealth = 'health',
     speed = 'speed',
     luck = 'luck',
     keys = 'screwdrivers', -- Screwdrivers are the key resource; old XML still works
@@ -498,6 +500,7 @@ function Items:rerollPassiveInventory(player, x, y)
   player.speed = player.baseSpeed
   player.activeEffects = {}
   player.hasMomsMug = false
+  player.hasVitaminGummies = false
   for id, count in pairs(self.inventory) do
     local definition = self.definitions[id]
     if definition and definition.type == 'passive' then

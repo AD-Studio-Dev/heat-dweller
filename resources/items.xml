@@ -613,4 +613,24 @@
     effect="Sweat rate way up (breaks the sweat rate cap), but sweat projectiles deal 0.35x damage and shrink slightly."
 />
 
+<item
+    id="42"
+    name="Vitamin Gummies"
+    description="All stats up!"
+    type="Passive"
+    quality="4"
+    itempool="treasure,secret,event"
+    image="resources/gfx/items/collectibles/collectibles_042_vitamingummies.png"
+    shop_price="15"
+    maxhealth="20"
+    heal="200"
+    damage="0.3"
+    speed="0.2"
+    firerate="0.25"
+    luck="1"
+    bob_speed="2.0"
+    bob_height="4"
+    effect="+0.3 Damage, 1.35x Damage Multiplier (non-stacking with Burnt Chilli), +1 Heart, Full Heal, +0.2 Speed, +0.25 Sweat Rate, +1 Luck, and 1.25x visual size."
+/>
+
 </items>

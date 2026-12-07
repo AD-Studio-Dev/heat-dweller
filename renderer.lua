@@ -3110,12 +3110,13 @@ function Renderer:drawPlayer(player, camera)
   local centerX = player.x - camera.x
   local centerY = player.y - camera.y
   local legacy = self.atlas.layout == 'legacy'
-  local scale = legacy and 2 or PLAYER_SPRITE_SCALE
-  local spriteSize = legacy and width or self.atlas.frameSize * scale
+  local sizeMultiplier = player.hasVitaminGummies and 1.25 or 1
+  local scale = (legacy and 2 or PLAYER_SPRITE_SCALE) * sizeMultiplier
+  local spriteSize = legacy and width * sizeMultiplier or self.atlas.frameSize * scale
   local drawX, drawY
   if legacy then
-    drawX = math.floor(centerX - width / 2)
-    drawY = math.floor(centerY - height / 2)
+    drawX = math.floor(centerX - spriteSize / 2)
+    drawY = math.floor(centerY + height / 2 - height * sizeMultiplier)
   else
     drawX = math.floor(centerX - spriteSize / 2)
     drawY = math.floor(centerY + PLAYER_FEET_OFFSET - PLAYER_FEET_ROW * scale)
@@ -3132,6 +3133,11 @@ function Renderer:drawPlayer(player, camera)
     drawY = snap(drawY + math.sin(love.timer.getTime() * bobSpeed) * bobAmplitude)
   end
 
+  local groundY = centerY + (legacy and height / 2 or PLAYER_FEET_OFFSET)
+  love.graphics.setColor(0, 0, 0, 0.22)
+  love.graphics.ellipse('fill', snap(centerX), snap(groundY), 20 * sizeMultiplier, 5)
+
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
   -- A negative scale mirrors around the draw point, so shift mirrored sprites
   -- one sprite width to keep their center in the same place.
   local function mirrorX(mirrored)
@@ -3173,7 +3179,7 @@ function Renderer:drawPlayer(player, camera)
   if mouthOpen then
     local side = foaming == 'left' or foaming == 'right'
     local mouthScaleX, mouthX = mirrorX(foaming == 'left')
-    love.graphics.draw(self.mouthOpenImage,
+    draw(self.mouthOpenImage,
       side and self.mouthOpenQuads.side or self.mouthOpenQuads.front,
       snap(mouthX), snap(headY), 0, mouthScaleX, scale)
   else
@@ -3191,7 +3197,7 @@ function Renderer:drawPlayer(player, camera)
       end
     end
     if cyborgFrame and self.cyborgHeadImage then
-      love.graphics.draw(self.cyborgHeadImage, self.cyborgHeadQuads[cyborgFrame],
+      draw(self.cyborgHeadImage, self.cyborgHeadQuads[cyborgFrame],
         snap(headX), snap(headY), 0, headScaleX, scale)
     else
       self:drawFrame(headFrame, headX, headY, headScaleX, scale)
@@ -3206,7 +3212,7 @@ function Renderer:drawPlayer(player, camera)
     if head then
       local _, _, cellWidth, cellHeight = head.quad:getViewport()
       self:drawStellaHair(headFrame, drawX + spriteSize / 2,
-        headY + cellHeight * scale / 2, headScaleX < 0)
+        headY + cellHeight * scale / 2, headScaleX < 0, sizeMultiplier)
     end
   end
   if costumable and player.hasCultistOath then
@@ -3218,7 +3224,8 @@ function Renderer:drawPlayer(player, camera)
         headFrame,
         drawX + spriteSize / 2,
         headY + cellHeight * scale / 2,
-        headScaleX < 0
+        headScaleX < 0,
+        sizeMultiplier
       )
     end
   end
@@ -3527,27 +3534,31 @@ function Renderer:drawSweatSplash(splash, camera)
 end
 
 -- (centerX, centerY) is the middle of the head cell on screen.
-function Renderer:drawStellaHair(headFrame, centerX, centerY, mirrored)
+function Renderer:drawStellaHair(headFrame, centerX, centerY, mirrored, sizeMultiplier)
   local frame = STELLA_HAIR_BY_HEAD[headFrame]
   if not frame or not self.stellaHairImage then
     return
   end
-  love.graphics.draw(self.stellaHairImage, self.stellaHairQuads[frame],
+  local scale = STELLA_HAIR_SCALE * (sizeMultiplier or 1)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  draw(self.stellaHairImage, self.stellaHairQuads[frame],
     snap(centerX), snap(centerY), 0,
-    mirrored and -STELLA_HAIR_SCALE or STELLA_HAIR_SCALE, STELLA_HAIR_SCALE,
+    mirrored and -scale or scale, scale,
     STELLA_HAIR_CELL / 2, STELLA_HAIR_CELL / 2)
 end
 
-function Renderer:drawBloodHorns(activated, headFrame, centerX, centerY, mirrored)
+function Renderer:drawBloodHorns(activated, headFrame, centerX, centerY, mirrored, sizeMultiplier)
   local frame = STELLA_HAIR_BY_HEAD[headFrame]
   local image = activated and self.bloodHornsActivatedImage or self.bloodHornsImage
   local quads = activated and self.bloodHornsActivatedQuads or self.bloodHornsQuads
   if not frame or not image then
     return
   end
-  love.graphics.draw(image, quads[frame],
+  local scale = BLOOD_HORNS_SCALE * (sizeMultiplier or 1)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  draw(image, quads[frame],
     snap(centerX), snap(centerY), 0,
-    mirrored and -BLOOD_HORNS_SCALE or BLOOD_HORNS_SCALE, BLOOD_HORNS_SCALE,
+    mirrored and -scale or scale, scale,
     BLOOD_HORNS_CELL / 2, BLOOD_HORNS_CELL / 2)
 end
 
@@ -3570,7 +3581,8 @@ function Renderer:drawFrame(frameName, x, y, scaleX, scaleY, image)
     return
   end
 
-  love.graphics.draw(image or self.atlas.image, frame.quad, snap(x), snap(y), 0, snapScale(scaleX), snapScale(scaleY))
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  draw(image or self.atlas.image, frame.quad, snap(x), snap(y), 0, scaleX, scaleY)
 end
 
 return Renderer

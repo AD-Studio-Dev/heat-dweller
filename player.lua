@@ -70,6 +70,7 @@ function Player.new(config)
     pickupBounceDuration = config.pickupBounceDuration or 0.15, -- pickup_1, then hold pickup_2
     hasCyborg = false,
     hasMomsMug = false,
+    hasVitaminGummies = false,
 
     facing = 'down',
     walkFacing = 'down',
@@ -120,6 +121,8 @@ end
 function Player:applyItem(item)
   if tonumber(item.id) == 41 then
     self.hasMomsMug = true
+  elseif tonumber(item.id) == 42 then
+    self.hasVitaminGummies = true
   end
   local effects = item.effects or {}
 
@@ -183,11 +186,16 @@ function Player:getDamage()
       damage = damage + (evolution.damageBonus or 0)
     end
   end
+  local chilliMultiplier = self.evolutions.burnt_chilli
+    and (Player.EVOLUTIONS.burnt_chilli.damageMultiplier or 1) or 1
+  local vitaminMultiplier = self.hasVitaminGummies and 1.35 or 1
+  local damageMultiplier = math.max(chilliMultiplier, vitaminMultiplier)
   for name, evolution in pairs(Player.EVOLUTIONS) do
-    if self.evolutions[name] then
-      damage = damage * (evolution.damageMultiplier or 1)
+    if self.evolutions[name] and name ~= 'burnt_chilli' then
+      damageMultiplier = damageMultiplier * (evolution.damageMultiplier or 1)
     end
   end
+  damage = damage * damageMultiplier
   if self.hasMomsMug then
     damage = damage * 0.35
   end

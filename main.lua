@@ -232,7 +232,7 @@ View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cl
 -- A View field, not a local: main.lua is at Lua's 200-locals limit. Item ids used below.
 View.ITEM = { BURNT_COMPASS = 10, LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
   SPICY_CHIP = 32, FACE_CREAM = 34, OVEN_MITTS = 38, MR_BUH = 39, UNLIT_CANDLE = 40,
-  MOMS_MUG = 41,
+  MOMS_MUG = 41, VITAMIN_GUMMIES = 42,
   SCYTHE = 20, KITCHEN_KNIFE = 18, FIRE_EXTINGUISHER = 23, PLAYDOUGH_SHIELD = 9, GARLIC = 15,
   UTENSILS = 17, MONOCLE = 25, CYBORG = 8, TEDDY_BEAR = 6 }
 -- Bread / Mallet can leave Matthew with no hearts: a sliver of HP, so the next hit kills.
@@ -1359,6 +1359,9 @@ local function resetPlayer()
   local baseGetDamage = player.getDamage
   player.getDamage = function(self, ...)
     local characterDamageBonus = selectedCharacter and selectedCharacter.damageBonus or 0
+    if self.hasVitaminGummies then
+      characterDamageBonus = characterDamageBonus * 1.35
+    end
     if self.hasMomsMug then
       characterDamageBonus = characterDamageBonus * 0.35
     end
@@ -2313,6 +2316,7 @@ continueRun = function()
     items.seen[entry.id] = true
   end
   player.hasMomsMug = View.owns(View.ITEM.MOMS_MUG)
+  player.hasVitaminGummies = View.owns(View.ITEM.VITAMIN_GUMMIES)
   for _, id in ipairs(snapshot.seenItems or {}) do
     items.seen[id] = true
   end
