@@ -25,6 +25,8 @@ Player.EVOLUTIONS = {
 -- Matthew fires 2.75 sweat shots a second before fire-rate items.
 Player.BASE_SHOTS_PER_SECOND = 2.75
 Player.MAX_SHOTS_PER_SECOND = 5.25
+Player.SPEED_SCALE = 350
+Player.MIN_SPEED = 0.4
 Player.MIN_MAX_HEALTH = 20
 Player.MAX_MAX_HEALTH = 200
 

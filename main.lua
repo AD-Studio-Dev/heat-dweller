@@ -719,7 +719,13 @@ function View.updateFlyBuzz()
   View.Sfx.setLoop('fly_buzz', buzzing, audioSfxVolume)
 end
 
-function View.updateFrameExtras()
+function View.updateFrameExtras(dt)
+  if View.screenFlash then
+    View.screenFlash.timer = View.screenFlash.timer + (dt or 0)
+    if View.screenFlash.timer >= View.screenFlash.duration then
+      View.screenFlash = nil
+    end
+  end
   if player then
     View.cult:sync(player)
     player.hasCyborg = View.owns(View.ITEM.CYBORG)
@@ -1845,6 +1851,10 @@ local function initializeMenu()
     health = love.graphics.newImage('resources/gfx/ui/cultistcard/cultistcard_001_health.png'),
     speed = love.graphics.newImage('resources/gfx/ui/cultistcard/cultistcard_002_speed.png'),
   }
+  if love.filesystem.getInfo('resources/gfx/ui/cultistcard/cultistcard_003_randomitem.png') then
+    cultistCardImages.item = love.graphics.newImage(
+      'resources/gfx/ui/cultistcard/cultistcard_003_randomitem.png')
+  end
   for _, image in pairs(cultistCardImages) do
     image:setFilter('nearest', 'nearest')
   end
@@ -2044,6 +2054,7 @@ local function saveOffer(offer)
     baseY = offer.baseY,
     timer = offer.timer,
     purchased = offer.purchased,
+    costType = offer.costType,
   }
 end
 
@@ -2059,6 +2070,7 @@ local function restoreOffer(snapshot)
     baseY = snapshot.baseY,
     timer = snapshot.timer,
     purchased = snapshot.purchased or false,
+    costType = snapshot.costType,
   }
 end
 
@@ -2421,6 +2433,9 @@ continueRun = function()
   end
   if currentRoom.cultistDeal and snapshot.cultistOffer then
     cultistOffer = restoreOffer(snapshot.cultistOffer)
+    if not cultistOffer.costType then
+      cultistOffer.costType = View.Cultist.rollDealCost(player, items, cultistOffer.definition.id)
+    end
     currentRoom.cultistOffer = cultistOffer
   end
   for _, door in pairs(currentRoom.doors or {}) do
@@ -2994,7 +3009,7 @@ function View.updateRunStart(dt)
 end
 
 function love.update(dt)
-  View.updateFrameExtras()
+  View.updateFrameExtras(dt)
   View.updateMusicDuck(dt)
   View.updateFoamAudio(dt, fireFoam and fireFoam.beam) -- every state, so it always fades
   -- Every death path ends in gameState 'game_over'; play the death sound once
@@ -3923,6 +3938,9 @@ function love.draw()
   -- Draw the game at its fixed canvas size, then fit that canvas to the window.
   love.graphics.setCanvas(View.canvas)
   View.drawFrame()
+  if renderer then
+    renderer:drawScreenFlash(View.screenFlash, View.CANVAS_WIDTH, View.CANVAS_HEIGHT)
+  end
   love.graphics.setCanvas()
   View.present()
 end
@@ -4367,9 +4385,7 @@ function love.keypressed(key)
 
   if gameState == 'cultist_choice' then
     if key == '1' then
-      chooseCultistPrice('health')
-    elseif key == '2' then
-      chooseCultistPrice('speed')
+      chooseCultistPrice()
     elseif key == 'escape' then
       cultistChoiceActive = false
       gameState = 'playing'
@@ -5386,6 +5402,9 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
       currentRoom.cultistOffer = items:makeOffer('cultistdeal', world.width / 2, world.height / 2)
     end
     cultistOffer = currentRoom.cultistOffer
+    if not cultistOffer.costType then
+      cultistOffer.costType = View.Cultist.rollDealCost(player, items, cultistOffer.definition.id)
+    end
   end
   if currentRoom.secret and not suppressRoomReward then -- stocked on the first visit only
     View.SecretRooms.stock(currentRoom, world, function(x, y)
@@ -6510,23 +6529,59 @@ function tryCultistOffer()
   if not cultistOffer or cultistOffer.purchased or getOfferDistance(cultistOffer) > 110 then
     return false
   end
+  if not View.Cultist.isDealCostValid(
+      cultistOffer.costType, player, items, cultistOffer.definition.id) then
+    cultistOffer.costType = View.Cultist.rollDealCost(player, items, cultistOffer.definition.id)
+  end
+  if not cultistOffer.costType then
+    return false
+  end
   cultistChoiceActive = true
   gameState = 'cultist_choice'
   return true
 end
 
-function chooseCultistPrice(stat)
-  if stat == 'health' then
-    player:reduceMaxHealth(20)
-  else
-    player.speed = math.max(40, player.speed - 15)
+function chooseCultistPrice()
+  if not cultistOffer or cultistOffer.purchased then
+    return false
   end
+  local paid, sacrificedName = View.Cultist.payDealCost(
+    cultistOffer.costType, player, items, cultistOffer.definition.id)
+  if not paid then
+    print('Cultist Deal price became unavailable; rolling a valid price.')
+    cultistOffer.costType = View.Cultist.rollDealCost(player, items, cultistOffer.definition.id)
+    cultistChoiceActive = false
+    gameState = 'playing'
+    return false
+  end
+  local diedToCost = player.stats.health <= 0
   items:acquire(cultistOffer.definition, player, { x = cultistOffer.x, y = cultistOffer.baseY })
+  if diedToCost then
+    player.stats.health = 0
+  end
+  View.updateFrameExtras(0)
   cultistOffer.purchased = true
   pickupNotification = cultistOffer.definition
   pickupNotificationElapsed = 0
+  View.screenFlash = {
+    color = { 1.0, 0.48, 0.08 },
+    alpha = 0.85,
+    timer = 0,
+    duration = 0.55,
+  }
+  if sacrificedName then
+    items.statNotifications[#items.statNotifications + 1] = {
+      x = player.x,
+      y = player.y - 32,
+      text = 'SACRIFICED: ' .. sacrificedName,
+      positive = false,
+      timer = 1.1,
+      delay = 0,
+    }
+  end
   cultistChoiceActive = false
   gameState = player.stats.health <= 0 and 'game_over' or 'playing'
+  return true
 end
 
 function drawSpecialRoomContents()
@@ -6545,7 +6600,10 @@ function drawSpecialRoomContents()
     if currentRoom.shop then
       love.graphics.printf(string.format('$%d', View.shopPrice(definition.shopPrice)), screenX - 100, screenY + 62, 200, 'center')
     else
-      love.graphics.printf('Choose a card: E', screenX - 100, screenY + 62, 200, 'center')
+      love.graphics.printf(
+        View.Cultist.COST_LABELS[offer.costType] or 'UNAVAILABLE',
+        screenX - 110, screenY + 62, 220, 'center')
+      love.graphics.printf('E: View deal', screenX - 100, screenY + 80, 200, 'center')
     end
   end
 
@@ -6604,12 +6662,20 @@ function drawCultistChoiceOverlay()
   love.graphics.rectangle('fill', 0, 0, width, height)
   love.graphics.setColor(0.95, 0.82, 0.55, 1)
   love.graphics.setFont(renderer.bigFont)
-  love.graphics.printf('CHOOSE YOUR PRICE', 0, 34, width, 'center')
+  love.graphics.printf('CULTIST DEAL', 0, 34, width, 'center')
   love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.draw(cultistCardImages.health, width / 2 - 170, height / 2 - 90, 0, 4, 4, 16, 16)
-  love.graphics.draw(cultistCardImages.speed, width / 2 + 170, height / 2 - 90, 0, 4, 4, 16, 16)
+  local cardKey = cultistOffer and cultistOffer.costType == 'heart' and 'health'
+    or cultistOffer and cultistOffer.costType
+  local cardImage = cardKey and cultistCardImages[cardKey]
+  if cardImage then
+    love.graphics.draw(cardImage, width / 2, height / 2 - 100, 0, 4, 4,
+      cardImage:getWidth() / 2, cardImage:getHeight() / 2)
+  end
+  love.graphics.setFont(renderer.hudFont)
+  love.graphics.printf('PRICE: ' .. (cultistOffer
+    and View.Cultist.COST_LABELS[cultistOffer.costType] or 'UNAVAILABLE'),
+    0, height / 2 - 30, width, 'center')
   love.graphics.setFont(renderer.smallFont)
-  love.graphics.printf('1: Lose 1 heart container', width / 2 - 250, height / 2 + 100, 200, 'center')
-  love.graphics.printf('2: Lose 15 speed', width / 2 + 50, height / 2 + 100, 200, 'center')
+  love.graphics.printf('1: Pay price and take the item', 0, height / 2 + 24, width, 'center')
   love.graphics.printf('Esc: Leave the deal', 0, height - 44, width, 'center')
 end

@@ -1,10 +1,16 @@
--- Cultist Deal rules: the chance of a deal after a floor boss, and Cultist Oath's Floor
--- Rage. One tracker per run; main.lua attaches it to each new Player.
+-- Cultist Deal chance/pricing and Cultist Oath's Floor Rage rules. One tracker per run;
+-- main.lua attaches it to each new Player.
 ---@diagnostic disable: undefined-global
 local Cultist = {}
 Cultist.__index = Cultist
+local Player = require('player')
 
 Cultist.ITEM_OATH, Cultist.ITEM_CANDLE = 19, 40
+Cultist.COST_LABELS = {
+  heart = '1 HEART + 0.5 DMG',
+  speed = '-0.15 SPEED',
+  item = '1 RANDOM ITEM',
+}
 
 Cultist.NO_DAMAGE_CHANCE = 1.0
 Cultist.BASE_CHANCE = 0.30
@@ -14,6 +20,56 @@ Cultist.RAGE_HEALTH = 40     -- 2 full hearts (20 HP = one heart)
 Cultist.RAGE_LOW_HEALTH = 10 -- half a heart, when the hit left less than 2 hearts
 Cultist.RAGE_DAMAGE = 2.0
 Cultist.RAGE_SPEED = 0.20 * 350 -- +0.20 on the 1.00 speed scale
+
+local function hasSacrificeItem(items, excludedItemId)
+  return items:canSacrificeItem(excludedItemId)
+end
+
+function Cultist.isDealCostValid(costType, player, items, excludedItemId)
+  if costType == 'heart' then
+    return player.stats.maxHealth > Player.MIN_MAX_HEALTH
+  elseif costType == 'speed' then
+    return player.speed > Player.MIN_SPEED * Player.SPEED_SCALE
+  elseif costType == 'item' then
+    return hasSacrificeItem(items, excludedItemId)
+  end
+  return false
+end
+
+function Cultist.rollDealCost(player, items, excludedItemId)
+  local eligible = {}
+  for costType in pairs(Cultist.COST_LABELS) do
+    if Cultist.isDealCostValid(costType, player, items, excludedItemId) then
+      eligible[#eligible + 1] = costType
+    end
+  end
+  if #eligible == 0 then
+    return nil
+  end
+  return eligible[math.random(#eligible)]
+end
+
+function Cultist.payDealCost(costType, player, items, excludedItemId)
+  if not Cultist.isDealCostValid(costType, player, items, excludedItemId) then
+    return false
+  end
+  if costType == 'heart' then
+    player:reduceMaxHealth(20)
+    player.stats.health = math.max(0, player.stats.health - 10)
+  elseif costType == 'speed' then
+    player.speed = math.max(
+      Player.MIN_SPEED * Player.SPEED_SCALE,
+      player.speed - 0.15 * Player.SPEED_SCALE
+    )
+  elseif costType == 'item' then
+    local sacrificed = items:removeRandomOwnedItem(player, excludedItemId)
+    if not sacrificed then
+      return false
+    end
+    return true, sacrificed.name
+  end
+  return true
+end
 
 function Cultist.new()
   return setmetatable({

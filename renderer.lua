@@ -3585,4 +3585,26 @@ function Renderer:drawFrame(frameName, x, y, scaleX, scaleY, image)
   draw(image or self.atlas.image, frame.quad, snap(x), snap(y), 0, scaleX, scaleY)
 end
 
+function Renderer:drawScreenFlash(flash, width, height)
+  if not flash then
+    return
+  end
+  if not width or not height then
+    width, height = love.graphics.getDimensions()
+  end
+  local elapsed = math.max(0, math.min(flash.timer, flash.duration))
+  local fadeInDuration = 0.08
+  local alpha
+  if elapsed < fadeInDuration then
+    alpha = flash.alpha * elapsed / fadeInDuration
+  else
+    alpha = flash.alpha * (1 - (elapsed - fadeInDuration)
+      / math.max(0.001, flash.duration - fadeInDuration))
+  end
+  local color = flash.color
+  love.graphics.setColor(color[1], color[2], color[3], math.max(0, alpha))
+  love.graphics.rectangle('fill', 0, 0, width, height)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 return Renderer

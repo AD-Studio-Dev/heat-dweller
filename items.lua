@@ -25,7 +25,7 @@ Items.SWAP_GRACE_TIME = 0.6
 Items.FALLBACK_ITEM_ID = 33 -- Mom's Jam
 -- Speed items are written on the Binding-of-Isaac-style 1.00 scale (Matthew = 1.00 =
 -- 350 px/s). Items.SPEED_SCALE turns an XML speed bonus into real px/s.
-Items.SPEED_SCALE = 350
+Items.SPEED_SCALE = Player.SPEED_SCALE
 local statDisplay = {
   damage = { label = 'Damage', exact = true }, -- never rounded to tenths
   speed = { label = 'Speed', precision = 2 },
@@ -482,12 +482,55 @@ function Items:rerollPassiveInventory(player, x, y)
     self.seen[id] = true
   end
 
+  self:rebuildPassiveStats(player)
+  return true
+end
+
+function Items:canSacrificeItem(excludedItemId)
+  for id, count in pairs(self.inventory) do
+    local definition = self.definitions[id]
+    if id ~= excludedItemId and count > 0 and definition
+        and (definition.type == 'passive' or definition.type == 'active') then
+      return true
+    end
+  end
+  return false
+end
+
+function Items:removeRandomOwnedItem(player, excludedItemId)
+  local candidates = {}
+  for id, count in pairs(self.inventory) do
+    local definition = self.definitions[id]
+    if id ~= excludedItemId and count > 0 and definition
+        and (definition.type == 'passive' or definition.type == 'active') then
+      candidates[#candidates + 1] = definition
+    end
+  end
+  if #candidates == 0 then
+    return nil
+  end
+
+  local definition = candidates[math.random(#candidates)]
+  local remaining = (self.inventory[definition.id] or 0) - 1
+  self.inventory[definition.id] = remaining > 0 and remaining or nil
+  if self.heldActive and self.heldActive.id == definition.id and remaining == 0 then
+    self.heldActive = nil
+    self.cooldownRemaining = 0
+  end
+  if definition.type == 'passive' then
+    self:rebuildPassiveStats(player, definition.effects)
+  end
+  return definition
+end
+
+function Items:rebuildPassiveStats(player, removedEffects)
   local stats = player.stats
   -- Consumables are not part of the reroll: keep exactly what Matthew is carrying.
   local dollars = stats.dollars
   local flames = stats.flames
   local screwdrivers = stats.screwdrivers
   local health = stats.health
+  local missingHealth = math.max(0, stats.maxHealth - health)
   stats.damage = 3 -- Matthew's starting base damage (Player.new)
   stats.maxHealth = 60
   stats.health = math.min(health, stats.maxHealth)
@@ -509,9 +552,14 @@ function Items:rerollPassiveInventory(player, x, y)
       end
     end
   end
-  stats.flames = flames
-  stats.screwdrivers = screwdrivers
-  return true
+  stats.dollars = math.max(0, dollars - (removedEffects and removedEffects.dollars or 0))
+  stats.flames = math.max(0, flames - (removedEffects and removedEffects.flames or 0))
+  stats.screwdrivers = math.max(0,
+    screwdrivers - (removedEffects and removedEffects.screwdrivers or 0))
+  if removedEffects then
+    stats.health = math.max(0, math.min(stats.maxHealth, stats.maxHealth - missingHealth))
+  end
+  player:syncEvolutions(self:getInventoryItems())
 end
 
 function Items:consumeHeldActive(itemId)
