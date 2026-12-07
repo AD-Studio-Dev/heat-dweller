@@ -136,7 +136,7 @@ local function buildHeartQuads(image)
 end
 local HUD_ALPHA = 0.88
 -- Left-side stat column: see-through and dropped below the counters. Damage, Speed and
--- Attack Speed (and the rest) show exact decimals (Player.formatDamage, e.g. 2.75);
+-- Sweat Rate (and the rest) show exact decimals (Player.formatDamage, e.g. 2.75);
 -- roundStat is only used for the Cultist Deal %.
 local STAT_ALPHA = 0.7
 local STAT_COLUMN_DROP = 32
@@ -562,7 +562,7 @@ function Renderer.new(atlas)
   end
   renderer.statImages = {
     speed = love.graphics.newImage('resources/gfx/ui/hud/speed_stat.png'),
-    attackSpeed = love.graphics.newImage('resources/gfx/ui/hud/attack_speed_stat.png'),
+    attackSpeed = love.graphics.newImage('resources/gfx/ui/hud/sweat_rate_stat.png'),
     damage = love.graphics.newImage('resources/gfx/ui/hud/damage_stat.png'),
     range = love.graphics.newImage('resources/gfx/ui/hud/range_stat.png'),
     luck = loadOptionalImage('resources/gfx/ui/hud/luck_stat.png'),
@@ -574,6 +574,7 @@ function Renderer.new(atlas)
   renderer.bigFont = love.graphics.newFont('resources/font/bigfont.ttf', 24)
   renderer.floorIntroFont = love.graphics.newFont('resources/font/bigfont.ttf', 48)
   renderer.smallFont = love.graphics.newFont('resources/font/smallfont.ttf', 14)
+  renderer.itemBannerImage = loadOptionalImage('resources/gfx/ui/item_banner.png')
   renderer.hudFont = love.graphics.newFont('resources/font/smallfont.ttf', 20)
   renderer.coinsFont = love.graphics.newFont('resources/font/smallfont.ttf', 28)
   renderer.statFont = love.graphics.newFont('resources/font/smallfont.ttf', 16)
@@ -662,7 +663,7 @@ function Renderer:drawBossHealthBarSprite(boss)
   love.graphics.setFont(self.smallFont)
   local labelX = math.floor((love.graphics.getWidth() - self.smallFont:getWidth(label)) / 2)
   local labelY = y - self.smallFont:getHeight() - 2
-  if (boss.kind == 'crawler' or boss.kind == 'clump') and self.clumpNameImage then
+  if (boss.kind == 'clump' or boss.kind == 'crawler') and self.clumpNameImage then
     local nameWidth, nameHeight = self.clumpNameImage:getDimensions()
     local scale = math.min(2, 200 / nameWidth, 28 / nameHeight)
     love.graphics.setColor(1, 1, 1, 1)
@@ -744,7 +745,7 @@ function Renderer:drawBossHealthBar(boss)
 
   love.graphics.setFont(self.smallFont)
   love.graphics.setColor(0.98, 0.82, 0.56, 1)
-  if (boss.kind == 'crawler' or boss.kind == 'clump') and self.clumpNameImage then
+  if (boss.kind == 'clump' or boss.kind == 'crawler') and self.clumpNameImage then
     local nameImageWidth, nameImageHeight = self.clumpNameImage:getDimensions()
     local nameScale = math.min(1, nameWidth / nameImageWidth, 18 / nameImageHeight)
     love.graphics.setColor(1, 1, 1, 1)
@@ -768,7 +769,7 @@ function Renderer:drawBossHealthBar(boss)
   love.graphics.setColor(1, 0.69, 0.18, 1)
   love.graphics.rectangle('fill', x, y, barWidth * healthRatio, height, 2, 2)
   local portrait, portraitQuad
-  if boss.kind == 'crawler' or boss.kind == 'clump' then
+  if boss.kind == 'clump' or boss.kind == 'crawler' then
     portrait, portraitQuad = self.clumpImage, self.clumpQuads[1]
   else
     portrait = boss.kind == 'geometric' and self.geometricPortrait
@@ -1215,47 +1216,47 @@ function Renderer:drawStationaryAngel(angel, camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
-function Renderer:drawCrawler(crawler, camera)
-  if not crawler or not crawler.alive then
+function Renderer:drawClump(clump, camera)
+  if not clump or not clump.alive then
     return
   end
 
-  local shakeX, shakeY = getBossDrawOffset(crawler)
+  local shakeX, shakeY = getBossDrawOffset(clump)
   local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
   if self.clumpShadowImage then
     local shadowWidth, shadowHeight = self.clumpShadowImage:getDimensions()
     love.graphics.setColor(1, 1, 1, 0.32)
     draw(self.clumpShadowImage,
-      math.floor(crawler.x - camera.x),
-      math.floor(crawler.y - camera.y + 24),
+      math.floor(clump.x - camera.x),
+      math.floor(clump.y - camera.y + 24),
       0, 192 / shadowWidth, 128 / shadowHeight,
       shadowWidth / 2, shadowHeight / 2)
   end
-  local previousShader, flashing = beginEntityRedFlash(crawler)
-  local frame = crawler:getFrame()
+  local previousShader, flashing = beginEntityRedFlash(clump)
+  local frame = clump:getFrame()
   local scaleX, scaleY = 2, 2
-  local x, y = crawler.x - camera.x + shakeX, crawler.y - camera.y + shakeY
+  local x, y = clump.x - camera.x + shakeX, clump.y - camera.y + shakeY
   local rotation = 0
-  if crawler.phase >= 2 then
-    rotation = crawler.rotation or 0
+  if clump.phase >= 2 then
+    rotation = clump.rotation or 0
   else
-    if (crawler.facingX or 1) < 0 then
+    if (clump.facingX or 1) < 0 then
       scaleX = -scaleX
     end
-    if crawler.phaseState == 'dash_telegraph' then
-      local squash = 1 + math.sin(crawler.animationTime * 42) * 0.08
+    if clump.phaseState == 'dash_telegraph' then
+      local squash = 1 + math.sin(clump.animationTime * 42) * 0.08
       scaleX = scaleX * squash
       scaleY = scaleY / squash
-    elseif crawler.phaseState == 'brood_telegraph' then
-      x = x + math.sin(crawler.animationTime * 48) * 2
+    elseif clump.phaseState == 'brood_telegraph' then
+      x = x + math.sin(clump.animationTime * 48) * 2
     end
   end
-  local flash = crawler.phaseState == 'transition'
-    and (math.sin((crawler.transitionTimer or 0) * 48) + 1) * 0.35 or 0
+  local flash = clump.phaseState == 'transition'
+    and (math.sin((clump.transitionTimer or 0) * 48) + 1) * 0.35 or 0
   love.graphics.setColor(1, 1 - flash, 1 - flash, 1)
   draw(self.clumpImage, self.clumpQuads[frame],
     math.floor(x), math.floor(y), rotation, scaleX, scaleY, 48, 32)
-  for _, particle in ipairs(crawler.chitinParticles or {}) do
+  for _, particle in ipairs(clump.chitinParticles or {}) do
     love.graphics.setColor(0.12, 0.08, 0.1,
       math.min(1, particle.timer / 0.2))
     love.graphics.circle('fill',
@@ -1699,7 +1700,7 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
     portrait = self.viperPortrait
     portraitQuad = portrait == Viper.image and self.viperPortraitQuad or nil
     nameImage, nameText = self.viperNameImage, 'VIPER'
-  elseif bossType == 'crawler' or bossType == 'clump' then
+  elseif bossType == 'clump' or bossType == 'crawler' then
     portrait, portraitQuad = self.clumpImage, self.clumpQuads[1]
     nameImage, nameText = self.clumpNameImage, 'CLUMP'
   else
@@ -2299,8 +2300,49 @@ end
 -- and Screwdriver counters below them, stats hugging the left wall, inventory along
 -- the bottom wall (the minimap, top-right, is drawMinimap). Each element is slightly
 -- transparent so the bricks stay faintly visible beneath it.
+local function hudStatKey(notification)
+  local statKey = notification and notification.statKey
+  if statKey == 'coins' or statKey == 'dollar' then
+    return 'dollars'
+  elseif statKey == 'shotSpeed' then
+    return 'range'
+  elseif statKey == 'firerate' then
+    return 'fireRate'
+  elseif statKey == 'dollars' or statKey == 'flames' or statKey == 'screwdrivers'
+      or statKey == 'damage' or statKey == 'speed' or statKey == 'fireRate'
+      or statKey == 'luck' then
+    return statKey
+  end
+  local text = notification and notification.text
+  if type(text) ~= 'string' or not text:match('^[%+%-]') then
+    return nil
+  end
+  local lower = text:lower():gsub('%s+$', '')
+  if lower:match('shot%s*speed$') then
+    return 'range'
+  elseif lower:match('sweat%s*rate$') or lower:match('sweatrate$')
+      or lower:match('fire%s*rate$') or lower:match('firerate$') then
+    return 'fireRate'
+  elseif lower:match('damage$') then
+    return 'damage'
+  elseif lower:match('speed$') then
+    return 'speed'
+  elseif lower:match('luck$') then
+    return 'luck'
+  elseif lower:match('flames?$') then
+    return 'flames'
+  elseif lower:match('screwdrivers?$') or lower:match('keys$') then
+    return 'screwdrivers'
+  elseif lower:find('credit card', 1, true) or lower:match('coins?$')
+      or lower:match('dollars?$') or text:match('^[%+%-]%$') then
+    return 'dollars'
+  end
+  return nil
+end
+
 function Renderer:drawHud(player, items)
   local _, screenHeight = love.graphics.getDimensions()
+  local popupRows = {}
 
   -- Hearts use two rows of five in the top-left corner.
   local hudScale = 2 -- each 16x16 heart is drawn at an exact 2x (32x32 on screen)
@@ -2353,26 +2395,34 @@ function Renderer:drawHud(player, items)
     local rowY = COUNTER_TOP + (index - 1) * COUNTER_ROW_HEIGHT
     self:drawPickupIcon(counter.kind,
       HUD_MARGIN + PICKUP_ICON_SIZE / 2, rowY + PICKUP_ICON_SIZE / 2, HUD_ALPHA)
+    local value = tostring(player.stats[counter.statKey] or 0)
+    local valueX = HUD_MARGIN + PICKUP_ICON_SIZE + 8
+    local valueY = snap(rowY + (PICKUP_ICON_SIZE - self.coinsFont:getHeight()) / 2)
     printShadowed(
-      tostring(player.stats[counter.statKey] or 0),
-      HUD_MARGIN + PICKUP_ICON_SIZE + 8,
-      snap(rowY + (PICKUP_ICON_SIZE - self.coinsFont:getHeight()) / 2),
+      value,
+      valueX,
+      valueY,
       HUD_ALPHA
     )
+    popupRows[counter.statKey] = {
+      x = valueX + self.coinsFont:getWidth(value) + 6,
+      y = valueY + (self.coinsFont:getHeight() - self.statFont:getHeight()) / 2,
+    }
   end
 
   -- Stats: a column hugging the left wall, vertically centred. Icon against the
   -- wall edge, value right of it, so the block stays inside the 64 px wall band.
   local stats = {
-    { value = function() return Player.formatDamage(player:getDamage()) end, image = self.statImages.damage },
-    { value = function() return Player.formatDamage(player:getSpeed() / SPEED_SCALE) end, image = self.statImages.speed },
-    { value = function() return Player.formatDamage(player:getAttackSpeed()) end, image = self.statImages.attackSpeed },
-    { value = function() return Player.formatDamage(math.max(1, 112 / 112)) end, image = self.statImages.range },
-    { value = function() return Player.formatDamage(player.stats.luck or 0) end, image = self.statImages.luck },
-    { value = function() return Player.formatDamage(player.stats.defense or 0) end, image = self.statImages.defense },
+    { key = 'damage', value = function() return Player.formatDamage(player:getDamage()) end, image = self.statImages.damage },
+    { key = 'speed', value = function() return Player.formatDamage(player:getSpeed() / SPEED_SCALE) end, image = self.statImages.speed },
+    { key = 'fireRate', value = function() return Player.formatDamage(player:getAttackSpeed()) end, image = self.statImages.attackSpeed },
+    { key = 'range', value = function() return Player.formatDamage(math.max(1, 112 / 112)) end, image = self.statImages.range },
+    { key = 'luck', value = function() return Player.formatDamage(player.stats.luck or 0) end, image = self.statImages.luck },
+    { key = 'defense', value = function() return Player.formatDamage(player.stats.defense or 0) end, image = self.statImages.defense },
   }
   if self.cultistDealChance then -- set by main.lua: this floor's chance, 0-1
     stats[#stats + 1] = {
+      key = 'cultistDeal',
       value = function() return roundStat(self.cultistDealChance() * 100) .. '%' end,
       image = self.statImages.cultistDeal,
     }
@@ -2392,14 +2442,22 @@ function Renderer:drawHud(player, items)
   for _, stat in ipairs(visibleStats) do
     love.graphics.setColor(1, 1, 1, STAT_ALPHA)
     love.graphics.draw(stat.image, statX, statY, 0, STAT_ICON_SCALE, STAT_ICON_SCALE)
+    local value = stat.value()
+    local valueX = snap(statX + STAT_ICON_SIZE + 2)
+    local valueY = snap(statY + (STAT_ICON_SIZE - self.statFont:getHeight()) / 2)
     printShadowed(
-      stat.value(),
-      snap(statX + STAT_ICON_SIZE + 2),
-      snap(statY + (STAT_ICON_SIZE - self.statFont:getHeight()) / 2),
+      value,
+      valueX,
+      valueY,
       STAT_ALPHA
     )
+    popupRows[stat.key] = {
+      x = valueX + self.statFont:getWidth(value) + 6,
+      y = valueY,
+    }
     statY = statY + statRowHeight
   end
+  self:drawHudStatPopups(items, popupRows)
 
   -- Collected items: bottom-left, over the bottom wall, growing upward.
   local inventory = items:getInventoryItems()
@@ -2422,6 +2480,67 @@ function Renderer:drawHud(player, items)
         scale,
         scale
       )
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Renderer:isHudStatNotification(notification)
+  return hudStatKey(notification) ~= nil
+end
+
+function Renderer:drawHudStatPopups(items, rows)
+  local rowCounts = {}
+  love.graphics.setFont(self.statFont)
+  for _, notification in ipairs(items.statNotifications or {}) do
+    local key = hudStatKey(notification)
+    local row = key and rows[key]
+    if row and (notification.delay or 0) <= 0 and notification.timer > 0 then
+      rowCounts[key] = (rowCounts[key] or 0) + 1
+      local duration = 1.35
+      local progress = math.max(0, math.min(1, 1 - notification.timer / duration))
+      local alpha = math.max(0, math.min(1, notification.timer / duration))
+      local text = notification.text:match('^[%+%-]%$?%d+%.?%d*') or notification.text
+      local width = self.statFont:getWidth(text) + 3
+      local x = row.x
+      local y = row.y - progress * 12 - (rowCounts[key] - 1) * 18
+      local positive = notification.positive
+      if positive == nil then
+        positive = not notification.text:match('^%-')
+      end
+      love.graphics.setColor(0, 0, 0, alpha * 0.85)
+      love.graphics.printf(text, x + 1, y + 1, width, 'left')
+      if positive then
+        love.graphics.setColor(92 / 255, 230 / 255, 108 / 255, alpha)
+      else
+        love.graphics.setColor(242 / 255, 85 / 255, 85 / 255, alpha)
+      end
+      love.graphics.printf(text, x, y, width, 'left')
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Renderer:drawStatNotifications(items, camera)
+  local visibleIndex = 0
+  for _, notification in ipairs(items.statNotifications or {}) do
+    if (notification.delay or 0) <= 0 then
+      visibleIndex = visibleIndex + 1
+      if not hudStatKey(notification) then
+        local progress = 1 - notification.timer / 1.1
+        local alpha = math.min(1, progress / 0.18, notification.timer / 0.3)
+        alpha = alpha * alpha * (3 - 2 * alpha)
+        progress = progress * progress * (3 - 2 * progress)
+        local x = notification.x - camera.x
+        local y = notification.y - camera.y - progress * 58 - (visibleIndex - 1) * 26
+        love.graphics.setFont(items.notificationFont)
+        if notification.positive then
+          love.graphics.setColor(0.38, 1, 0.42, alpha)
+        else
+          love.graphics.setColor(1, 0.3, 0.27, alpha)
+        end
+        love.graphics.printf(notification.text, x - 130, y, 260, 'center')
+      end
     end
   end
   love.graphics.setColor(1, 1, 1, 1)
@@ -2571,6 +2690,15 @@ function Renderer:drawChargeBar(item, remaining, x, y)
   end
 end
 
+function Renderer.drawCollectible(image, centerX, centerY, bobWave, baseScale)
+  local scale = baseScale or 1
+  local scaleX = scale * (1 - bobWave * 0.04)
+  local scaleY = scale * (1 + bobWave * 0.045)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  draw(image, centerX, centerY, 0, scaleX, scaleY,
+    image:getWidth() / 2, image:getHeight() / 2)
+end
+
 -- Active item: bottom-right corner, over the bottom wall.
 function Renderer:drawActiveItem(item, cooldownRemaining)
   if not item or not item.image then
@@ -2663,43 +2791,81 @@ function Renderer:drawPickupNotification(item, elapsed, duration)
     return
   end
 
-  local fadeDuration = 0.35
-  local alpha = math.min(1, elapsed / fadeDuration, (duration - elapsed) / fadeDuration)
-  alpha = math.max(0, alpha)
   local screenWidth = love.graphics.getWidth()
-  local panelWidth = math.min(880, screenWidth - 32)
-  local panelX = snap((screenWidth - panelWidth) / 2)
-  local textX = panelX + 78
-  local textWidth = panelWidth - 96
-  local _, lines = self.smallFont:getWrap(item.description or '', textWidth)
-  local panelHeight = math.max(96, 48 + #lines * self.smallFont:getHeight())
+  local bannerImage = self.itemBannerImage
+  local baseScaleX = 2
+  local baseScaleY = baseScaleX * 0.75
+  local baseBannerWidth, bannerHeight, imageWidth, imageHeight
+  if bannerImage then
+    imageWidth, imageHeight = bannerImage:getDimensions()
+    baseBannerWidth, bannerHeight = imageWidth * baseScaleX, imageHeight * baseScaleY
+  else
+    baseBannerWidth = math.min(880, screenWidth - 32)
+    bannerHeight = 96
+  end
+  local bannerWidth = baseBannerWidth * 1.12
 
-  love.graphics.setColor(0.035, 0.025, 0.02, 0.92 * alpha)
-  love.graphics.rectangle('fill', panelX, 16, panelWidth, panelHeight, 8, 8)
-  love.graphics.setColor(0.83, 0.52, 0.2, alpha)
-  love.graphics.setLineWidth(2)
-  love.graphics.rectangle('line', panelX, 16, panelWidth, panelHeight, 8, 8)
+  local centerX
+  local stretch
+  if elapsed < 0.35 then
+    local progress = math.max(0, math.min(1, elapsed / 0.35))
+    local eased = 1 - (1 - progress) ^ 3
+    centerX = screenWidth + bannerWidth * 0.5
+      + (screenWidth * 0.5 - (screenWidth + bannerWidth * 0.5)) * eased
+    stretch = 0.12 * (1 - eased)
+  elseif elapsed < 2.85 then
+    centerX = screenWidth * 0.5
+    local springTime = elapsed - 0.35
+    stretch = math.exp(-springTime * 9) * math.sin(springTime * 22) * 0.14
+  else
+    local progress = math.max(0, math.min(1, (elapsed - 2.85) / 0.35))
+    local eased = progress ^ 3
+    centerX = screenWidth * 0.5
+      + (-bannerWidth * 0.5 - screenWidth * 0.5) * eased
+    stretch = 0.12 * eased
+  end
+  local scaleX = baseScaleX * (1 + stretch)
+  local scaleY = baseScaleY * (1 - stretch)
+  local drawWidth = baseBannerWidth * (scaleX / baseScaleX)
+  local drawHeight = bannerHeight * (scaleY / baseScaleY)
+  local bannerCenterY = 16 + bannerHeight * 0.5
 
-  if item.image then
-    local iconSize = 54
-    local scale = snapScale(iconSize / math.max(item.image:getWidth(), item.image:getHeight()))
-    love.graphics.setColor(1, 1, 1, alpha)
-    love.graphics.draw(
-      item.image,
-      panelX + 14,
-      snap(16 + (panelHeight - iconSize) / 2),
-      0,
-      scale,
-      scale
-    )
+  if bannerImage then
+    love.graphics.setColor(1, 1, 1, 1)
+    local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+    draw(bannerImage, centerX, bannerCenterY, 0, scaleX, scaleY,
+      imageWidth * 0.5, imageHeight * 0.5)
+  else
+    local bannerX = centerX - drawWidth * 0.5
+    local bannerY = bannerCenterY - drawHeight * 0.5
+    love.graphics.setColor(0.035, 0.025, 0.02, 1)
+    love.graphics.rectangle('fill', bannerX, bannerY, drawWidth, drawHeight, 8, 8)
+    love.graphics.setColor(0.83, 0.52, 0.2, 1)
+    love.graphics.setLineWidth(2)
+    love.graphics.rectangle('line', bannerX, bannerY, drawWidth, drawHeight, 8, 8)
+    love.graphics.setLineWidth(1)
   end
 
+  local name = item.name or 'Item'
   love.graphics.setFont(self.bigFont)
-  love.graphics.setColor(1, 0.82, 0.45, alpha)
-  love.graphics.printf(item.name or 'Item', textX, 24, textWidth, 'left')
+  local nameWidth = drawWidth
+  local nameX = centerX - nameWidth * 0.5
+  local nameY = bannerCenterY - self.bigFont:getHeight() * 0.5
+  love.graphics.setColor(0, 0, 0, 0.7)
+  love.graphics.printf(name, nameX + 1, nameY + 1, nameWidth, 'center')
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.printf(name, nameX, nameY, nameWidth, 'center')
+
+  local description = item.description or ''
+  local descriptionWidth = math.min(baseBannerWidth, screenWidth - 32)
+  local descriptionX = centerX - descriptionWidth * 0.5
+  local descriptionY = bannerCenterY + drawHeight * 0.5 + 7
   love.graphics.setFont(self.smallFont)
-  love.graphics.setColor(0.95, 0.9, 0.79, alpha)
-  love.graphics.printf(item.description or '', textX, 58, textWidth, 'left')
+  love.graphics.setColor(0, 0, 0, 0.85)
+  love.graphics.printf(description, descriptionX + 1, descriptionY + 1,
+    descriptionWidth, 'center')
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.printf(description, descriptionX, descriptionY, descriptionWidth, 'center')
   love.graphics.setLineWidth(1)
   love.graphics.setColor(1, 1, 1, 1)
 end
@@ -3336,8 +3502,8 @@ function Renderer:drawSweatProjectile(projectile, camera)
     snap(projectile.x - camera.x),
     snap(projectile.y - camera.y),
     projectile.angle,
-    2,
-    2,
+    2 * (projectile.sizeMultiplier or 1),
+    2 * (projectile.sizeMultiplier or 1),
     image:getWidth() / 2,
     image:getHeight() / 2
   )

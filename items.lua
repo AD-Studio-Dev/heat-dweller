@@ -3,11 +3,12 @@
 local Items = {}
 Items.__index = Items
 local Player = require('player') -- Player.formatDamage for the damage pop-up
+local Renderer = require('renderer')
 
 local itemDataPath = 'resources/items.xml'
 local activeActions = {
   molotov = true,
-  charger = true,
+  microwave = true,
   duality = true,
   snowman = true,
   bread = true,
@@ -32,7 +33,7 @@ local statDisplay = {
   luck = { label = 'Luck', precision = 1 },
   screwdrivers = { label = 'Screwdrivers', precision = 0 },
   flames = { label = 'Flames', precision = 0 },
-  fireRate = { label = 'Fire Rate', precision = 2 },
+  fireRate = { label = 'Sweat Rate', precision = 2 },
   size = { label = 'Size', precision = 1 },
 }
 
@@ -138,6 +139,8 @@ local function parseItemDefinitions(xml)
     item.sprite = nil
     item.type = item.type and item.type:lower()
     item.quality = tonumber(item.quality) or item.quality
+    item.bobSpeed = item.bobSpeed or 2.0
+    item.bobHeight = item.bobHeight or 4
     if item.type == 'active' then
       if not item.activeAction or not item.activeEffect then
         error('Active item ' .. item.id .. ' must define active_action and active_effect.')
@@ -494,6 +497,7 @@ function Items:rerollPassiveInventory(player, x, y)
   stats.dollars = dollars
   player.speed = player.baseSpeed
   player.activeEffects = {}
+  player.hasMomsMug = false
   for id, count in pairs(self.inventory) do
     local definition = self.definitions[id]
     if definition and definition.type == 'passive' then
@@ -622,6 +626,7 @@ function Items:isPickupSoundPlaying()
 end
 
 function Items:draw(camera)
+  local time = love.timer.getTime()
   for _, item in ipairs(self.active) do
     local definition = item.definition
     local image = definition and definition.image
@@ -630,7 +635,9 @@ function Items:draw(camera)
       error('Cannot draw active item: missing or invalid sprite for '
         .. tostring(definition and definition.name or 'unknown item'))
     else
-      local offsetY = math.sin(item.timer * definition.bobSpeed) * definition.bobHeight
+      local phase = (item.x + item.baseY) * 0.015
+      local bobWave = math.sin(time * definition.bobSpeed + phase)
+      local offsetY = bobWave * definition.bobHeight
       local screenX = math.floor(item.x - camera.x)
       local screenY = math.floor(item.baseY - camera.y + offsetY)
 
@@ -638,16 +645,7 @@ function Items:draw(camera)
       love.graphics.ellipse('fill', screenX, math.floor(item.baseY - camera.y + 12), 14, 5)
 
       love.graphics.setColor(1, 1, 1, 1)
-      love.graphics.draw(
-        image,
-        screenX,
-        screenY,
-        0,
-        1,
-        1,
-        image:getWidth() / 2,
-        image:getHeight() / 2
-      )
+      Renderer.drawCollectible(image, screenX, screenY, bobWave)
     end
   end
 end

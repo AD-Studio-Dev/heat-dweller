@@ -16,17 +16,17 @@ end
 
 -- Targets with getHitbox() (centre x, centre y, half width, half height) are hit where
 -- their sprite is drawn. Everything else keeps the circle around x, y.
-local function touchesTarget(x, y, target)
+local function touchesTarget(x, y, target, radius)
   if type(target.getHitbox) == 'function' then
     local centerX, centerY, halfWidth, halfHeight = target:getHitbox()
     local dx = x - math.max(centerX - halfWidth, math.min(x, centerX + halfWidth))
     local dy = y - math.max(centerY - halfHeight, math.min(y, centerY + halfHeight))
-    return dx * dx + dy * dy <= projectileRadius * projectileRadius
+    return dx * dx + dy * dy <= radius * radius
   end
   local dx = target.x - x
   local dy = target.y - y
   local targetRadius = math.max(target.width or 40, target.height or 40) / 2
-  local hitRadius = targetRadius + projectileRadius
+  local hitRadius = targetRadius + radius
   return dx * dx + dy * dy <= hitRadius * hitRadius
 end
 
@@ -51,27 +51,27 @@ function SweatProjectile.new(x, y, directionX, directionY)
   }
 end
 
-local function hitsWall(x, y, walls, world)
-  if x < projectileRadius or y < projectileRadius
-      or x > world.width - projectileRadius or y > world.height - projectileRadius then
+local function hitsWall(x, y, walls, world, radius)
+  if x < radius or y < radius
+      or x > world.width - radius or y > world.height - radius then
     return true
   end
 
   for _, wall in ipairs(walls) do
-    if x + projectileRadius >= wall.x and x - projectileRadius <= wall.x + wall.width
-        and y + projectileRadius >= wall.y and y - projectileRadius <= wall.y + wall.height then
+    if x + radius >= wall.x and x - radius <= wall.x + wall.width
+        and y + radius >= wall.y and y - radius <= wall.y + wall.height then
       return true
     end
   end
   return false
 end
 
-local function collidingTarget(x, y, targets, hit)
+local function collidingTarget(x, y, targets, hit, radius)
   for _, target in ipairs(targets) do
     if target.alive and not alreadyHit(hit, target) then
       local passThrough = target.projectilePassThroughWhenInvulnerable
         and target.isInvulnerable and target:isInvulnerable()
-      if not passThrough and touchesTarget(x, y, target) then
+      if not passThrough and touchesTarget(x, y, target, radius) then
         return target
       end
     end
@@ -117,6 +117,7 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
 
   for index = #projectiles, 1, -1 do
     local projectile = projectiles[index]
+    local radius = projectileRadius * (projectile.sizeMultiplier or 1)
     local speed = math.sqrt(projectile.vx * projectile.vx
       + projectile.vy * projectile.vy)
     local stepCount = math.max(1, math.ceil(speed * dt / 5))
@@ -132,11 +133,11 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
       projectile.x = projectile.x + moveX
       projectile.y = projectile.y + moveY
       projectile.distance = projectile.distance + math.sqrt(moveX * moveX + moveY * moveY)
-      local hitWall = hitsWall(projectile.x, projectile.y, walls, world)
+      local hitWall = hitsWall(projectile.x, projectile.y, walls, world, radius)
       if projectile.pierce then
         -- Hit everything touched here for the first time and fly on; only walls stop it.
         local target = not hitWall
-          and collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets)
+          and collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets, radius)
         while target do
           projectile.hitTargets = projectile.hitTargets or {}
           projectile.hitTargets[target.pierceKey or target] = true
@@ -145,10 +146,10 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
             projectile.onPierce(target)
           end
           spawnSplash(splashes, projectile.x, projectile.y)
-          target = collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets)
+          target = collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets, radius)
         end
       else
-        impactTarget = collidingTarget(projectile.x, projectile.y, targets)
+        impactTarget = collidingTarget(projectile.x, projectile.y, targets, nil, radius)
       end
 
       if hitWall or impactTarget then
@@ -165,7 +166,7 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
     end
 
     if impactTarget or projectile.distance >= (projectile.maxRange or maxRange)
-        or hitsWall(projectile.x, projectile.y, walls, world) then
+        or hitsWall(projectile.x, projectile.y, walls, world, radius) then
       table.remove(projectiles, index)
     end
   end

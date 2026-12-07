@@ -1,5 +1,5 @@
-local Crawler = {}
-Crawler.__index = Crawler
+local Clump = {}
+Clump.__index = Clump
 
 local Wet = require('wet')
 local AcidProjectile = require('acid_projectile')
@@ -136,9 +136,9 @@ local function moveBouncing(self, distance, world)
   end
 end
 
-function Crawler.new(world)
+function Clump.new(world)
   return setmetatable({
-    kind = 'crawler',
+    kind = 'clump',
     x = world.width / 2,
     y = world.height / 2,
     lastX = world.width / 2,
@@ -168,10 +168,10 @@ function Crawler.new(world)
     transitionTimer = 0,
     chitinParticles = {},
     onScreenShake = nil,
-  }, Crawler)
+  }, Clump)
 end
 
-function Crawler:placeFromEntry(entryX, entryY, world)
+function Clump:placeFromEntry(entryX, entryY, world)
   local preferredAngle = angleOf(world.height / 2 - entryY, world.width / 2 - entryX)
   local bestX, bestY, bestDistance = self.x, self.y, -1
   local edge = world.wall or WORLD_EDGE
@@ -195,7 +195,7 @@ function Crawler:placeFromEntry(entryX, entryY, world)
   self.entryGraceTimer = 0.75
 end
 
-function Crawler:touchesPlayer(player)
+function Clump:touchesPlayer(player)
   if self.entryGraceTimer > 0 then
     return false
   end
@@ -204,7 +204,7 @@ function Crawler:touchesPlayer(player)
   return offsetX * offsetX + offsetY * offsetY <= reach * reach
 end
 
-function Crawler:beginFinalPhase()
+function Clump:beginFinalPhase()
   if self.phase >= 2 then
     return
   end
@@ -290,7 +290,7 @@ local function spawnBroodSpiders(self, enemies, world)
   return spawned
 end
 
-function Crawler:update(dt, player, world, enemies)
+function Clump:update(dt, player, world, enemies)
   local spawnedProjectiles, spawnedSpiders = {}, {}
   self.hitFlashTimer = math.max(0, self.hitFlashTimer - dt)
   if self.health < self.lastHealth then
@@ -388,7 +388,7 @@ function Crawler:update(dt, player, world, enemies)
   return spawnedProjectiles, spawnedSpiders
 end
 
-function Crawler:getFrame()
+function Clump:getFrame()
   if self.phase >= 2 then
     return 7
   end
@@ -398,4 +398,4 @@ function Crawler:getFrame()
   return math.floor(self.animationTime / 0.08) % 6 + 1
 end
 
-return Crawler
+return Clump

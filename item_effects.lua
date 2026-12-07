@@ -76,6 +76,7 @@ function ItemEffects.new()
     buh = nil,
     rings = {},
     puffs = {},
+    delayedSounds = {},
     homingSnapshot = {},
     shield = 0,
     garlicRefresh = 0,
@@ -92,6 +93,7 @@ function ItemEffects:clearRoom()
   self.homingSnapshot = {}
   self.rings = {}
   self.puffs = {}
+  self.delayedSounds = {}
   if self.buh then
     self.buh.snap = true -- reappears beside Matthew; blocks taken and size carry over
   end
@@ -108,6 +110,7 @@ function ItemEffects:clear()
   self.buh = nil
   self.rings = {}
   self.puffs = {}
+  self.delayedSounds = {}
   self.homingSnapshot = {}
   self.shield = 0
   self.garlicRefresh = 0
@@ -145,6 +148,19 @@ function ItemEffects:applyBleed(target, seconds)
   local entry = statusOf(self, target)
   entry.bleed = math.max(entry.bleed or 0, seconds or BLEED_TIME)
   entry.bleedTick = entry.bleedTick or BLEED_TICK
+end
+
+function ItemEffects:applyBurn(target, ticks, interval, damage)
+  local entry = statusOf(self, target)
+  entry.burnTicksRemaining = math.max(entry.burnTicksRemaining or 0, ticks or 5)
+  entry.burnInterval = interval or 0.75
+  entry.burnDamage = math.max(entry.burnDamage or 0, damage or 0)
+  entry.burnTimer = entry.burnTimer or entry.burnInterval
+end
+
+function ItemEffects:applyStun(target, seconds)
+  target.stunTimer = math.max(target.stunTimer or 0, seconds or 0)
+  statusOf(self, target).stun = target.stunTimer
 end
 
 -- Multiply the dt you give a slowed target's update by this.
@@ -544,7 +560,7 @@ function ItemEffects:popBuh(ctx, x, y)
   local buh = self.buh
   buh.hits = 0
   buh.regrow = 0
-  self.rings[#self.rings + 1] = { x = x, y = y, time = 0 }
+  self:addRing(x, y, 'buh', BUH_BLAST_RADIUS, BUH_RING_TIME)
   Sfx.play('mr_buh_pop', 0.95, 1.05)
   eachEnemyShot(ctx.enemyShots(), function(list, index, shot)
     if (shot.x - x) ^ 2 + (shot.y - y) ^ 2 <= BUH_BLAST_RADIUS * BUH_BLAST_RADIUS then
@@ -564,6 +580,15 @@ function ItemEffects:popBuh(ctx, x, y)
       end
     end
   end
+end
+
+function ItemEffects:clearShotsWithin(ctx, x, y, radius)
+  local radiusSquared = radius * radius
+  eachEnemyShot(ctx.enemyShots(), function(list, index, shot)
+    if (shot.x - x) ^ 2 + (shot.y - y) ^ 2 <= radiusSquared then
+      destroyShot(list, index, shot)
+    end
+  end)
 end
 
 local function updateBuh(self, dt, ctx)
@@ -750,6 +775,20 @@ function ItemEffects:steamPuff(x, y)
   self.puffs[#self.puffs + 1] = { x = x, y = y, time = 0 }
 end
 
+function ItemEffects:addRing(x, y, kind, maxRadius, duration)
+  self.rings[#self.rings + 1] = {
+    x = x, y = y, time = 0, kind = kind,
+    maxRadius = maxRadius, duration = duration,
+  }
+end
+
+function ItemEffects:queueSound(name, delay)
+  self.delayedSounds[#self.delayedSounds + 1] = {
+    name = name,
+    timer = math.max(0, delay or 0),
+  }
+end
+
 local function age(list, dt, lifetime)
   for index = #list, 1, -1 do
     list[index].time = list[index].time + dt
@@ -771,12 +810,26 @@ function ItemEffects:update(dt, ctx)
   updateGarlic(self, dt, ctx)
   updateTeddyBear(self, dt, ctx)
   updateShield(self, dt, ctx)
+  for index = #self.delayedSounds, 1, -1 do
+    local sound = self.delayedSounds[index]
+    sound.timer = sound.timer - dt
+    if sound.timer <= 0 then
+      if ctx.playSound then ctx.playSound(sound.name) end
+      table.remove(self.delayedSounds, index)
+    end
+  end
   for _, target in ipairs(ctx.targets()) do -- the Fire Extinguisher's wet status wears off
     if (target.wetSlowRemaining or 0) > 0 then
       Wet.update(target, dt)
     end
   end
-  age(self.rings, dt, BUH_RING_TIME)
+  for index = #self.rings, 1, -1 do
+    local ring = self.rings[index]
+    ring.time = ring.time + dt
+    if ring.time >= (ring.duration or BUH_RING_TIME) then
+      table.remove(self.rings, index)
+    end
+  end
   age(self.puffs, dt, STEAM_TIME)
   if self.lollipop then updateLollipop(self, dt, ctx) end
   if self.mirror then updateMirror(self, dt, ctx) end
@@ -826,6 +879,23 @@ function ItemEffects:update(dt, ctx)
         if entry.bleed <= 0 then
           entry.bleedTick = nil
         end
+      end
+      if (entry.burnTicksRemaining or 0) > 0 and target.alive then
+        entry.burnTimer = (entry.burnTimer or entry.burnInterval or 0.75) - dt
+        while entry.burnTimer <= 0 and entry.burnTicksRemaining > 0 and target.alive do
+          ctx.damage(target, entry.burnDamage or 0)
+          entry.burnTicksRemaining = entry.burnTicksRemaining - 1
+          entry.burnTimer = entry.burnTimer + (entry.burnInterval or 0.75)
+        end
+        if entry.burnTicksRemaining <= 0 then
+          entry.burnTicksRemaining = nil
+        end
+      end
+      if (target.stunTimer or 0) > 0 then
+        target.stunTimer = math.max(0, target.stunTimer - dt)
+        entry.stun = target.stunTimer
+      else
+        entry.stun = nil
       end
       local launch = entry.launch
       if launch then
@@ -1003,15 +1073,22 @@ function ItemEffects:drawOver(camera, player, lollipopImage, teddyBearImage, ren
       love.graphics.setLineWidth(1)
     end
   end
-  for _, ring in ipairs(self.rings) do -- Mr. Buh's air blast
-    local progress = ring.time / BUH_RING_TIME
+  for _, ring in ipairs(self.rings) do
+    local progress = math.min(1, ring.time / (ring.duration or BUH_RING_TIME))
     local x, y = math.floor(ring.x - camera.x), math.floor(ring.y - camera.y)
-    love.graphics.setColor(1, 1, 1, (1 - progress) * 0.9)
+    local red, green, blue = 1, 1, 1
+    if ring.kind == 'microwave' then
+      red, green, blue = 1, 0.44, 0.08
+    elseif ring.kind == 'earthquake' then
+      red, green, blue = 1, 0.68, 0.2
+    end
+    local radius = 10 + ((ring.maxRadius or BUH_BLAST_RADIUS) - 10) * progress
+    love.graphics.setColor(red, green, blue, (1 - progress) * 0.9)
     love.graphics.setLineWidth(4)
-    love.graphics.circle('line', x, y, 10 + (BUH_BLAST_RADIUS - 10) * progress)
+    love.graphics.circle('line', x, y, radius)
     love.graphics.setLineWidth(1)
-    love.graphics.setColor(1, 1, 1, (1 - progress) * 0.25)
-    love.graphics.circle('fill', x, y, 10 + (BUH_BLAST_RADIUS - 10) * progress)
+    love.graphics.setColor(red, green, blue, (1 - progress) * 0.25)
+    love.graphics.circle('fill', x, y, radius)
   end
   for _, puff in ipairs(self.puffs) do -- steam: three rising, widening blobs
     local progress = puff.time / STEAM_TIME
@@ -1039,6 +1116,23 @@ function ItemEffects:drawOver(camera, player, lollipopImage, teddyBearImage, ren
       if (entry.bleed or 0) > 0 then -- Kitchen Knife: falling blood drops
         love.graphics.setColor(0.75, 0.05, 0.08, 0.9)
         love.graphics.circle('fill', x, y + math.floor((time * 16) % 10), 2)
+      end
+      if (entry.burnTicksRemaining or 0) > 0 then
+        local flicker = 0.7 + 0.3 * math.sin(time * 31 + x)
+        love.graphics.setColor(1, 0.3, 0.04, flicker)
+        love.graphics.circle('fill', x - 5, y - 3 - math.floor((time * 19) % 4), 3)
+        love.graphics.circle('fill', x + 5, y - 5 - math.floor((time * 23 + 2) % 5), 2)
+        love.graphics.setColor(1, 0.72, 0.15, flicker * 0.8)
+        love.graphics.circle('fill', x, y - 9 - math.floor((time * 17 + 1) % 4), 2)
+      end
+      if (entry.stun or 0) > 0 then
+        love.graphics.setColor(1, 0.86, 0.38, 0.85)
+        for index = 1, 3 do
+          local angle = time * 5 + index * math.pi * 2 / 3
+          love.graphics.circle('fill',
+            x + math.floor(math.cos(angle) * 11),
+            y - 14 + math.floor(math.sin(angle) * 3), 2)
+        end
       end
     end
   end

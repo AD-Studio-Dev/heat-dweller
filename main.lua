@@ -15,7 +15,7 @@ local Aimless = require('aimless')
 local Linked = require('linked')
 local Centipede = require('centipede')
 local StationaryAngel = require('stationary_angel')
-local Crawler = require('crawler')
+local Clump = require('clump')
 local Viper = require('viper')
 local TheGeometric = require('the_geometric')
 local TheStuffing = require('the_stuffing')
@@ -93,7 +93,7 @@ local deathScreenImage
 local bossDeathParticles = {}
 local doorsLocked
 local gameState
-local crawler
+local clump
 local lilSnake
 local geometric
 local stuffing
@@ -129,7 +129,7 @@ local isPickingUpItem
 local pickupTimer
 local pickupNotification
 local pickupNotificationElapsed
-local pickupNotificationDuration = 3.4
+local pickupNotificationDuration = 3.2
 local matthewHurtSounds
 local extraSfx = { sweatIndex = 0 } -- deathSound, sweatSounds, deathPlayed
 local bossDefeatSound
@@ -144,7 +144,7 @@ local characterCarouselTarget = 1
 local bossDebugMenuOpen = false
 local bossDebugSelection = 1
 local debugBosses = {
-  { name = 'CLUMP', type = 'crawler', floorIndex = 1 },
+  { name = 'CLUMP', type = 'clump', floorIndex = 1 },
   { name = 'VIPER', type = 'lilsnake', floorIndex = 2 },
   { name = 'The Geometric', type = 'geometric', floorIndex = 3 },
   { name = 'Elemental Twins', type = 'elemental_twins', floorIndex = 3 },
@@ -232,6 +232,7 @@ View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cl
 -- A View field, not a local: main.lua is at Lua's 200-locals limit. Item ids used below.
 View.ITEM = { BURNT_COMPASS = 10, LOLLIPOP = 26, CREDIT_CARD = 27, CAN_OF_BEANS = 28, CARAMEL_APPLE = 30,
   SPICY_CHIP = 32, FACE_CREAM = 34, OVEN_MITTS = 38, MR_BUH = 39, UNLIT_CANDLE = 40,
+  MOMS_MUG = 41,
   SCYTHE = 20, KITCHEN_KNIFE = 18, FIRE_EXTINGUISHER = 23, PLAYDOUGH_SHIELD = 9, GARLIC = 15,
   UTENSILS = 17, MONOCLE = 25, CYBORG = 8, TEDDY_BEAR = 6 }
 -- Bread / Mallet can leave Matthew with no hearts: a sliver of HP, so the next hit kills.
@@ -1310,6 +1311,9 @@ local function resetPlayer()
               shot.scythe, shot.pierce = true, true
               shot.spin, shot.spinRate = 0, 14
             end
+            if player.hasMomsMug and not shot.metal and not shot.knife and not shot.scythe then
+              shot.sizeMultiplier = 0.78
+            end
             if shot.sticky or shot.knife or shot.metal then -- called on every hit, piercing or not
               local onHit = shot.onHit
               shot.onHit = function(target)
@@ -1354,7 +1358,11 @@ local function resetPlayer()
   -- Character damage bonus (Stella +1.5). Read lazily, so it also holds after Continue.
   local baseGetDamage = player.getDamage
   player.getDamage = function(self, ...)
-    return baseGetDamage(self, ...) + (selectedCharacter and selectedCharacter.damageBonus or 0)
+    local characterDamageBonus = selectedCharacter and selectedCharacter.damageBonus or 0
+    if self.hasMomsMug then
+      characterDamageBonus = characterDamageBonus * 0.35
+    end
+    return baseGetDamage(self, ...) + characterDamageBonus
   end
   View.cult:attach(player, View.owns)
   -- Monocle / Playdough Shield blocks, and the Shield's reflect window after a real hit.
@@ -1423,7 +1431,7 @@ local function resetPlayerRunState()
   roomIndex = 1
   currentRoom = nil
   enemies = {}
-  crawler = nil
+  clump = nil
   lilSnake = nil
   geometric = nil
   stuffing = nil
@@ -1940,7 +1948,7 @@ function love.load()
   ladder = nil
   bossDeathParticles = {}
   doorsLocked = true
-  crawler = nil
+  clump = nil
   lilSnake = nil
   geometric = nil
   stuffing = nil
@@ -2168,7 +2176,7 @@ saveRun = function()
     snowmanFamiliarTimer = snowmanFamiliarTimer,
     snowmanShotTimer = snowmanShotTimer,
     enemies = savedEnemies,
-    crawler = saveEntity(crawler, bossFields),
+    clump = saveEntity(clump, bossFields),
     lilSnake = saveEntity(lilSnake, snakeFields),
     geometric = saveEntity(geometric, geometricFields),
     stuffing = saveEntity(stuffing, stuffingFields),
@@ -2304,6 +2312,7 @@ continueRun = function()
     items.inventory[entry.id] = entry.count
     items.seen[entry.id] = true
   end
+  player.hasMomsMug = View.owns(View.ITEM.MOMS_MUG)
   for _, id in ipairs(snapshot.seenItems or {}) do
     items.seen[id] = true
   end
@@ -2340,7 +2349,7 @@ continueRun = function()
   end
 
   enterRoom(roomIndex, nil, true, true)
-  restoreEntity(crawler, snapshot.crawler)
+  restoreEntity(clump, snapshot.clump or snapshot.crawler)
   restoreEntity(lilSnake, snapshot.lilSnake)
   if lilSnake and snapshot.lilSnake and snapshot.lilSnake.activeSegments == nil then
     lilSnake.activeSegments = math.max(0,
@@ -2465,7 +2474,7 @@ continueRun = function()
     end
     startBasementMusic()
   end
-  renderer:updateBossHealth(crawler or lilSnake or geometric or stuffing or elementalTwins
+  renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or elementalTwins
     or View.sogface or View.big_broach or View.malice, 0)
   mainMenu.hasSave = true
   mainMenu.message = nil
@@ -2491,8 +2500,8 @@ local function updateSweatCombat(dt, targets)
   View.secrets:resolveShots(currentRoom, world)
 end
 
--- Crawler and Viper only move; unlike the other enemies they never touched
--- the player. Damage the player when they overlap: a Crawler hit or a Viper
+-- Clump and Viper only move; unlike the other enemies they never touched
+-- the player. Damage the player when they overlap: a Clump hit or a Viper
 -- head hit costs a full heart (boss damage), a Viper body hit costs half.
 -- Keeps a moving enemy out of every solid rectangle (box blocks and furniture) so it
 -- cannot walk through them. Circle against rectangle, like the player, so enemies slide
@@ -2550,11 +2559,13 @@ local function applyBossContactDamage()
   if not player or player.stats.health <= 0 then
     return
   end
-  if crawler and crawler.alive and not crawler.deathSequence
-      and crawler:touchesPlayer(player) then
+  if clump and clump.alive and (clump.stunTimer or 0) <= 0
+      and not clump.deathSequence
+      and clump:touchesPlayer(player) then
     player:takeDamage(nil, 'boss')
   end
-  if lilSnake and lilSnake.alive and not lilSnake.deathSequence then
+  if lilSnake and lilSnake.alive and (lilSnake.stunTimer or 0) <= 0
+      and not lilSnake.deathSequence then
     local part = lilSnake:touchesPlayer(player)
     if part == 'head' then
       player:takeDamage(nil, 'boss')
@@ -2674,7 +2685,19 @@ function View.collectBonusPickup(pickup)
   if kind ~= 'dollar' or not View.playDollarSound() then
     View.playPickupSound()
   end
-  View.bonusPopups[#View.bonusPopups + 1] = { text = text, x = pickup.x, y = pickup.y - 30, life = 1.2 }
+  local statKey = kind == 'dollar' and 'dollars'
+    or kind == 'flame' and 'flames'
+    or kind == 'screwdriver' and 'screwdrivers'
+  if statKey and items and items.statNotifications then
+    items.statNotifications[#items.statNotifications + 1] = {
+      x = player.x, y = player.y - 32, text = text, statKey = statKey,
+      positive = true, timer = 1.35, delay = 0,
+    }
+  else
+    View.bonusPopups[#View.bonusPopups + 1] = {
+      text = text, x = pickup.x, y = pickup.y - 30, life = 1.2,
+    }
+  end
   return true
 end
 
@@ -3130,8 +3153,8 @@ function love.update(dt)
   end
   player.foamEquipped = View.owns(View.ITEM.FIRE_EXTINGUISHER) and not View.hasRemote()
   local foamTargets = {}
-  if crawler then
-    foamTargets[#foamTargets + 1] = crawler
+  if clump then
+    foamTargets[#foamTargets + 1] = clump
   end
   if lilSnake and lilSnake.alive then
     for _, target in ipairs(lilSnake:getTargets()) do
@@ -3178,9 +3201,9 @@ function love.update(dt)
     world,
     currentRoom and currentRoom.layout.walls or {}
   )
-  if crawler then
+  if clump and (clump.stunTimer or 0) <= 0 then
     local spawnedProjectiles, spawnedSpiders =
-      crawler:update(dt * View.fx:timeScale(crawler), player, world, enemies)
+      clump:update(dt * View.fx:timeScale(clump), player, world, enemies)
     for _, projectile in ipairs(spawnedProjectiles) do
       acidProjectiles[#acidProjectiles + 1] = projectile
     end
@@ -3188,22 +3211,22 @@ function love.update(dt)
       enemies[#enemies + 1] = spider
     end
   end
-  if lilSnake then
+  if lilSnake and (lilSnake.stunTimer or 0) <= 0 then
     lilSnake:update(dt * View.fx:timeScale(lilSnake), player, world)
   end
-  if geometric then
+  if geometric and (geometric.stunTimer or 0) <= 0 then
     geometric:update(dt * View.fx:timeScale(geometric), player, world.solidObstacles)
   end
-  if stuffing then
+  if stuffing and (stuffing.stunTimer or 0) <= 0 then
     stuffing:update(dt * View.fx:timeScale(stuffing), player, world.solidObstacles)
   end
-  if elementalTwins then
+  if elementalTwins and (elementalTwins.stunTimer or 0) <= 0 then
     elementalTwins:update(dt * View.fx:timeScale(elementalTwins), player, world, View.flames)
   end
-  if View.sogface then
+  if View.sogface and (View.sogface.stunTimer or 0) <= 0 then
     View.sogface:update(dt * View.fx:timeScale(View.sogface), player, world.solidObstacles)
   end
-  if View.big_broach then
+  if View.big_broach and (View.big_broach.stunTimer or 0) <= 0 then
     -- Big Broach asks for real fly enemies (released shield flies, red chasers).
     for _, spawn in ipairs(View.big_broach:update(dt * View.fx:timeScale(View.big_broach), player, world.solidObstacles)) do
       if #enemies < 14 then
@@ -3215,7 +3238,7 @@ function love.update(dt)
       end
     end
   end
-  if View.malice then -- adds the minions she summons to `enemies`
+  if View.malice and (View.malice.stunTimer or 0) <= 0 then -- adds the minions she summons to `enemies`
     View.malice:update(dt * View.fx:timeScale(View.malice), player, world, enemies)
   end
   applyBossContactDamage()
@@ -3236,6 +3259,8 @@ function love.update(dt)
     if enemy and (enemy.zapTimer or 0) > 0 and enemy.alive then
       -- Zapped by the Remote: frozen in place (no AI, no attacks, no knockback drift).
       enemy.zapTimer = math.max(0, enemy.zapTimer - dt)
+    elseif enemy and (enemy.stunTimer or 0) > 0 and enemy.alive then
+      -- Earthquake Slam freezes AI; ItemEffects.update advances stunTimer.
     elseif enemy and type(enemy.update) == 'function' and enemy.alive then
       local spawned = enemy:update(dt * View.fx:timeScale(enemy), player, world)
       require('knockback').update(enemy, dt, world)
@@ -3268,7 +3293,7 @@ function love.update(dt)
   end
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or elementalTwins
+  local activeBoss = clump or lilSnake or geometric or stuffing or elementalTwins
     or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss then
     renderer:updateBossHealth(activeBoss, dt)
@@ -3321,6 +3346,10 @@ function love.update(dt)
   end
 
   player:syncEvolutions(items:getInventoryItems())
+  local previousStatNotifications = {}
+  for _, notification in ipairs(items.statNotifications) do
+    previousStatNotifications[notification] = true
+  end
   items:update(dt, player, function(definition)
     isPickingUpItem = true
     pickupTimer = 0.8
@@ -3330,6 +3359,12 @@ function love.update(dt)
     pauseGameAudio()
     waitingForPickupSound = true
   end)
+  for _, notification in ipairs(items.statNotifications) do
+    if not previousStatNotifications[notification]
+        and renderer:isHudStatNotification(notification) then
+      notification.timer = 1.35
+    end
+  end
   updateActiveEffects(dt)
 
   if waitingForPickupSound and not items:isPickupSoundPlaying() then
@@ -3355,7 +3390,7 @@ local function getLivingRoomTargets()
   for _, enemy in ipairs(enemies) do
     if enemy.alive then targets[#targets + 1] = enemy end
   end
-  if crawler and crawler.alive then targets[#targets + 1] = crawler end
+  if clump and clump.alive then targets[#targets + 1] = clump end
   if lilSnake and lilSnake.alive then
     for _, target in ipairs(lilSnake:getTargets()) do
       targets[#targets + 1] = target
@@ -3428,7 +3463,7 @@ function View.enemyShotLists()
   end
   addFrom(stuffing)
   addFrom(elementalTwins)
-  addFrom(crawler)
+  addFrom(clump)
   addFrom(lilSnake)
   addFrom(geometric)
   addFrom(View.sogface)
@@ -3440,15 +3475,58 @@ function View.enemyShotLists()
   return lists
 end
 
+function View.getOptionalItemSfx(name)
+  local cacheKey, path
+  if name == 'microwave_ding' then
+    cacheKey, path = 'microwaveDing', 'resources/sfx/microwave_ding.wav'
+  elseif name == 'microwave_wave' then
+    cacheKey, path = 'microwaveWave', 'resources/sfx/microwave_wave.wav'
+  else
+    return nil
+  end
+  local source = extraSfx[cacheKey]
+  if source == false then
+    return nil
+  end
+  if source then
+    return source
+  end
+  if not love.filesystem.getInfo(path) then
+    return nil
+  end
+  local loaded, result = pcall(love.audio.newSource, path, 'static')
+  if not loaded then
+    print('Could not load ' .. path .. ': ' .. tostring(result))
+    extraSfx[cacheKey] = false
+    return nil
+  end
+  extraSfx[cacheKey] = registerSfxSource(result)
+  return extraSfx[cacheKey]
+end
+
+function View.playItemSound(name)
+  local source = View.getOptionalItemSfx(name)
+  if not source then
+    return false
+  end
+  source:stop()
+  source:play()
+  return true
+end
+
 function View.fxContext()
   return {
     player = player,
+    playSound = View.playItemSound,
     hasBuh = View.owns(View.ITEM.MR_BUH),
     hasGarlic = View.owns(View.ITEM.GARLIC),
     hasTeddyBear = View.owns(View.ITEM.TEDDY_BEAR),
     reflectShot = function(dirX, dirY) -- Playdough Shield
       local shot = SweatProjectile.new(player.x, player.y, dirX, dirY)
       if shot then
+        if player.hasMomsMug then
+          shot.sizeMultiplier = 0.78
+        end
         shot.aimX, shot.aimY = math.cos(shot.angle), math.sin(shot.angle)
         sweatProjectiles[#sweatProjectiles + 1] = shot
       end
@@ -3533,14 +3611,23 @@ function activateHeldItem()
       tickTimer = 0,
     }
     successful = true
-  elseif definition.activeAction == 'charger' then
-    damageRoom(0, 0, 0, nil, 0.5)
-    if player.stats.health < 10 then -- no hearts left (View.FRAGILE_HP): the shock kills
-      player.stats.health = 0
-      gameState = 'game_over'
-      hardStopMusicSources()
-    else
-      player.stats.health = 10
+  elseif definition.activeAction == 'microwave' then
+    local ding = View.getOptionalItemSfx('microwave_ding')
+    local delay = ding and ding:getDuration() or 0.28
+    if type(delay) ~= 'number' or delay <= 0 then delay = 0.28 end
+    if ding then
+      ding:stop()
+      ding:play()
+    end
+    View.fx:queueSound('microwave_wave', delay)
+    View.fx:addRing(player.x, player.y, 'microwave',
+      math.max(world.width, world.height) * 0.55, 0.65)
+    local damage = player:getDamage()
+    damageRoom(3 * damage, 0, 0)
+    for _, target in ipairs(getLivingRoomTargets()) do
+      if target.alive then
+        View.fx:applyBurn(target, 5, 0.75, 0.20 * damage)
+      end
     end
     successful = true
   elseif definition.activeAction == 'oven_mitts' then
@@ -3587,13 +3674,29 @@ function activateHeldItem()
   elseif definition.activeAction == 'hand_mirror' then
     successful = View.fx:startMirror(player)
   elseif definition.activeAction == 'mallet' then
-    local successChance = math.min(1, 0.25 + math.max(0, player.stats.luck) * 0.02)
-    if math.random() < successChance then
-      damageRoom(player:getDamage() * 0.25, 0, 0)
-    elseif player.stats.health >= 10 then
-      player.stats.health = 10 -- left with half a heart
-    else
-      player.stats.health = View.FRAGILE_HP -- less than that: no hearts (die in one hit)
+    local radius = 190
+    local radiusSquared = radius * radius
+    triggerScreenShake(12, 0.25)
+    View.Sfx.play('flame_explode')
+    View.fx:addRing(player.x, player.y, 'earthquake', radius, 0.36)
+    View.fx:clearShotsWithin(View.fxContext(), player.x, player.y, radius)
+    for _, target in ipairs(enemies) do
+      if target.alive then
+        local dx, dy = target.x - player.x, target.y - player.y
+        local distanceSquared = dx * dx + dy * dy
+        if distanceSquared <= radiusSquared then
+          local distance = math.sqrt(distanceSquared)
+          if distance < 1 then
+            dx, dy, distance = 0, -1, 1
+          end
+          View.fx:launch(target, dx / distance, dy / distance, 560, 0.24)
+        end
+      end
+    end
+    for _, target in ipairs(getLivingRoomTargets()) do
+      if target.alive then
+        View.fx:applyStun(target, 2.5)
+      end
     end
     successful = true
   end
@@ -3760,7 +3863,7 @@ local function captureGameplayPauseFrame()
   for _, splash in ipairs(sweatSplashes) do
     renderer:drawSweatSplash(splash, world.camera)
   end
-  renderer:drawCrawler(crawler, world.camera)
+  renderer:drawClump(clump, world.camera)
   renderer:drawGeometric(geometric, world.camera)
   renderer:drawStuffing(stuffing, world.camera)
   renderer:drawElementalTwins(elementalTwins, world.camera)
@@ -3794,7 +3897,7 @@ local function captureGameplayPauseFrame()
     renderer)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
-  items:drawStatNotifications(world.camera)
+  renderer:drawStatNotifications(items, world.camera)
   world.camera.x, world.camera.y = cameraX, cameraY
   renderer:drawHud(player, items, rooms)
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
@@ -3802,7 +3905,7 @@ local function captureGameplayPauseFrame()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or elementalTwins
+    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or elementalTwins
       or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
@@ -3846,7 +3949,7 @@ function drawGameplayScene(shakeX, shakeY)
   for _, splash in ipairs(sweatSplashes) do
     renderer:drawSweatSplash(splash, world.camera)
   end
-  renderer:drawCrawler(crawler, world.camera)
+  renderer:drawClump(clump, world.camera)
   renderer:drawGeometric(geometric, world.camera)
   renderer:drawStuffing(stuffing, world.camera)
   renderer:drawElementalTwins(elementalTwins, world.camera)
@@ -3880,7 +3983,7 @@ function drawGameplayScene(shakeX, shakeY)
     renderer)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
-  items:drawStatNotifications(world.camera)
+  renderer:drawStatNotifications(items, world.camera)
   world.camera.x, world.camera.y = cameraX, cameraY
 end
 
@@ -4077,7 +4180,7 @@ View.drawFrame = function()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(crawler or lilSnake or geometric or stuffing or elementalTwins
+    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or elementalTwins
       or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
@@ -5092,8 +5195,8 @@ function updateBossDeathSequence(dt, boss)
   if sequence.timer <= 0 then
     if not sequence.finished then
       sequence.finished = true
-      if crawler == boss then
-        crawler = nil
+      if clump == boss then
+        clump = nil
       elseif lilSnake == boss then
         lilSnake = nil
       elseif geometric == boss then
@@ -5129,7 +5232,7 @@ function areAllRoomEnemiesDefeated()
   end
 
   -- A boss variable stays set while it is alive and during its death sequence.
-  if crawler or lilSnake or geometric or stuffing or elementalTwins
+  if clump or lilSnake or geometric or stuffing or elementalTwins
       or View.sogface or View.big_broach or View.malice then
     return false
   end
@@ -5138,7 +5241,7 @@ end
 
 -- True while a boss is alive or still playing its death sequence.
 function bossBattleOngoing()
-  return (crawler or lilSnake or geometric or stuffing or elementalTwins
+  return (clump or lilSnake or geometric or stuffing or elementalTwins
     or View.sogface or View.big_broach or View.malice) ~= nil
 end
 
@@ -5150,7 +5253,7 @@ end
 
 function spawnRoomEnemies(room)
   enemies = {}
-  crawler = nil
+  clump = nil
   lilSnake = nil
   geometric = nil
   stuffing = nil
@@ -5183,9 +5286,11 @@ function spawnRoomEnemies(room)
         angelCount = angelCount + 1
         enemy = StationaryAngel.new(definition)
       end
-    elseif definition.type == 'crawler' then
-      crawler = Crawler.new(world)
-      crawler.onScreenShake = function(strength)
+    elseif definition.type == 'clump' or definition.type == 'crawler' then
+      clump = Clump.new(world)
+      definition.type = 'clump'
+      room.bossType = room.bossType == 'crawler' and 'clump' or room.bossType
+      clump.onScreenShake = function(strength)
         triggerScreenShake(strength)
       end
     elseif definition.type == 'lilsnake' then
@@ -5288,7 +5393,10 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     currentRoom.rewardSpawned = items:spawnTreasure(world.width / 2, world.height / 2)
   end
   bossDefeated = currentRoom.cleared and currentRoom.boss or false
-  bossIntroType = currentRoom.bossType or 'crawler'
+  if currentRoom.bossType == 'crawler' then
+    currentRoom.bossType = 'clump'
+  end
+  bossIntroType = currentRoom.bossType or 'clump'
   acidProjectiles = {}
   ladder = nil
   View.victoryExit = nil
@@ -5304,10 +5412,10 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     startY = View.ENTRY_OFFSET
   end
   player.x, player.y = startX, startY
-  if crawler then
+  if clump then
     world.solidObstacles = Rooms.solidRects(currentRoom.layout)
     world.floorHoles = currentRoom.layout.floorHoles or {}
-    crawler:placeFromEntry(startX, startY, world)
+    clump:placeFromEntry(startX, startY, world)
   end
 
   if currentRoom.boss and not currentRoom.cleared and not skipBossIntro then
@@ -6140,7 +6248,7 @@ function resumeGameAudio()
 
     local bossEncounterActive = currentRoom and currentRoom.boss and not currentRoom.cleared
     local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss
-      and (crawler or lilSnake or geometric or stuffing or elementalTwins
+      and (clump or lilSnake or geometric or stuffing or elementalTwins
         or View.sogface or View.big_broach or View.malice))
     if bossBattleActive or gameState == 'boss_intro' then
       if skyMusic then
@@ -6171,7 +6279,7 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
     return
   end
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or elementalTwins
+  local activeBoss = clump or lilSnake or geometric or stuffing or elementalTwins
     or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
@@ -6253,7 +6361,8 @@ loadFloor = function(floorIndex)
   View.runBosses = View.runBosses or {}
   for _, previousRoom in ipairs(rooms or {}) do
     if previousRoom.boss and previousRoom.bossType then
-      View.runBosses[previousRoom.bossType] = true
+      View.runBosses[previousRoom.bossType == 'crawler' and 'clump'
+        or previousRoom.bossType] = true
     end
   end
   View.settleCreditCard()
@@ -6267,7 +6376,7 @@ loadFloor = function(floorIndex)
   exploredRooms = {}
   seenRooms = {}
   enemies = {}
-  crawler = nil
+  clump = nil
   lilSnake = nil
   geometric = nil
   View.sogface = nil
@@ -6327,10 +6436,11 @@ function finishFloorTransition()
   return true
 end
 
-function triggerScreenShake(strength)
+function triggerScreenShake(strength, duration)
   if not screenShakeEnabled then
     return
   end
+  screenShakeDuration = duration or 0.2
   screenShakeTime = screenShakeDuration
   screenShakeStrength = math.max(screenShakeStrength or 0, strength)
 end
@@ -6435,7 +6545,7 @@ function drawSpecialRoomContents()
     end
   end
 
-  local activeBoss = crawler or lilSnake or geometric or stuffing or elementalTwins
+  local activeBoss = clump or lilSnake or geometric or stuffing or elementalTwins
     or View.sogface or View.big_broach or View.malice
   if activeBoss and activeBoss.deathSequence then
     local progress = 1 - activeBoss.deathSequence.timer / activeBoss.deathSequence.duration

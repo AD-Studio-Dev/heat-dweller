@@ -733,7 +733,7 @@ local function addDread(random, rooms)
   end
 end
 
--- `excludedBosses` (optional set, e.g. { crawler = true }) lists bosses already used earlier
+-- `excludedBosses` (optional set, e.g. { clump = true }) lists bosses already used earlier
 -- in this run; the boss pool skips them so a boss never repeats within one run.
 function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   -- The first argument (an old room limit) is ignored: Rooms.roomCount decides.
@@ -793,7 +793,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   local bossRoom = rooms[bossId]
   local bossTypes
   if floorType == 'basement' or floorType == 'living_room' then
-    bossTypes = { 'crawler', 'lilsnake', 'sogface' }
+    bossTypes = { 'clump', 'lilsnake', 'sogface' }
   elseif floorType == 'kitchen' then
     bossTypes = { 'elemental_twins' }
   elseif floorType == 'bedroom' then
@@ -805,7 +805,8 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   end
   local bossPool = {}
   for _, candidate in ipairs(bossTypes) do
-    if not (excludedBosses and excludedBosses[candidate]) then
+    if not (excludedBosses and (excludedBosses[candidate]
+        or (candidate == 'clump' and excludedBosses.crawler))) then
       bossPool[#bossPool + 1] = candidate
     end
   end
@@ -826,6 +827,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     end
   end
   local bossNames = {
+    clump = 'Clump Nest',
     crawler = 'Clump Nest',
     lilsnake = "Lil' Snake Den",
     geometric = 'Geometric Core',
@@ -835,6 +837,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     big_broach = 'Big Broach Nest',
     malice = "Malice's Rafters",
   }
+  bossRoom.bossType = bossRoom.bossType == 'crawler' and 'clump' or bossRoom.bossType
   bossRoom.name = bossNames[bossRoom.bossType]
   bossRoom.boss = true
   bossRoom.enemies = { { type = bossRoom.bossType } }

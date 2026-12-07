@@ -46,6 +46,11 @@ function Enemy:update(dt, player)
     self.hitFlashTimer = 0.11
   end
   self.lastHealth = self.health
+  self.stunTimer = math.max(0, (self.stunTimer or 0) - dt)
+  if self.stunTimer > 0 then
+    self.animationTime = self.animationTime + dt
+    return
+  end
   local speedScale = Wet.update(self, dt)
 
   local distanceX = player.x - self.x

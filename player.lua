@@ -69,6 +69,7 @@ function Player.new(config)
     pickupTime = 0,
     pickupBounceDuration = config.pickupBounceDuration or 0.15, -- pickup_1, then hold pickup_2
     hasCyborg = false,
+    hasMomsMug = false,
 
     facing = 'down',
     walkFacing = 'down',
@@ -117,6 +118,9 @@ function Player.new(config)
 end
 
 function Player:applyItem(item)
+  if tonumber(item.id) == 41 then
+    self.hasMomsMug = true
+  end
   local effects = item.effects or {}
 
   for stat, amount in pairs(effects) do
@@ -183,6 +187,9 @@ function Player:getDamage()
     if self.evolutions[name] then
       damage = damage * (evolution.damageMultiplier or 1)
     end
+  end
+  if self.hasMomsMug then
+    damage = damage * 0.35
   end
   return damage
 end
@@ -440,7 +447,11 @@ end
 -- The stat-based fire rate is capped before any temporary burst effects are applied.
 function Player:getShotsPerSecond()
   local baseRate = (1 / self.sweatShotDelay) + (self.stats.fireRate or 0)
-  return clamp(baseRate, 0.5, Player.MAX_SHOTS_PER_SECOND)
+  local rate = clamp(baseRate, 0.5, Player.MAX_SHOTS_PER_SECOND)
+  if self.hasMomsMug then
+    return clamp(rate * 2.5, 0.5, 10.5)
+  end
+  return rate
 end
 
 function Player:getFireCooldown()
