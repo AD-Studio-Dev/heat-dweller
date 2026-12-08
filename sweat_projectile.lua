@@ -45,7 +45,6 @@ function SweatProjectile.new(x, y, directionX, directionY)
     y = y - 22 + directionY * 10,
     vx = math.cos(angle) * projectileSpeed,
     vy = math.sin(angle) * projectileSpeed,
-    angle = angle,
     distance = 0,
     alive = true,
   }

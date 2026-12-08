@@ -3546,7 +3546,8 @@ function View.fxContext()
         if player.hasMomsMug then
           shot.sizeMultiplier = 0.78
         end
-        shot.aimX, shot.aimY = math.cos(shot.angle), math.sin(shot.angle)
+        local speed = math.sqrt(shot.vx * shot.vx + shot.vy * shot.vy)
+        shot.aimX, shot.aimY = shot.vx / speed, shot.vy / speed
         sweatProjectiles[#sweatProjectiles + 1] = shot
       end
     end,
@@ -4066,7 +4067,7 @@ View.drawFrame = function()
     love.graphics.rectangle('fill', 0, screenHeight - 44, screenWidth, 44)
     love.graphics.setColor(1, 0.9, 0.78, 1)
     love.graphics.setFont(renderer.smallFont)
-    love.graphics.printf('PRESS ANY KEY OR BUTTON TO SKIP', 0, screenHeight - 32, screenWidth, 'center')
+    love.graphics.printf('PRESS ANY KEY OR CLICK TO SKIP', 0, screenHeight - 32, screenWidth, 'center')
     return
   elseif gameState == 'cutscene_fallback' then
     local width, height = love.graphics.getDimensions()
@@ -4077,7 +4078,7 @@ View.drawFrame = function()
     love.graphics.printf('CUTSCENE TEMPLATE', 0, height * 0.44, width, 'center')
     love.graphics.setColor(0.82, 0.75, 0.62, 1)
     love.graphics.setFont(renderer.smallFont)
-    love.graphics.printf('PRESS ANY KEY OR BUTTON TO CONTINUE', 0, height * 0.56, width, 'center')
+    love.graphics.printf('PRESS ANY KEY OR CLICK TO CONTINUE', 0, height * 0.56, width, 'center')
     return
   end
 
@@ -4471,134 +4472,6 @@ function love.keypressed(key)
     return
   end
 
-end
-
-function love.gamepadpressed(_, button)
-  if gameState == 'opening_cutscene' or gameState == 'cutscene_fallback' then
-    finishOpeningCutscene()
-    return
-  end
-
-  if gameState == 'victory' then
-    View.leaveVictory(View.victoryScreen:gamepadpressed(button))
-    return
-  end
-
-  if gameState == 'playing' then
-    if input:isFlameButton(button) and not isPickingUpItem then
-      View.flames:place(player)
-    end
-    return
-  end
-
-  if gameState == 'title' then
-    local action = mainMenu:gamepadpressed(button)
-    if action == 'new_game' then
-      beginNewRunSelection()
-    elseif action == 'continue_run' then
-      local loaded, loadError = continueRun()
-      if not loaded then
-        mainMenu.message = tostring(loadError)
-        print(mainMenu.message)
-      end
-    elseif action == 'quit' then
-      love.event.quit()
-    end
-    return
-  end
-
-  if gameState == 'paused' then
-    if button == 'start' then
-      resumePausedAudio()
-      gameState = 'playing'
-    else
-      local action = mainMenu:pauseGamepadpressed(button, input)
-      if action == 'resume' then
-        resumePausedAudio()
-        gameState = 'playing'
-      elseif action == 'quit_to_title' then
-        local saved, saveError = saveRun()
-        if not saved then
-          mainMenu.message = 'Save failed: ' .. tostring(saveError)
-          print(mainMenu.message)
-        end
-        bossIntroMusic:stop()
-        bossFightMusic:stop()
-        stopBasementMusic(false)
-        View.stopFloorTrackMusic(false)
-        backgroundMusic:stop()
-        gameState = 'title'
-        mainMenu:resetNavigation('main')
-        mainMenu.selection = 1
-        mainMenu.cursorY = 0
-      end
-    end
-    return
-  end
-
-  if gameState == 'character_select' then
-    if bossDebugMenuOpen then
-      if button == 'b' then
-        bossDebugMenuOpen = false
-      elseif button == 'dpup' then
-        bossDebugSelection = (bossDebugSelection - 2) % #debugBosses + 1
-      elseif button == 'dpdown' then
-        bossDebugSelection = bossDebugSelection % #debugBosses + 1
-      elseif button == 'a' or button == 'start' then
-        startBossDebug(debugBosses[bossDebugSelection].type)
-      end
-      return
-    end
-    if button == 'b' then
-      if mainMenu:back() then
-        gameState = 'title'
-      end
-    elseif button == 'dpleft' then
-      changeCharacter(-1)
-      menuSwitchSound:stop()
-      menuSwitchSound:play()
-    elseif button == 'dpright' then
-      changeCharacter(1)
-      menuSwitchSound:stop()
-      menuSwitchSound:play()
-    elseif button == 'a' or button == 'start' then
-      startGame()
-    end
-  end
-end
-
-function love.gamepadaxis(_, axis, value)
-  if (gameState == 'opening_cutscene' or gameState == 'cutscene_fallback')
-      and math.abs(value) > 0.6 then
-    finishOpeningCutscene()
-    return
-  end
-
-  if gameState == 'victory' then
-    View.victoryScreen:gamepadaxis(axis, value)
-    return
-  end
-
-  if gameState == 'paused' then
-    mainMenu:pauseGamepadaxis(axis, value, input)
-    return
-  end
-
-  if gameState == 'title' then
-    local action = mainMenu:gamepadaxis(axis, value)
-    if action == 'new_game' then
-      beginNewRunSelection()
-    elseif action == 'continue_run' then
-      local loaded, loadError = continueRun()
-      if not loaded then
-        mainMenu.message = tostring(loadError)
-        print(mainMenu.message)
-      end
-    elseif action == 'quit' then
-      love.event.quit()
-    end
-
-  end
 end
 
 -- drawWorld() for screens that don't go through the gameplay camera: puts the
@@ -6569,6 +6442,7 @@ function chooseCultistPrice()
     timer = 0,
     duration = 0.55,
   }
+  View.Sfx.play('cultist_confirm')
   if sacrificedName then
     items.statNotifications[#items.statNotifications + 1] = {
       x = player.x,

@@ -10,6 +10,7 @@ local COPIES = 3 -- taken in turn, so quick repeats overlap instead of cutting o
 -- sound name -> file names (without extension) that are variants of it
 local FILES = {
   dollar_pickup = { 'dollar_pickup' },
+  cultist_confirm = { 'cultist_confirm' },
   flame_place = { 'flame_place' },
   flame_explode = { 'flame_explode' },
   oven_mitts_hiss = { 'moms_oven_mitts_hiss' },

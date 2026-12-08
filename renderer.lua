@@ -3443,7 +3443,7 @@ function Renderer:drawSweatProjectile(projectile, camera)
       love.graphics.setColor(0.68, 0.74, 0.8, 1)
     end
     love.graphics.draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
-      projectile.angle or 0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
+      0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
@@ -3508,7 +3508,7 @@ function Renderer:drawSweatProjectile(projectile, camera)
     image,
     snap(projectile.x - camera.x),
     snap(projectile.y - camera.y),
-    projectile.angle,
+    0,
     2 * (projectile.sizeMultiplier or 1),
     2 * (projectile.sizeMultiplier or 1),
     image:getWidth() / 2,

@@ -8,7 +8,7 @@ local Player = require('player')
 Cultist.ITEM_OATH, Cultist.ITEM_CANDLE = 19, 40
 Cultist.COST_LABELS = {
   heart = '1 HEART + 0.5 DMG',
-  speed = '-0.15 SPEED',
+  speed = '-0.12 SPEED',
   item = '1 RANDOM ITEM',
 }
 
@@ -59,7 +59,7 @@ function Cultist.payDealCost(costType, player, items, excludedItemId)
   elseif costType == 'speed' then
     player.speed = math.max(
       Player.MIN_SPEED * Player.SPEED_SCALE,
-      player.speed - 0.15 * Player.SPEED_SCALE
+      player.speed - 0.12 * Player.SPEED_SCALE
     )
   elseif costType == 'item' then
     local sacrificed = items:removeRandomOwnedItem(player, excludedItemId)

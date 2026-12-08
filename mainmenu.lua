@@ -175,15 +175,12 @@ function MainMenu.new(renderer, switchSound, selectSound, cancelSound)
     pauseFrameCanvas = nil,
     pauseCaptureDirty = true,
     pendingBinding = nil,
-    pauseStickDirection = 0,
     itemSelectorOpen = false,
     itemSelectorQuery = '',
     itemSelectorIndex = 1,
     itemSelectorScroll = 0,
     itemSelectorItems = {},
     itemSelectorMessage = nil,
-    leftStickDirection = 0,
-    leftStickHorizontalDirection = 0,
     itemSelection = 1,
     optionY = {},
     hasSave = false,
@@ -430,7 +427,6 @@ function MainMenu:openPause()
   self.pauseScreen = 'main'
   self.pauseCaptureDirty = true
   self.pendingBinding = nil
-  self.pauseStickDirection = 0
   self.itemSelection = 1
   self.backInputCooldown = 0
 end
@@ -547,41 +543,6 @@ function MainMenu:pauseKeypressed(key, input)
       return 'quit_to_title'
     end
   end
-end
-
-function MainMenu:pauseGamepadpressed(button, input)
-  if self.pendingBinding then
-    return
-  end
-  if button == 'dpup' then
-    self:pauseKeypressed('up', input)
-  elseif button == 'dpdown' then
-    self:pauseKeypressed('down', input)
-  elseif button == 'a' or button == 'start' then
-    self:pauseKeypressed('return', input)
-  elseif button == 'b' then
-    if self.pauseScreen == 'main' then
-      if self.backInputCooldown > 0 then
-        return
-      end
-      self.backInputCooldown = 0.28
-      playSound(self.cancelSound or self.switchSound)
-      return 'resume'
-    end
-    self:pauseKeypressed('escape', input)
-  end
-end
-
-function MainMenu:pauseGamepadaxis(axis, value, input)
-  if axis ~= 'lefty' then
-    return
-  end
-
-  local direction = value < -0.6 and -1 or value > 0.6 and 1 or 0
-  if direction ~= 0 and direction ~= self.pauseStickDirection then
-    self:pauseGamepadpressed(direction < 0 and 'dpup' or 'dpdown', input)
-  end
-  self.pauseStickDirection = direction
 end
 
 function MainMenu:drawPause(input, items)
@@ -961,52 +922,6 @@ function MainMenu:keypressed(key)
   end
 end
 
-function MainMenu:gamepadpressed(button)
-  if button == 'dpup' or button == 'leftshoulder' then
-    self:moveSelection(-1)
-  elseif button == 'dpdown' or button == 'rightshoulder' then
-    self:moveSelection(1)
-  elseif button == 'dpleft' then
-    if self.screen == 'options' then
-      if self.settingsSelection == 3 then self:adjustSetting(0) else self:adjustSetting(-1) end
-    elseif self.screen == 'quit' then
-      self.quitSelection = 1
-      playSound(self.switchSound)
-    elseif self.screen == 'extras' then
-      self:moveSelection(-1)
-    end
-  elseif button == 'dpright' then
-    if self.screen == 'options' then
-      if self.settingsSelection == 3 then self:adjustSetting(0) else self:adjustSetting(1) end
-    elseif self.screen == 'quit' then
-      self.quitSelection = 2
-      playSound(self.switchSound)
-    elseif self.screen == 'extras' then
-      self:moveSelection(1)
-    end
-  elseif button == 'a' or button == 'start' then
-    return self:confirm()
-  elseif button == 'b' then
-    self:back()
-  end
-end
-
-function MainMenu:gamepadaxis(axis, value)
-  if axis == 'lefty' then
-    local direction = value < -0.6 and -1 or value > 0.6 and 1 or 0
-    if direction ~= 0 and direction ~= self.leftStickDirection then
-      self:moveSelection(direction)
-    end
-    self.leftStickDirection = direction
-  elseif axis == 'leftx' and self.screen == 'options' then
-    local direction = value < -0.6 and -1 or value > 0.6 and 1 or 0
-    if direction ~= 0 and direction ~= self.leftStickHorizontalDirection then
-      if self.settingsSelection == 3 then self:adjustSetting(0) else self:adjustSetting(direction) end
-    end
-    self.leftStickHorizontalDirection = direction
-  end
-end
-
 -- Main menu entry under the pointer; self.optionY holds each row's centre.
 function MainMenu:mainOptionAt(x, y)
   if math.abs(x - love.graphics.getWidth() / 2) > OPTION_HIT_HALF_WIDTH then
@@ -1372,7 +1287,7 @@ function MainMenu:draw(input)
     end
     love.graphics.setColor(DIM)
     love.graphics.setFont(self.renderer.smallFont)
-    love.graphics.printf('LEFT / RIGHT ADJUST     ENTER TO TOGGLE     ESC / B BACK', 0, height - 42, width, 'center')
+    love.graphics.printf('LEFT / RIGHT ADJUST     ENTER TO TOGGLE     ESC BACK', 0, height - 42, width, 'center')
   elseif self.screen == 'extras' then
     drawScribble('EXTRAS / STATS', centerX, height * 0.285, self.renderer.bigFont, WARM)
     love.graphics.setFont(self.renderer.smallFont)
@@ -1405,7 +1320,7 @@ function MainMenu:draw(input)
       love.graphics.printf('Collect items during a run to discover them here.', 24, height * 0.59, width - 48, 'center')
     end
     love.graphics.setColor(DIM)
-    love.graphics.printf(string.format('UP / DOWN PAGE %d / %d     ESC / B / ENTER - BACK',
+    love.graphics.printf(string.format('UP / DOWN PAGE %d / %d     ESC / ENTER - BACK',
       self.extrasPage, self.extrasPageCount), 0, height - 42, width, 'center')
   elseif self.screen == 'quit' then
     local boxWidth, boxHeight = math.min(520, width - 36), 190

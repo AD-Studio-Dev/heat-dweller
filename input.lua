@@ -24,9 +24,9 @@ function Input.new()
   }, Input)
 end
 
--- Placing a Flame: either Shift key, or the gamepad's right shoulder button. These
--- are kept out of `bindings`; a Shift key the player assigns to another action in
--- the keybind menu stops placing Flames, so one press never does both.
+-- Placing a Flame: either Shift key. These are kept out of `bindings`; a Shift key
+-- assigned to another action in the keybind menu stops placing Flames, so one press
+-- never does both.
 function Input:isFlameKey(key)
   if key ~= 'lshift' and key ~= 'rshift' then
     return false
@@ -37,10 +37,6 @@ function Input:isFlameKey(key)
     end
   end
   return true
-end
-
-function Input:isFlameButton(button)
-  return button == 'rightshoulder'
 end
 
 function Input:getAttackDirection(key)
@@ -67,14 +63,6 @@ function Input:update()
     left = love.keyboard.isDown(self.bindings.attackLeft),
     right = love.keyboard.isDown(self.bindings.attackRight),
   }
-  for _, joystick in ipairs(love.joystick.getJoysticks()) do
-    if joystick:isGamepad() then
-      attackDirections.up = attackDirections.up or joystick:isGamepadDown('dpup')
-      attackDirections.down = attackDirections.down or joystick:isGamepadDown('dpdown')
-      attackDirections.left = attackDirections.left or joystick:isGamepadDown('dpleft')
-      attackDirections.right = attackDirections.right or joystick:isGamepadDown('dpright')
-    end
-  end
   self.attackDirections = {
     up = attackDirections.up,
     down = attackDirections.down,
