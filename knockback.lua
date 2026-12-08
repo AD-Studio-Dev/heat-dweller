@@ -24,7 +24,9 @@ local MAX_SPEED = 320      -- stacked hits can never launch an enemy faster than
 local STACK_FRACTION = 0.4  -- a hit landing while already knocked back adds only this much
 local STOP_SPEED = 5
 
-Knockback.KINDS = { scar = true, spider = true, fly = true, centipede = true }
+Knockback.KINDS = {
+  scar = true, gob = true, gunk = true, spider = true, fly = true, centipede = true,
+}
 
 local function enemySize(enemy)
   return math.max(enemy.width or REFERENCE_SIZE, enemy.height or REFERENCE_SIZE)

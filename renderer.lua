@@ -308,6 +308,8 @@ function Renderer.new(atlas)
   end
   local renderer = setmetatable({ atlas = atlas }, Renderer)
   renderer.enemyImage = love.graphics.newImage('resources/gfx/monsters/scar.png')
+  renderer.gobImage = love.graphics.newImage('resources/gfx/monsters/gob.png')
+  renderer.gunkImage = love.graphics.newImage('resources/gfx/monsters/gunk.png')
   renderer.spiderImage = love.graphics.newImage('resources/gfx/monsters/spider.png')
   renderer.centipedeImage = love.graphics.newImage('resources/gfx/monsters/centipede.png')
   renderer.stationaryAngelImage = love.graphics.newImage('resources/gfx/monsters/stationaryangel.png')
@@ -471,6 +473,8 @@ function Renderer.new(atlas)
     'resources/gfx/ui/boss/bossname_the_geometric.png')
   renderer.stuffingNameImage = loadBossName('resources/gfx/ui/boss/bossname_the_stuffing.png')
   renderer.enemyImage:setFilter('nearest', 'nearest')
+  renderer.gobImage:setFilter('nearest', 'nearest')
+  renderer.gunkImage:setFilter('nearest', 'nearest')
   renderer.spiderImage:setFilter('nearest', 'nearest')
   renderer.centipedeImage:setFilter('nearest', 'nearest')
   renderer.geometricImage:setFilter('nearest', 'nearest')
@@ -486,6 +490,15 @@ function Renderer.new(atlas)
   renderer.playerIconImage:setFilter('nearest', 'nearest')
   renderer.vsImage:setFilter('nearest', 'nearest')
   renderer.enemyQuads = {}
+  renderer.gobQuads = {}
+  renderer.gunkQuads = {}
+  for frame = 1, 3 do
+    local x = (frame - 1) * 32
+    renderer.gobQuads[frame] = love.graphics.newQuad(
+      x, 0, 32, 32, renderer.gobImage:getDimensions())
+    renderer.gunkQuads[frame] = love.graphics.newQuad(
+      x, 0, 32, 32, renderer.gunkImage:getDimensions())
+  end
   -- spider.png: 4 frames of 16 x 16 in a row. Frame 1 is the idle pose; 1 -> 4 loops to walk.
   renderer.spiderQuads = {}
   for frame = 1, 4 do
@@ -1073,6 +1086,44 @@ end
 
 function Renderer:drawEnemy(enemy, camera)
   if not enemy.alive then
+    return
+  end
+
+  if enemy.kind == 'gob' or enemy.kind == 'scar' or enemy.kind == 'gunk' then
+    local isGunk = enemy.kind == 'gunk'
+    local image = isGunk and self.gunkImage or self.gobImage
+    local quads = isGunk and self.gunkQuads or self.gobQuads
+    local frame = type(enemy.getFrame) == 'function' and enemy:getFrame() or 1
+    local baseScale = isGunk and 1.125 or 2
+    local scaleX, scaleY = baseScale, baseScale
+    if frame == 2 then
+      scaleX, scaleY = baseScale * 1.08, baseScale * 0.68
+    elseif frame == 3 then
+      local speed = math.sqrt((enemy.slideVX or 0) ^ 2 + (enemy.slideVY or 0) ^ 2)
+      local stretch = math.min(1, speed / (enemy.slideSpeed or (isGunk and 320 or 390)))
+      scaleX, scaleY = baseScale * (1 + stretch * 0.08), baseScale * (1 - stretch * 0.08)
+    end
+
+    local centerX, centerY = enemy.x - camera.x, enemy.y - camera.y
+    local hopProgress = 0
+    if isGunk and (enemy.hopTimer or 0) > 0 then
+      hopProgress = 1 - math.max(0, math.min(1,
+        enemy.hopTimer / math.max(enemy.hopDuration or 0.32, 0.001)))
+    end
+    local hopOffset = math.sin(hopProgress * math.pi) * (isGunk and 13 or 0)
+    local idleBob = frame == 1 and math.sin((enemy.animationTime or 0) * 3) * 1.5 or 0
+    local groundY = centerY + (enemy.height or (isGunk and 24 or 40)) * 0.45
+    love.graphics.setColor(0, 0, 0, 0.3 * (1 - hopProgress * 0.45))
+    love.graphics.ellipse('fill', centerX, groundY,
+      (isGunk and 17 or 27) * (1 - hopProgress * 0.18), isGunk and 4 or 7)
+    love.graphics.setColor(1, 1, 1, 1)
+
+    local previousShader, flashing = beginEntityRedFlash(enemy)
+    local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+    draw(image, quads[frame] or quads[1],
+      centerX, centerY - hopOffset - idleBob, 0, scaleX, scaleY, 16, 16)
+    endEntityRedFlash(previousShader, flashing)
+    love.graphics.setColor(1, 1, 1, 1)
     return
   end
 

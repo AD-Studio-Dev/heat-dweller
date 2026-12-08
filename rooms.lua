@@ -313,7 +313,8 @@ local function touchesRect(x, y, clearance, rects)
 end
 
 -- Stationary Angels never move, so they must not sit inside a wall or obstacle
--- (shots couldn't reach them and the room would never clear).
+-- (shots couldn't reach them and the room would never clear). A Gob accompanies
+-- them on the Sky floor like it does in the other floor pools.
 local function makeSkyEnemies(random, layout)
   local slots = {
     { 480, 224 }, { 672, 224 }, { 864, 224 },
@@ -331,16 +332,24 @@ local function makeSkyEnemies(random, layout)
     free[1] = { Rooms.WIDTH / 2, Rooms.HEIGHT / 2 }
   end
 
+  local enemies = {}
+  local gobSlot = table.remove(free, random(1, #free))
+  enemies[1] = {
+    type = 'gob',
+    x = gobSlot[1],
+    y = gobSlot[2],
+  }
+  if #free == 0 then
+    free[1] = { Rooms.WIDTH / 2, Rooms.HEIGHT / 2 + 160 }
+  end
   -- Weighted toward fewer angels: 1 (33%), 2 (33%), 3 (17%), 4 (17%).
   local countChoices = { 1, 1, 2, 2, 3, 4 }
   local count = math.min(
     countChoices[random(1, #countChoices)], MAX_ANGELS_PER_ROOM, #free
   )
-
-  local enemies = {}
   for index = 1, count do
     local slot = table.remove(free, random(1, #free))
-    enemies[index] = {
+    enemies[#enemies + 1] = {
       type = 'stationaryangel',
       x = slot[1],
       y = slot[2],
@@ -367,13 +376,13 @@ end
 
 local function makeEnemies(random, floorType, layout)
   local enemyTypesByFloor = {
-    basement = { 'scar', 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    living_room = { 'scar', 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    kitchen = { 'scar', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    bedroom = { 'scar', 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    attic = { 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    roof = { 'scar', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    sky = { 'stationaryangel' }, -- The Sky's only enemy; never listed on any other floor.
+    basement = { 'gob', 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    living_room = { 'gob', 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    kitchen = { 'gob', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    bedroom = { 'gob', 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    attic = { 'gob', 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    roof = { 'gob', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    sky = { 'stationaryangel', 'gob' },
   }
   local enemyTypes = enemyTypesByFloor[floorType] or enemyTypesByFloor.basement
 
@@ -382,7 +391,7 @@ local function makeEnemies(random, floorType, layout)
   end
   local minimumCount = (floorType == 'sky' or floorType == 'roof') and 3 or 2
   local special = floorType == 'living_room' and random() < 0.2
-  local fixedTypes = special and { 'scar', 'spider', 'spider' } or nil
+  local fixedTypes = special and { 'gob', 'spider', 'spider' } or nil
   local count = fixedTypes and #fixedTypes or random(minimumCount, 4)
   local enemies = {}
   for index = 1, count do

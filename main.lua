@@ -219,6 +219,7 @@ View.remote = require('remote').new()
 View.Pickups = require('pickups') -- Dollars / Flames / Screwdrivers and Flame bombs
 View.flames = require('flame_bombs').new() -- E key; replaces the bomb manager from pickups.lua
 View.fx = require('item_effects').new() -- Lollipop, Hand Mirror, Can of Beans, Caramel Apple
+View.Music = require('music')
 View.Sfx = require('sfx') -- optional sound effects (missing files are skipped)
 View.Outdoors = require('outdoors') -- Roof / Sky: brick floor, wind, open-air walls
 View.Cultist = require('cultist') -- Cultist Deal chance and Cultist Oath
@@ -373,9 +374,48 @@ function View.onEnemyKilled(enemy)
       and type(enemy.x) == 'number' and type(enemy.y) == 'number' then
     View.addBloodPool(enemy.x, enemy.y + 8, 2, 0.5)
   end
+  if enemy and currentRoom and enemy.roomDefinition then
+    for index, definition in ipairs(currentRoom.enemies or {}) do
+      if definition == enemy.roomDefinition then
+        table.remove(currentRoom.enemies, index)
+        break
+      end
+    end
+  end
+  local splitGunks
+  if enemy and (enemy.kind == 'gob' or enemy.kind == 'scar') then
+    splitGunks = Scar.split(enemy)
+    for _, gunk in ipairs(splitGunks) do
+      if currentRoom then
+        currentRoom.enemies[#currentRoom.enemies + 1] = gunk.roomDefinition
+      end
+      table.insert(bossDeathParticles, {
+        x = enemy.x + math.random(-8, 8),
+        y = enemy.y + math.random(-8, 8),
+        vx = math.random(-110, 110),
+        vy = math.random(-150, 25),
+        radius = math.random(2, 5),
+        life = 0.55 + math.random() * 0.3,
+        maxLife = 0.85,
+        color = { 0.12, 0.08, 0.07 },
+      })
+    end
+    for _ = 1, 10 do
+      bossDeathParticles[#bossDeathParticles + 1] = {
+        x = enemy.x + math.random(-10, 10),
+        y = enemy.y + math.random(-10, 10),
+        vx = math.random(-145, 145),
+        vy = math.random(-180, 30),
+        radius = math.random(2, 5),
+        life = 0.45 + math.random() * 0.35,
+        maxLife = 0.8,
+        color = { 0.12, 0.08, 0.07 },
+      }
+    end
+  end
   if not View.owns(View.ITEM.UTENSILS) or not currentRoom or not player or not enemy
       or type(enemy.x) ~= 'number' or type(enemy.y) ~= 'number' then
-    return
+    return splitGunks
   end
   local chance = player.stats.health >= player.stats.maxHealth and 0.5 or 0.2
   if math.random() < chance then
@@ -384,6 +424,7 @@ function View.onEnemyKilled(enemy)
       math.max(margin, math.min(world.width - margin, enemy.x)),
       math.max(margin, math.min(world.height - margin, enemy.y)))
   end
+  return splitGunks
 end
 
 -- Shop price after the Credit Card's 50% cut (never below $1).
@@ -744,9 +785,10 @@ local function hardStopMusicSources()
     skyMusic,
     bossIntroMusic,
     bossFightMusic,
+    View.bossDefeatLoop,
   }
 
-  for index = 1, 7 do -- explicit count: a missing source can make #sources unreliable
+  for index = 1, 8 do -- explicit count: a missing source can make #sources unreliable
     local source = sources[index]
     if source then
       source:stop()
@@ -759,6 +801,7 @@ local function hardStopMusicSources()
     track:setVolume(0)
   end
   View.floorTrackFade = nil
+  View.bossDefeatMusicActive = false
 end
 
 -- Boss music sources get muted by hardStopMusicSources() (boss death, floor
@@ -926,6 +969,7 @@ local function setAudioSettings(musicVolume, sfxVolume, shakeEnabled)
   setFloorMusicVolume()
   if bossIntroMusic then bossIntroMusic:setVolume(audioMusicVolume) end
   if bossFightMusic then bossFightMusic:setVolume(audioMusicVolume) end
+  if View.bossDefeatLoop then View.bossDefeatLoop:setVolume(audioMusicVolume) end
   if basementOscMusic then basementOscMusic:setVolume(audioMusicVolume) end
   if kitchenMusic then kitchenMusic:setVolume(audioMusicVolume) end
   if skyMusic then skyMusic:setVolume(audioMusicVolume) end
@@ -1465,6 +1509,11 @@ local function resetPlayerRunState()
   doorsLocked = true
   roomRewardSpawned = false
   bossDefeated = false
+  View.bossDefeatMusicActive = false
+  if View.bossDefeatLoop then
+    View.bossDefeatLoop:stop()
+    View.bossDefeatLoop:setVolume(0)
+  end
   bossIntroTimer = 0
   bossIntroType = nil
   floorTransitionTimer = nil
@@ -1787,6 +1836,8 @@ local function initializeAudio()
   bossFightMusic = love.audio.newSource('resources/music/basic_boss_fight.ogg', 'stream')
   bossFightMusic:setLooping(true)
   bossFightMusic:setVolume(audioMusicVolume)
+  View.bossDefeatLoop = View.Music.loadOptionalLoop(
+    'resources/music/boss_defeat_loop.ogg')
   bossDefeatSound = nil
   local bossDefeatPaths = {
     'resources/sfx/boss_defeat.wav',
@@ -2140,6 +2191,10 @@ saveRun = function()
     -- Remote zap (frozen enemy)
     'zapTimer',
     'crawlerSpawned',
+    'slideTimer', 'slideVX', 'slideVY', 'slideTargetX', 'slideTargetY',
+    'slideDuration', 'slideSpeed', 'friction', 'windupDuration',
+    'contactCooldown', 'hopTimer', 'hopDuration', 'hopVX', 'hopVY',
+    'knockbackVX', 'knockbackVY',
   }
   local savedEnemies = {}
   for index, enemy in ipairs(enemies) do
@@ -2163,6 +2218,7 @@ saveRun = function()
     doorsLocked = doorsLocked,
     roomRewardSpawned = roomRewardSpawned,
     bossDefeated = bossDefeated,
+    bossDefeatMusicActive = View.bossDefeatMusicActive or false,
     ladder = copySaveData(ladder),
     runStats = copySaveData(View.runStats),
     runUnlocks = copySaveData(View.runUnlocks),
@@ -2364,6 +2420,9 @@ continueRun = function()
     end
   end
 
+  local savedRoom = rooms[roomIndex]
+  View.bossDefeatMusicActive = snapshot.bossDefeatMusicActive
+    or (snapshot.bossDefeated and savedRoom and savedRoom.boss) or false
   enterRoom(roomIndex, nil, true, true)
   restoreEntity(clump, snapshot.clump or snapshot.crawler)
   restoreEntity(lilSnake, snapshot.lilSnake)
@@ -2388,12 +2447,24 @@ continueRun = function()
   if lilSnake and snapshot.lilSnakeTrail then
     lilSnake.trail = snapshot.lilSnakeTrail
   end
+  local restoredGunks = {}
   for index, enemySnapshot in ipairs(snapshot.enemies or {}) do
     local enemy = enemies[index]
     -- Skip a mismatch (the list shifts as enemies die), so one kind never takes
     -- another's state.
+    if enemySnapshot.kind == 'gunk' and (not enemy or enemy.kind ~= 'gunk') then
+      for _, candidate in ipairs(enemies) do
+        if candidate.kind == 'gunk' and not restoredGunks[candidate] then
+          enemy = candidate
+          break
+        end
+      end
+    end
     if enemy and (not enemy.kind or not enemySnapshot.kind or enemy.kind == enemySnapshot.kind) then
       restoreEntity(enemy, enemySnapshot)
+      if enemy.kind == 'gunk' then
+        restoredGunks[enemy] = true
+      end
     end
   end
   View.Attic.restoreMinions(snapshot.shadowMinions, enemies)
@@ -3282,7 +3353,9 @@ function love.update(dt)
       -- Earthquake Slam freezes AI; ItemEffects.update advances stunTimer.
     elseif enemy and type(enemy.update) == 'function' and enemy.alive then
       local spawned = enemy:update(dt * View.fx:timeScale(enemy), player, world)
-      require('knockback').update(enemy, dt, world)
+      if not enemy.handlesKnockback then
+        require('knockback').update(enemy, dt, world)
+      end
       View.pushOutOfSolids(enemy, world.solidObstacles)
       if spawned and type(spawned) == 'table' then
         for _, child in ipairs(spawned) do
@@ -3297,10 +3370,14 @@ function love.update(dt)
   for index = #enemies, 1, -1 do
     local enemy = enemies[index]
     if not enemy or not enemy.alive or type(enemy.update) ~= 'function' then
+      local spawned
       if enemy and enemy.alive == false then
-        View.onEnemyKilled(enemy)
+        spawned = View.onEnemyKilled(enemy)
       end
       table.remove(enemies, index)
+      for _, child in ipairs(spawned or {}) do
+        table.insert(enemies, child)
+      end
     end
   end
   updateSweatCombat(dt, foamTargets)
@@ -4339,6 +4416,7 @@ function love.keypressed(key)
         end
         bossIntroMusic:stop()
         bossFightMusic:stop()
+        View.stopBossDefeatMusic()
         stopBasementMusic(false)
         View.stopFloorTrackMusic(false)
         backgroundMusic:stop()
@@ -4976,6 +5054,59 @@ function startFloorMusic()
   end
 end
 
+function View.isBossDefeatMusicRoom(room)
+  if not room then
+    return false
+  end
+  local roomType = room.roomType or room.type
+  local bossRoom = room.boss or room.kind == 'boss' or roomType == 'boss'
+  return (bossRoom and (room.cleared == true or View.bossDefeatMusicActive))
+    or room.cultistDeal
+    or roomType == 'deal' or roomType == 'cultist'
+end
+
+function View.startBossDefeatMusic(restart)
+  View.bossDefeatMusicActive = true
+  local source = View.bossDefeatLoop
+  if not source then
+    startFloorMusic()
+    return false
+  end
+
+  source:setVolume(audioMusicVolume)
+  if restart or not source:isPlaying() then
+    View.Music:playTrack(source, restart == true)
+  end
+  return true
+end
+
+function View.stopBossDefeatMusic()
+  View.bossDefeatMusicActive = false
+  if View.bossDefeatLoop then
+    View.bossDefeatLoop:stop()
+    View.bossDefeatLoop:setVolume(0)
+  end
+end
+
+function View.restartFloorMusic()
+  local track
+  if world.floorType == 'basement' then
+    track = basementOscMusic or backgroundMusic
+  elseif world.floorType == 'kitchen' then
+    track = kitchenMusic or backgroundMusic
+  elseif world.floorType == 'sky' then
+    track = skyMusic or backgroundMusic
+  else
+    track = View.floorTrackMusic and View.floorTrackMusic[world.floorType]
+      or backgroundMusic
+  end
+  if track then
+    View.Music:restartCurrentTrack(track, false)
+  end
+  startFloorMusic()
+  setFloorMusicVolume()
+end
+
 function startBossDeathSequence(boss)
   if not boss or boss.deathSequence then
     return
@@ -5027,6 +5158,10 @@ function startBossDeathSequence(boss)
   -- Doors, ladder, reward and the deal room open later, from openRoomDoorsIfClear(),
   -- once the death sequence is over AND every other enemy in the room is dead.
   hardStopMusicSources()
+  if currentRoom and (currentRoom.boss or currentRoom.roomType == 'boss'
+      or currentRoom.type == 'boss') then
+    View.startBossDefeatMusic(true)
+  end
   triggerScreenShake(14)
 end
 
@@ -5105,7 +5240,6 @@ function updateBossDeathSequence(dt, boss)
       elseif View.malice == boss then
         View.malice = nil
       end
-      startFloorMusic()
     end
     return
   end
@@ -5162,8 +5296,10 @@ function spawnRoomEnemies(room)
   local angelCount = 0
   for _, definition in ipairs(room.enemies) do
     local enemy
-    if definition.type == 'scar' then
+    if definition.type == 'scar' or definition.type == 'gob' then
       enemy = Scar.new(definition)
+    elseif definition.type == 'gunk' then
+      enemy = Scar.newGunk(definition)
     elseif definition.type == 'spider' then
       enemy = Spider.new(definition)
     elseif definition.type == 'aggressivefly' then
@@ -5228,6 +5364,7 @@ function spawnRoomEnemies(room)
       enemy = Enemy.new(definition)
     end
     if enemy then
+      enemy.roomDefinition = definition
       table.insert(enemies, enemy)
     end
   end
@@ -5330,26 +5467,33 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     if currentRoom.boss and currentRoom.cleared then
       View.placeBossExit()
     end
-    if world.floorType == 'kitchen' then
-      startKitchenMusic()
-    elseif world.floorType == 'basement' then
-      startBasementMusic()
-    elseif world.floorType == 'sky' then
-      stopKitchenMusic(false)
-      stopBasementMusic(false)
-      if skyMusic and skyMusic:isPlaying() then
-        skyMusic:setVolume(audioMusicVolume)
-      else
-        startSkyMusic()
-      end
-    elseif View.floorTrackMusic and View.floorTrackMusic[world.floorType] then
-      View.startFloorTrackMusic()
+    if View.isBossDefeatMusicRoom(currentRoom) then
+      View.startBossDefeatMusic(not View.bossDefeatMusicActive)
+    elseif View.bossDefeatMusicActive then
+      View.stopBossDefeatMusic()
+      View.restartFloorMusic()
     else
-      stopKitchenMusic(false)
-      stopBasementMusic(false)
-      stopSkyMusic(false)
-      View.stopFloorTrackMusic(false)
-      backgroundMusic:play()
+      if world.floorType == 'kitchen' then
+        startKitchenMusic()
+      elseif world.floorType == 'basement' then
+        startBasementMusic()
+      elseif world.floorType == 'sky' then
+        stopKitchenMusic(false)
+        stopBasementMusic(false)
+        if skyMusic and skyMusic:isPlaying() then
+          skyMusic:setVolume(audioMusicVolume)
+        else
+          startSkyMusic()
+        end
+      elseif View.floorTrackMusic and View.floorTrackMusic[world.floorType] then
+        View.startFloorTrackMusic()
+      else
+        stopKitchenMusic(false)
+        stopBasementMusic(false)
+        stopSkyMusic(false)
+        View.stopFloorTrackMusic(false)
+        backgroundMusic:play()
+      end
     end
     gameState = 'playing'
   end
@@ -6063,6 +6207,7 @@ function View.updateMusicDuck(dt)
   register(backgroundMusic)
   register(bossIntroMusic)
   register(bossFightMusic)
+  register(View.bossDefeatLoop)
   register(basementOscMusic)
   register(kitchenMusic)
   register(skyMusic)
@@ -6106,6 +6251,7 @@ function pauseGameAudio(hard)
   duck(backgroundMusic)
   duck(bossIntroMusic)
   duck(bossFightMusic)
+  duck(View.bossDefeatLoop)
   duck(basementOscMusic)
   duck(kitchenMusic)
   duck(skyMusic)
@@ -6126,6 +6272,15 @@ function resumeGameAudio()
         source:play()
       end
     end
+  end
+
+  if View.bossDefeatMusicActive then
+    if View.bossDefeatLoop then
+      restore(View.bossDefeatLoop, audioMusicVolume)
+    else
+      startFloorMusic()
+    end
+    return
   end
 
   if world.floorType == 'basement' then
@@ -6233,6 +6388,7 @@ loadFloor = function(floorIndex)
   end
 
   isAudioLocked = false
+  View.stopBossDefeatMusic()
   stopBasementMusic(false)
   stopKitchenMusic(false)
   stopSkyMusic(false)
