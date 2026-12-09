@@ -28,6 +28,15 @@ function Music:playTrack(source, restart)
   return true
 end
 
+function Music:stopTrack(source)
+  if not source then
+    return false
+  end
+  source:stop()
+  source:setVolume(0)
+  return true
+end
+
 function Music:restartCurrentTrack(source, startPlayback)
   if not source then
     return false

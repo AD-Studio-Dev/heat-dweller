@@ -13,8 +13,8 @@ Handoff document for future developers and AI assistants. It has two halves:
 because it appears in the lore.
 
 **Verification note.** Everything from the recent feature batches (shop/secret
-rooms/active swap, room-clear cooldowns, Items 38-40, Attic boss Malice, Scythe /
-Cultist Oath / Cultist Deal chance, native fly sheets, Roof/Sky visuals, angel
+rooms/active swap, room-clear cooldowns, Items 38-42, Attic boss Malice, Clump,
+Gob/Gunk, Scythe / Cultist Oath / Cultist Deal chance, native fly sheets, Roof/Sky visuals, angel
 costumes, Tab minimap, HUD stats) was written and tested in earlier sessions
 (332 gameplay checks and 10,500 floor-generation checks, run with LÖVE stand-ins
 under `texlua`; **not run inside real LÖVE**). The working copies were not
@@ -30,7 +30,7 @@ running and need a play-through.
 
 ## 1.1 The family before the tragedy
 
-Matthew (an 8-9 year old boy), his mother **Michelle** and his father **Mark** lived
+Matthew (**10 years old**), his mother **Michelle** and his father **Mark** lived
 happily together as a family.
 
 ## 1.2 Divorce and Mark's resentment
@@ -61,8 +61,8 @@ On the day of the attack Matthew was in the **Basement**, playing and drawing
 to find where it was coming from, but he **never actually left the Basement**.
 Every "floor" he climbs and every monster he meets gets crazier and wackier
 because it is Matthew's **dying mind hallucinating** as smoke and heat overtake
-him. The monsters are nightmare logic, not literal creatures. (The old brief's
-examples: Scar, spiders, flies.)
+him. The monsters are nightmare logic, not literal creatures. Live examples include
+Gob/Gunk, spiders and flies.
 
 ## 1.5 The Sky, Heaven's Gate, and the Fall to Fireland
 
@@ -108,7 +108,8 @@ interpretive links drawn by this guide, not statements from the lore brief. The
 code facts (ids, pools, stats, unlocks) are exact.*
 
 **Bosses (one per floor, Matthew's hallucinations):**
-- Basement / Living Room: The Crawler or Lil' Snake. Bedroom: The Stuffing.
+- Basement / Living Room: **Clump** or Viper (Clump replaced Crawler/Baby Widow).
+  Bedroom: The Stuffing.
   Kitchen: The Geometric (also reused on roof, sky - *placement is a formula,
   not authored*). Sogface (+ Sewer Champion) and Big Broach exist as boss modules
   (see the boss list in 5.2).
@@ -132,10 +133,10 @@ Candle**.
 - **Mr. Buh (id 39):** a balloon-like familiar that takes hits for Matthew (a
   child's comfort object).
 - **Unlit Candle (id 40):** cultist-deal item; purple homing "sweat"; +1 Flame,
-  +1.5 damage. The cult's candle, not yet lit.
-- **Scythe (id 20):** cultist-deal item; piercing spinning shots, +1.5 damage.
+  +0.7 damage. The cult's candle, not yet lit.
+- **Scythe (id 20):** cultist-deal item; piercing spinning shots, +1 damage.
 - **Cultist Oath (id 19):** cultist-deal passive "Floor Rage": the first hit on a
-  floor drops Matthew to a sliver of health and gives +2 damage, +70 speed and
+  floor drops Matthew to a sliver of health and gives +2 damage, +0.20 speed and
   blood-red shots until the floor ends. The Arsonists' vow of blood.
 
 **Playable characters:** Matthew (unlocked) and Stella "The Unstable Spark"
@@ -186,7 +187,7 @@ Legend: **V** = written/edited and checked in this work; **N** = *not re-verifie
 | `renderer.lua` | V | Sprites/atlas, wall frame + doors, HUD, minimap and Tab expanded minimap, boss bar/portraits, projectile art, shopkeeper, wall paintings, ash, unlock banner, pip bar, Stella hair, openAir frame. |
 | `rooms.lua` | V | Seeded room graph/layouts, enemies, boss/shop/item/deal/secret rooms, paintings, Dread placement, wall themes, roof/sky box removal. |
 | `items.lua` | V | XML item definitions, inventory, pools, locks, seen-set, active charge/cooldowns, swap/drop helpers. |
-| `items.xml` | V | The 40 items (see Part 6). |
+| `items.xml` | V | The 42-item roster (see Part 6). |
 | `item_effects.lua` | V | Active/passive effect logic: Oven Mitts, Mr. Buh, homing sweat, friendly flies, fart sfx, mirror, pierce hooks. |
 | `player.lua` | V | Stats, movement, `bonusDamage`/`bonusSpeed`/`getSpeed()`, starts with 1 Flame. |
 | `sweat_projectile.lua` | V | Player shots incl. piercing, spin, measured per-frame `getHitbox()`, strike helper. |
@@ -199,8 +200,8 @@ Legend: **V** = written/edited and checked in this work; **N** = *not re-verifie
 | `fly.lua`, `aggressive_fly.lua` | V | Fly enemies, native slicing of `fly.png`. |
 | `stationary_angel.lua` | N | Sky enemy (telegraphed beam). Earlier notes called it `stationaryangel.lua`; the repo file is `stationary_angel.lua`. |
 | `input.lua`, `mainmenu.lua`, `atlas.lua` | N | Input/bindings, menus, character atlas loading. |
-| `enemy.lua`, `scar.lua`, `spider.lua`, `centipede.lua` | N | Regular enemies. |
-| Boss modules (`crawler`, `baby_widow`, `lil_snake`, `the_stuffing`, `the_geometric`, `sogface`, `big_broach`) | N | Bosses and parts. |
+| `enemy.lua`, `scar.lua`, `spider.lua`, `centipede.lua` | N | Regular enemies. `scar.lua` now defines Gob (18 HP) and Gunk (4 HP); old `Scar` is retained only as a compatibility kind/save migration. |
+| Boss modules (`clump`, `viper.lua`, `the_stuffing`, `the_geometric`, `sogface`, `big_broach`) | N | Live bosses and parts. `clump.lua` supplies Clump (140 HP); Crawler/Baby Widow are no longer the live boss replacements. |
 | `acid_projectile.lua`, `firefoam.lua`, `wet.lua`, `knockback.lua`, `pickups.lua` | N | Enemy shots, fire foam, wet/fire, knockback, pickups. |
 | `progression.lua`, `victory.lua`, `remote.lua`, `roomtransition.lua`, `pixelgrid.lua`, `json.lua`, `conf.lua` | N | Progression helpers, victory chest/exit, remote support, room transition, pixel snapping, JSON, config. |
 
@@ -225,15 +226,15 @@ sky**. Floors regenerate from `runSeed + floorIndex`.
 assigns layouts (four wall patterns + floor furniture), enemies, and special
 rooms.
 
-- **Enemy pools:** basement (scar, spider, fly, centipede); living room (scar,
-  spider, centipede; 20% fixed scar + 2 spiders); kitchen (scar, fly, centipede);
-  bedroom (scar, spider, centipede); attic (spider, fly, centipede + **Dread**);
-  roof (scar, fly, centipede, 3-4 per room); **sky: Stationary Angels only**, 1-4
-  per room.
+- **Enemy pools:** basement (Gob, spider, fly, centipede); living room (Gob,
+  spider, centipede; 20% fixed Gob + 2 spiders); kitchen (Gob, fly, centipede);
+  bedroom (Gob, spider, centipede); attic (Gob, spider, fly, centipede + **Dread**);
+  roof (Gob, fly, centipede, 3-4 per room); **sky: Stationary Angels only**, 1-4
+  per room. Gunk is the Gob split-child (4 HP), while Gob has 18 HP.
 - **Dread** (`addDread` in rooms.lua): 25% chance per combat room on attic floors,
   and at least one per attic floor.
 - **Bosses:** the room farthest from the start (Manhattan distance). Basement and
-  living room: Crawler or Lil' Snake. Bedroom: Stuffing. Kitchen/roof/sky:
+  living room: Clump or Viper. Bedroom: Stuffing. Kitchen/roof/sky:
   Geometric. **Attic: Malice** (boss pool `malice`; debug entry type `malice`,
   floorIndex 5). Sogface (+ Sewer Champion) and Big Broach exist in the boss
   modules/debug lists. Placement is formula-based (TODO: authored placement).
@@ -242,8 +243,15 @@ rooms.
   the boss room, and a **secret room** (generated last, hidden).
 - **Progression:** clearing a room's enemies unlocks doors; boss room's only exit
   is the Cultist Deal door (opens when boss dies). Boss death: 1.8s sequence,
-  profile bosses-defeated count, floor reward, ladder top-left -> 2.4s floor
-  transition. The Sky is the last floor: **no ladder, no ending, nothing after**.
+  profile bosses-defeated count, floor reward, top-center ladder (at the top wall,
+  off-centred slightly toward an upper door) -> 2.4s floor transition.
+  The defeat sequence loops `resources/music/boss_defeat_loop.ogg` after the boss
+  dies, including while the player remains in the attached Cultist Deal room.
+  Leaving into any regular room stops it permanently and restarts the floor's
+  music from `0.0s`; it is never retriggered when the player later re-enters the
+  cleared boss room. Touching the top-center ladder
+  transitions to the next floor; on the final floor the same exit position is a
+  Victory Chest. The Sky is the last floor: **no ladder, no ending, nothing after**.
 - **Room clear hook:** `View.onRoomCleared` -> `Items:chargeRoom()` (active
   charges, see 6.3).
 
@@ -352,7 +360,7 @@ on room change/pause.
 **Cultist Oath - Floor Rage:** first hit per floor starts it. HP is clamped to 40
 (2 hearts) or 10 (half heart) if post-hit HP is already lower. `savedHealth`
 tracks heals/hits/max-HP changes (never below current, never above max). Effects:
-+2.0 damage (`player.bonusDamage`), +70 speed (`player.bonusSpeed`, read through
++2.0 damage (`player.bonusDamage`), +0.20 on the 1.00 speed scale (`player.bonusSpeed`, read through
 `Player:getSpeed()`), blood-red sweat (`sweat_attack_blood_red.png`, `shot.blood`).
 Ends on `loadFloor` (`View.cult:endFloor`), restoring post-hit HP and re-arming.
 Saved in the run snapshot (`cultist = pack()`); old saves with the Oath in the
@@ -365,13 +373,21 @@ capped at 100%. Rolled **once per floor** in the boss room via
 `Rooms.spawnCultistDeal`. HUD row with `cultist_deal_stat.png` shows
 `View.dealChance()` as a whole percent.
 
+**Deal costs:** accepting a Cultist Deal pays one of the currently affordable
+offers shown in the deal menu: reduce max health by 1 heart (20 HP) **and** current
+health by 0.5 heart (10 HP), reduce speed by `0.12` on the 1.00 scale, or sacrifice
+one random eligible owned item. Heart cost requires a max-health value above the
+minimum, speed requires a value above minimum speed, and item cost requires an
+eligible owned item. On confirmation, the game overlays a 0.55-second orange
+screen flash (`{1.0, 0.48, 0.08}`, alpha `0.85`) over the room.
+
 ---
 
 # PART 5 - COMBAT AND BOSSES
 
 ## 5.1 Combat
 Primary shot: sweat drop (`SweatProjectile.updateAll` vs enemies, bosses, parts,
-minions, walls). Kill rewards: +1 dollar regular, +3 Baby Widow, +8 boss.
+minions, walls). Kill rewards: +1 dollar regular, +8 boss.
 *(not re-verified)* straight-line shots, default damage 20, recoil on shooting.
 
 Shot variants: **Scythe** (spinning 14 rad/s, `collectibles_020_scythe.png`,
@@ -381,12 +397,12 @@ rad/s, `ItemEffects:steerHoming/finishHoming`); **Oath** blood-red. Scythe+Candl
 = piercing + homing.
 
 Fire foam (item 23), flame bombs (**E** places a Flame; start with 1), active
-items on **Q**. Contact damage: Crawler/Lil' Snake head = full heart, snake body
+items on **Q**. Contact damage: Clump/Viper head = full heart, Viper body
 = half. Hurt: random hurt sound, 4-6px shake 0.2s (setting), 0.4s hurt anim and
 1.0s i-frames *(not re-verified)*.
 
 ## 5.2 Bosses
-Crawler (+Baby Widow phase, spawns spiders), Lil' Snake (trail + digs holes),
+**Clump** (140 HP, `clump.lua`; replacing Crawler/Baby Widow), **Viper** (`viper.lua`; trail + digs holes),
 The Stuffing (normal/charred sheets, suction, projectiles), The Geometric (orbiting
 armor, shield phases, bouncing head), Sogface (+ Sewer Champion), Big Broach,
 **Malice** (Attic). Details of the non-Malice bosses are *not re-verified*.
@@ -404,7 +420,7 @@ nothing to reroll. Hard-locked until `profile.unlocked_oven_mitts`.
 
 ---
 
-# PART 6 - ITEMS (40)
+# PART 6 - ITEMS (42)
 
 `items.xml` attributes: `type` (passive/active), `quality`, `itempool`,
 `shop_price`, `cooldown` (N **cleared combat rooms**) or `timedcooldown` (N
@@ -415,13 +431,52 @@ nothing to reroll. Hard-locked until `profile.unlocked_oven_mitts`.
 `lockedNames` gate unlocks. A per-run **seen-set** gives each item once per run;
 fallback when exhausted is Mom's Jam (id 33).
 
-**Known ids/names (from the recent work):** 10 Burnt Compass, 19 Cultist Oath
-(passive, cultistdeal), 20 Scythe (passive, cultistdeal, +1.5 damage), 23 Fire
-Foam, 33 Mom's Jam, 38 Mom's Oven Mitts, 39 Mr. Buh, 40 Unlit Candle (cultistdeal,
-+1 Flame, +1.5 damage). Other actives mentioned in older notes: playdough
-platform, cake, molotov, charger, duality, snowman, bread, mallet. The full
-40-row table lives in `items.xml`; **read it directly for exact ids/stats**, this
-guide does not duplicate it.
+**Complete live roster (`resources/items.xml`, ids 1-42):**
+
+| ID | Name | Type / key effect |
+| --- | --- | --- |
+| 1 | Burnt Chilli | Passive: damage and max-health up |
+| 2 | Light Bulb | Passive: speed, damage, health, luck and size up |
+| 3 | Wet Sock | Passive: +0.25 speed, -0.5 damage |
+| 4 | Dead Spider | Passive: +0.25 speed, -0.5 damage |
+| 5 | Mysterious Key | Passive: +2 luck |
+| 6 | Mr. Patches | Passive, `cultistdeal`: orbiting shot blocker; +1 luck |
+| 7 | Playdough Shotgun | Passive: +1 damage, x1.9 damage, slower sweat; 5-pellet cone |
+| 8 | Cyborg | Passive: +0.1 damage; rare piercing 2.5x metal shots |
+| 9 | Playdough Shield | Passive: 5-second projectile reflection after damage; 20% natural block |
+| 10 | Burnt Compass | Passive: marks the Secret Room and reveals/glows its painting |
+| 11 | Charred Key | Passive: +2 screwdrivers |
+| 12 | Molotov | Active: molotov fire zone |
+| 13 | Microwave | Active: 3x damage to all room enemies plus 5 burn ticks at 0.20x damage |
+| 14 | Duality | Active: reroll stats/passive items; one-time use |
+| 15 | Garlic | Passive: 3-second poison aura, 3 damage/second |
+| 16 | Snowman | Active: next hit within 8 seconds creates a 5-second snowman familiar |
+| 17 | Utensils | Passive: enemy kills can drop hearts |
+| 18 | Kitchen Knife | Passive: 20% chance to fire bleeding knives |
+| 19 | Cultist Oath | Passive, `cultistdeal`: first hit/floor starts Floor Rage |
+| 20 | Scythe | Passive, `cultistdeal`: spinning, piercing sweat; +1 damage |
+| 21 | Bread | Active: heal/invincibility or a health loss/no-hearts floor state |
+| 22 | Chicken Leg | Passive: full-heart container, heal one heart, +0.30 speed |
+| 23 | Fire Extinguisher | Passive: foam replaces sweat; 9x damage over 9 hits, wet 5-second slow |
+| 24 | Mallet | Active: Earthquake Slam; stun 2.5 seconds and launch nearby enemies/shots |
+| 25 | Monocle | Passive: luck-scaled 10%-plus damage reflection/block |
+| 26 | Lollipop | Active: spinning launch attack |
+| 27 | Credit Card | Passive: 50% shop discount, later $4 + $1 per extra shop purchase debt |
+| 28 | Can of Beans | Passive: sweat can trigger knockback/poison farts |
+| 29 | Remote | Passive: replaces sweat with close-range remote melee; 104 px reach |
+| 30 | Caramel Apple | Passive: 25% chance for sticky slowing shots |
+| 31 | Cold Sweat | Passive: +0.5 sweat rate |
+| 32 | Spicy Chip | Passive: +0.9 damage; fire sweat |
+| 33 | Mom's Jam | Passive: full heart container and full heal |
+| 34 | Face Cream | Passive: heals half a heart every 4 cleared rooms |
+| 35 | Hand Mirror | Active: 8-second clone copies shots |
+| 36 | Sushi | Passive: heart container, full heal, +0.3 damage, +0.10 speed |
+| 37 | Spoiled Ice Cream | Active: spawns 3-4 friendly-fly familiars |
+| 38 | Mom's Oven Mitts | Active: rerolls every room pedestal; 6 room-clear charges |
+| 39 | Mr. Buh | Passive: shot-blocking familiar, pops after 3 blocks then re-inflates |
+| 40 | Unlit Candle | Passive, `cultistdeal`: +1 flame, purple homing sweat |
+| 41 | Mom's Mug | Passive: faster sweat past the normal rate cap, 0.35x damage, smaller shots |
+| 42 | Vitamin Gummies | Passive: +1 heart/full heal, +0.3 damage, 1.35x damage, +0.20 speed, +0.25 sweat rate, +1 luck, 1.25x size |
 
 ## 6.1 Cooldown/charge system
 `Items:chargeRoom()` is called from `View.onRoomCleared`; `Items.normalizeCharge`
@@ -436,16 +491,21 @@ clamps charge. HUD bar: `chargebarhud.png` for up to 5 segments, code-drawn pip 
 - **Minimap:** top-right, 7x5 window at 2x. **Hold Tab:** `Renderer:drawExpandedMinimap`
   shows the whole discovered floor at 3x on the right, 50%/60% alpha, no box or
   border; `View.tabHeld()` works only while playing.
-- **Stat column (left side):** damage, speed, attack speed, range, luck, defense,
+- **Stat column (left side):** damage, speed, sweat rate, range, luck,
   Cultist Deal %. Whole numbers, alpha 0.7 (`STAT_ALPHA`), dropped 32px
-  (`STAT_COLUMN_DROP`), speed from `Player:getSpeed()`.
+  (`STAT_COLUMN_DROP`), speed from `Player:getSpeed()`. Icons use
+  `damage_stat.png`, `speed_stat.png`, `sweat_rate_stat.png`, `range_stat.png`,
+  `luck_stat.png`, and `cultist_deal_stat.png`. Passive item stat changes appear
+  as green/red deltas beside the matching left-side stat row.
 - Inventory bottom-left; active item bottom-right with charge UI; boss bar bottom
   center; pickup banner top center; floor name banner; "NEW ITEM UNLOCKED" banner.
+  Pickup/item acquisition uses `resources/gfx/ui/item_banner.png`.
 
-**Controls:** WASD move; arrows/D-pad fire; left mouse aims/fires; **E** place a
+**Controls (PC keyboard/mouse only):** WASD move; arrow keys fire; left mouse aims/fires; **E** place a
 Flame / interact (Enter also confirms offers); **Q** active item; **Tab** hold for
 expanded minimap; **P/Esc** pause; **F/F11** fullscreen; **R/Space** restart after
-death. (Shift no longer places Flames.) Debug (`HEAT_DWELLER_DEBUG=1` or
+death. Gamepad/controller support is removed; no joystick/gamepad input is required.
+(Shift no longer places Flames.) Debug (`HEAT_DWELLER_DEBUG=1` or
 `debug.flag`): F7 item selector / boss teleport, F8 next floor. Do not ship
 `debug.flag`.
 

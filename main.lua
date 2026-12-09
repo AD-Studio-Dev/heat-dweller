@@ -1553,20 +1553,37 @@ function View.onFinalFloor()
   return world.floorIndex >= View.Progression.finalFloor(profile)
 end
 
--- The way out of a beaten boss room: stairs up, or the Victory Chest on the final floor.
-function View.placeBossExit()
-  if View.onFinalFloor() then
-    ladder = nil
-    View.victoryExit = View.victoryExit
-      or View.Victory.newExit(world.width / 2, world.height / 2)
-  elseif not ladder then
-    ladder = { x = 104, y = 104 }
+function View.clearBossObstacleZones(room)
+  if not room or not room.boss or not room.layout then
+    return
+  end
+  local ladderX, ladderY = Rooms.bossLadderPosition(
+    room, world.width, world.height, world.wall)
+  Rooms.clearBossObstacleZones(
+    room.layout, ladderX, ladderY, world.width / 2, View.bossRewardY())
+  if room == currentRoom then
+    world.solidObstacles = Rooms.solidRects(room.layout)
+    world.floorHoles = room.layout.floorHoles or {}
   end
 end
 
--- On the final floor the chest takes the middle, so the boss reward sits below it.
+-- The way out of a beaten boss room: stairs up, or the Victory Chest on the final floor.
+function View.placeBossExit()
+  View.clearBossObstacleZones(currentRoom)
+  local exitX, exitY = Rooms.bossLadderPosition(
+    currentRoom, world.width, world.height, world.wall)
+  if View.onFinalFloor() then
+    ladder = nil
+    View.victoryExit = View.victoryExit
+      or View.Victory.newExit(exitX, exitY)
+    View.victoryExit.x, View.victoryExit.y = exitX, exitY
+  else
+    ladder = { x = exitX, y = exitY }
+  end
+end
+
 function View.bossRewardY()
-  return world.height / 2 + (View.onFinalFloor() and 144 or 0)
+  return world.height / 2 + 55
 end
 
 local function itemTotal()
@@ -2420,9 +2437,7 @@ continueRun = function()
     end
   end
 
-  local savedRoom = rooms[roomIndex]
-  View.bossDefeatMusicActive = snapshot.bossDefeatMusicActive
-    or (snapshot.bossDefeated and savedRoom and savedRoom.boss) or false
+  View.bossDefeatMusicActive = snapshot.bossDefeatMusicActive == true
   enterRoom(roomIndex, nil, true, true)
   restoreEntity(clump, snapshot.clump or snapshot.crawler)
   restoreEntity(lilSnake, snapshot.lilSnake)
@@ -2462,6 +2477,27 @@ continueRun = function()
     end
     if enemy and (not enemy.kind or not enemySnapshot.kind or enemy.kind == enemySnapshot.kind) then
       restoreEntity(enemy, enemySnapshot)
+      local dashDuration, dashSpeed, dashFriction
+      if (enemy.kind == 'gob' or enemy.kind == 'scar') and enemy.slideSpeed == 390 then
+        dashDuration, dashSpeed = 0.38, 640
+        dashFriction = dashSpeed / (dashDuration * 1.4)
+      elseif enemy.kind == 'gunk' and enemy.slideSpeed == 320 then
+        dashDuration, dashSpeed, dashFriction = 0.34, 460, 10
+      end
+      if dashSpeed then
+        enemy.slideDuration, enemy.slideSpeed, enemy.friction =
+          dashDuration, dashSpeed, dashFriction
+        if enemy.state == 'slide' or enemy.state == 'dashing' then
+          local speed = math.sqrt((enemy.slideVX or 0) ^ 2 + (enemy.slideVY or 0) ^ 2)
+          if speed > 0 then
+            enemy.slideVX = enemy.slideVX / speed * dashSpeed
+            enemy.slideVY = enemy.slideVY / speed * dashSpeed
+          end
+          if (enemy.slideTimer or 0) > 0 then
+            enemy.slideTimer = math.min(enemy.slideTimer, dashDuration)
+          end
+        end
+      end
       if enemy.kind == 'gunk' then
         restoredGunks[enemy] = true
       end
@@ -2702,6 +2738,14 @@ View.BONUS_HEART_HEAL = 20 -- one heart (20 HP)
 View.bonusPopups = {}
 
 function View.addFloorPickup(kind, x, y)
+  if currentRoom and currentRoom.boss and bossDefeated
+      and (kind == 'heart' or kind == 'coin' or kind == 'dollar') then
+    local centerX = world.width / 2
+    if math.abs(x - centerX) < 80 then
+      x = centerX + 112
+    end
+    y = View.bossRewardY()
+  end
   currentRoom.bonusPickups = currentRoom.bonusPickups or {}
   currentRoom.bonusPickups[#currentRoom.bonusPickups + 1] = {
     kind = kind, x = x, y = y, age = 0,
@@ -2731,14 +2775,12 @@ function View.spawnBonusPickup(boss)
   if not currentRoom then
     return
   end
-  local margin = 128
-  local x = math.max(margin, math.min(world.width - margin, boss.x))
-  local y = math.max(margin, math.min(world.height - margin, boss.y))
-  -- The floor reward appears at the room's centre; keep the bonus clear of it.
-  local centerX, centerY = world.width / 2, world.height / 2
-  if (x - centerX) ^ 2 + (y - centerY) ^ 2 < 120 * 120 then
-    x, y = centerX + 170, centerY
+  local centerX = world.width / 2
+  local x = centerX + 112
+  if x > world.width - 128 then
+    x = centerX - 112
   end
+  local y = View.bossRewardY()
   View.addFloorPickup('heart', x, y)
 end
 
@@ -4998,6 +5040,17 @@ function drawLadder()
       ladderImage:getWidth() / 2,
       ladderImage:getHeight() / 2
     )
+    local ladderWidth = ladderImage:getWidth() * imageScale
+    local fadeHeight = math.min(24, ladderImage:getHeight() * imageScale / 5)
+    local bandHeight = fadeHeight / 8
+    local top = y - ladderImage:getHeight() * imageScale / 2
+    for band = 0, 7 do
+      local alpha = 0.28 * (1 - (band + 0.5) / 8)
+      love.graphics.setColor(0.025, 0.02, 0.018, alpha)
+      love.graphics.rectangle('fill', x - ladderWidth / 2,
+        top + band * bandHeight, ladderWidth, bandHeight)
+    end
+    love.graphics.setColor(1, 1, 1, 1)
     return
   end
 
@@ -5055,14 +5108,12 @@ function startFloorMusic()
 end
 
 function View.isBossDefeatMusicRoom(room)
-  if not room then
+  if not room or not View.bossDefeatMusicActive or room.bossDefeatMusicDone then
     return false
   end
   local roomType = room.roomType or room.type
   local bossRoom = room.boss or room.kind == 'boss' or roomType == 'boss'
-  return (bossRoom and (room.cleared == true or View.bossDefeatMusicActive))
-    or room.cultistDeal
-    or roomType == 'deal' or roomType == 'cultist'
+  return bossRoom or room.cultistDeal or roomType == 'deal' or roomType == 'cultist'
 end
 
 function View.startBossDefeatMusic(restart)
@@ -5082,10 +5133,7 @@ end
 
 function View.stopBossDefeatMusic()
   View.bossDefeatMusicActive = false
-  if View.bossDefeatLoop then
-    View.bossDefeatLoop:stop()
-    View.bossDefeatLoop:setVolume(0)
-  end
+  View.Music:stopTrack(View.bossDefeatLoop)
 end
 
 function View.restartFloorMusic()
@@ -5253,7 +5301,13 @@ end
 
 function areAllRoomEnemiesDefeated()
   for _, enemy in ipairs(enemies) do
-    if enemy.alive then
+    if enemy and enemy.alive and (enemy.health == nil or enemy.health > 0) then
+      return false
+    end
+  end
+  for _, definition in ipairs(currentRoom and currentRoom.enemies or {}) do
+    if definition.type == 'gob' or definition.type == 'scar'
+        or definition.type == 'gunk' then
       return false
     end
   end
@@ -5389,6 +5443,9 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   if View.Outdoors.isOpenAir(world.floorType) and currentRoom.layout then
     currentRoom.layout.walls = {} -- boxes made before the floor went open-air (old saves)
   end
+  if currentRoom.boss then
+    View.clearBossObstacleZones(currentRoom)
+  end
   roomRewardSpawned = currentRoom.cleared
   doorsLocked = not currentRoom.cleared
   for _, door in pairs(currentRoom.doors or {}) do
@@ -5470,6 +5527,11 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     if View.isBossDefeatMusicRoom(currentRoom) then
       View.startBossDefeatMusic(not View.bossDefeatMusicActive)
     elseif View.bossDefeatMusicActive then
+      for _, room in ipairs(rooms or {}) do
+        if room.boss and room.cleared then
+          room.bossDefeatMusicDone = true
+        end
+      end
       View.stopBossDefeatMusic()
       View.restartFloorMusic()
     else

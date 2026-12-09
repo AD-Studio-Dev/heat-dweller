@@ -1096,12 +1096,18 @@ function Renderer:drawEnemy(enemy, camera)
     local frame = type(enemy.getFrame) == 'function' and enemy:getFrame() or 1
     local baseScale = isGunk and 1.125 or 2
     local scaleX, scaleY = baseScale, baseScale
-    if frame == 2 then
+    if frame == 1 then
+      local breath = math.sin((enemy.animationTime or 0) * 4.2)
+      scaleX = baseScale * (1 + breath * 0.055)
+      scaleY = baseScale * (1 - breath * 0.055)
+    elseif frame == 2 then
       scaleX, scaleY = baseScale * 1.08, baseScale * 0.68
     elseif frame == 3 then
       local speed = math.sqrt((enemy.slideVX or 0) ^ 2 + (enemy.slideVY or 0) ^ 2)
-      local stretch = math.min(1, speed / (enemy.slideSpeed or (isGunk and 320 or 390)))
-      scaleX, scaleY = baseScale * (1 + stretch * 0.08), baseScale * (1 - stretch * 0.08)
+      local speedRatio = math.min(1, speed / (enemy.slideSpeed or (isGunk and 460 or 640)))
+      local slideEnd = math.min(1, math.max(0, (enemy.slideTimer or 0) / 0.12))
+      local stretch = speedRatio * slideEnd
+      scaleX, scaleY = baseScale * (1 - stretch * 0.16), baseScale * (1 + stretch * 0.22)
     end
 
     local centerX, centerY = enemy.x - camera.x, enemy.y - camera.y
@@ -1111,7 +1117,6 @@ function Renderer:drawEnemy(enemy, camera)
         enemy.hopTimer / math.max(enemy.hopDuration or 0.32, 0.001)))
     end
     local hopOffset = math.sin(hopProgress * math.pi) * (isGunk and 13 or 0)
-    local idleBob = frame == 1 and math.sin((enemy.animationTime or 0) * 3) * 1.5 or 0
     local groundY = centerY + (enemy.height or (isGunk and 24 or 40)) * 0.45
     love.graphics.setColor(0, 0, 0, 0.3 * (1 - hopProgress * 0.45))
     love.graphics.ellipse('fill', centerX, groundY,
@@ -1121,7 +1126,7 @@ function Renderer:drawEnemy(enemy, camera)
     local previousShader, flashing = beginEntityRedFlash(enemy)
     local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
     draw(image, quads[frame] or quads[1],
-      centerX, centerY - hopOffset - idleBob, 0, scaleX, scaleY, 16, 16)
+      centerX, groundY - hopOffset, 0, scaleX, scaleY, 16, 32)
     endEntityRedFlash(previousShader, flashing)
     love.graphics.setColor(1, 1, 1, 1)
     return

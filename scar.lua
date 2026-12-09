@@ -46,9 +46,10 @@ local function newGob(config)
   local kind = savedKind == 'scar' and 'scar' or 'gob'
   local enemy = newEnemy(config, kind, 44, 40, 18, 1.1, 1.5)
   enemy.windupDuration = enemy.windupDuration or 0.26
-  enemy.slideDuration = config.slideDuration or 0.58
-  enemy.slideSpeed = config.slideSpeed or 390
-  enemy.friction = config.friction or enemy.slideSpeed / enemy.slideDuration
+  enemy.slideDuration = config.slideDuration or 0.38
+  enemy.slideSpeed = config.slideSpeed or 640
+  enemy.friction = config.friction
+    or enemy.slideSpeed / (enemy.slideDuration * 1.4)
   if enemy.state == 'dashing' then
     enemy.state = 'slide'
     enemy.slideTimer = enemy.slideTimer > 0 and enemy.slideTimer
@@ -68,9 +69,9 @@ local function newGunk(config)
   config = config or {}
   local enemy = newEnemy(config, 'gunk', 26, 24, 4, 0.65, 0.95)
   enemy.windupDuration = enemy.windupDuration or 0.16
-  enemy.slideDuration = config.slideDuration or 0.38
-  enemy.slideSpeed = config.slideSpeed or 320
-  enemy.friction = config.friction or enemy.slideSpeed / enemy.slideDuration
+  enemy.slideDuration = config.slideDuration or 0.34
+  enemy.slideSpeed = config.slideSpeed or 460
+  enemy.friction = config.friction or 10
   enemy.hopTimer = config.hopTimer or 0
   enemy.hopDuration = config.hopDuration or 0.32
   enemy.hopVX = config.hopVX or 0

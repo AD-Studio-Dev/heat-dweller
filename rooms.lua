@@ -426,6 +426,71 @@ function Rooms.solidRects(layout)
   return solids
 end
 
+function Rooms.bossLadderPosition(room, width, height, wall)
+  width = width or Rooms.WIDTH
+  height = height or Rooms.HEIGHT
+  wall = wall or TILE
+  local x = width / 2
+  if (room and room.doors and room.doors.up)
+      or (room and room.connections and room.connections.up) then
+    x = x + 112
+  end
+  return x, math.min(height - wall - 80, wall + 44)
+end
+
+function Rooms.clearBossObstacleZones(layout, ladderX, ladderY, rewardX, rewardY)
+  if type(layout) ~= 'table' then
+    return
+  end
+
+  rewardX = rewardX or Rooms.WIDTH / 2
+  rewardY = rewardY or Rooms.HEIGHT / 2 + 55
+  local zones = {
+    { x = ladderX - 60, y = ladderY - 80, width = 120, height = 160 },
+    { x = rewardX - 70, y = rewardY - 70, width = 140, height = 140 },
+  }
+  local function overlapsZone(rect, zone)
+    return rect.x < zone.x + zone.width and zone.x < rect.x + rect.width
+      and rect.y < zone.y + zone.height and zone.y < rect.y + rect.height
+  end
+  local function hitsClearance(rect)
+    for _, zone in ipairs(zones) do
+      if overlapsZone(rect, zone) then
+        return true
+      end
+    end
+    return false
+  end
+
+  local removedObstacles = {}
+  for _, list in ipairs({ layout.walls or {}, layout.obstacles or {} }) do
+    for index = #list, 1, -1 do
+      if hitsClearance(list[index]) then
+        removedObstacles[list[index]] = true
+        table.remove(list, index)
+      end
+    end
+  end
+  for index = #(layout.floorHoles or {}), 1, -1 do
+    local hole = layout.floorHoles[index]
+    for _, zone in ipairs(zones) do
+      local closestX = math.max(zone.x, math.min(hole.x, zone.x + zone.width))
+      local closestY = math.max(zone.y, math.min(hole.y, zone.y + zone.height))
+      local dx, dy = closestX - hole.x, closestY - hole.y
+      local radius = hole.radius or 0
+      if dx * dx + dy * dy < radius * radius then
+        table.remove(layout.floorHoles, index)
+        break
+      end
+    end
+  end
+  for index = #(layout.decorations or {}), 1, -1 do
+    if removedObstacles[layout.decorations[index]] then
+      table.remove(layout.decorations, index)
+    end
+  end
+end
+
 -- Floor layout, after The Binding of Isaac: Rebirth: rooms grow outward from the
 -- centre of a 13x13 grid. gridX / gridY are offsets from that centre (the start).
 local GRID_SIZE = 13
@@ -826,6 +891,10 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   limitBoxDensity(bossRoom.layout, floorType, BOSS_ROOM_MAX_BOX_TILES)
   bossRoom.roomType = 'boss'
   bossRoom.layout.floorHoles = {}
+  local ladderX, ladderY = Rooms.bossLadderPosition(
+    bossRoom, Rooms.WIDTH, Rooms.HEIGHT, TILE)
+  Rooms.clearBossObstacleZones(
+    bossRoom.layout, ladderX, ladderY, Rooms.WIDTH / 2, Rooms.HEIGHT / 2 + 55)
   local bossObstacleDecorations = {}
   for _, obstacle in ipairs(bossRoom.layout.obstacles or {}) do
     bossObstacleDecorations[obstacle] = true
