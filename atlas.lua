@@ -1,17 +1,55 @@
 -- Character atlas data and LÖVE Quad creation.
 --
--- Matthew's sheet is an 832 x 32 strip of 32 x 32 frames described by
--- characters_001_matthew.json. Sheets that are not that strip (the sky/angel
--- form is still the old 40 x 40 grid) are drawn through a small legacy layout
--- so they keep working until they are redrawn.
+-- Three sheet layouts are told apart by their pixel size:
+--   grid   256 x 176  Matthew (characters_001_matthew.png): 32 x 32 cells in
+--                     rows of heads / front walk / side walk / arms-up pickup,
+--                     then the full-body hurt (32 x 48) and death (32 x 32) art.
+--   strip  832 x 32   sheets not redrawn yet (Stella, the Sky's angel forms),
+--                     described by characters_001_matthew.json.
+--   legacy 40 x 40    anything else (the old angel grid).
 ---@diagnostic disable: undefined-global
 local Json = require('json')
 
 local STRIP_WIDTH, STRIP_HEIGHT = 832, 32
 local FRAME_SIZE = 32
 local DEFAULT_FRAME_SECONDS = 0.1
+local GRID_WIDTH, GRID_HEIGHT = 256, 176
 
--- Left-to-right order of the strip; only used if the JSON cannot be read.
+local function gridFrames()
+  local frames = {}
+  local function add(name, x, y, height, feetRow)
+    frames[name] = {
+      x = x, y = y, w = FRAME_SIZE, h = height or FRAME_SIZE,
+      feetRow = feetRow, duration = DEFAULT_FRAME_SECONDS,
+    }
+  end
+  local function row(rowIndex, names)
+    for column, name in ipairs(names) do
+      add(name, (column - 1) * FRAME_SIZE, rowIndex * FRAME_SIZE)
+    end
+  end
+  -- The 7th head is the item-pickup face only.
+  row(0, {
+    'head_forward', 'head_forward_blink',
+    'head_right', 'head_right_blink',
+    'head_back', 'head_back_blink',
+    'pickup_head',
+  })
+  for index = 0, 7 do add('walk_forward_' .. index, index * FRAME_SIZE, FRAME_SIZE) end
+  for index = 0, 6 do add('walk_right_' .. index, index * FRAME_SIZE, 2 * FRAME_SIZE) end
+  row(3, { 'pickup_1', 'pickup_2' })
+  -- Full-body poses. feetRow = the row, inside the frame, just under the art's
+  -- lowest pixel; the renderer stands that row where the walking feet are.
+  add('hurt_full', 0, 128, 48, 44)
+  add('death_full', 32, 144, 32, 31)
+  -- The grid has no separate hurt / death heads (the full-body poses replace
+  -- them); these keep a head on anything that draws head and body separately.
+  frames.hurt_head = frames.head_forward
+  frames.death_head = frames.head_forward
+  return frames
+end
+
+-- Left-to-right order of the old strip; only used if the JSON cannot be read.
 local function stripOrder()
   local order = {
     'head_forward', 'head_forward_blink',
@@ -43,7 +81,7 @@ local function legacyFrames()
   return frames
 end
 
--- New frame name -> legacy frame name (poses the old sheet lacks fall back to
+-- Strip frame name -> legacy frame name (poses the old sheet lacks fall back to
 -- the closest plain frame).
 local function legacyName(name)
   local walkIndex = name:match('^walk_forward_(%d+)$')
@@ -68,13 +106,15 @@ local BODY_COLLAR_ROW = {
   pickup_1 = 11,
 }
 local DEFAULT_COLLAR_ROW = 10
-local HEAD_BOTTOM_ROW = 30      -- head sprites end on row 30 (30x28, rows 2..29)
+local HEAD_BOTTOM_ROW = 30      -- strip heads end on row 30 (30x28, rows 2..29)
+-- Grid heads are smaller (28x25, rows 4..28; blinking squashes them to 6..29).
+local GRID_HEAD_BOTTOM_ROW = 29
 local HEAD_COLLAR_OVERLAP = 3
 
 local Atlas = {
   imagePath = 'resources/gfx/characters/characters_001_matthew.png',
   jsonPath = 'resources/gfx/characters_001_matthew.json',
-  layout = 'strip',
+  layout = 'grid',
   frameSize = FRAME_SIZE,
   stripFrames = nil,
   frames = nil,
@@ -124,13 +164,25 @@ function Atlas:loadStripData()
   self.tags = tags
 end
 
+local function buildQuads(frames, imageWidth, imageHeight)
+  for _, frame in pairs(frames) do
+    frame.quad = love.graphics.newQuad(
+      frame.x, frame.y, frame.w, frame.h, imageWidth, imageHeight
+    )
+  end
+end
+
 function Atlas:load()
   self:loadStripData()
   self.image = love.graphics.newImage(self.imagePath)
   self.image:setFilter('nearest', 'nearest')
   local imageWidth, imageHeight = self.image:getDimensions()
 
-  if imageWidth == STRIP_WIDTH and imageHeight == STRIP_HEIGHT then
+  if imageWidth == GRID_WIDTH and imageHeight == GRID_HEIGHT then
+    self.layout = 'grid'
+    self.frames = gridFrames()
+    self.frameSize = FRAME_SIZE
+  elseif imageWidth == STRIP_WIDTH and imageHeight == STRIP_HEIGHT then
     self.layout = 'strip'
     self.frames = self.stripFrames
     self.frameSize = FRAME_SIZE
@@ -139,17 +191,15 @@ function Atlas:load()
     self.frames = legacyFrames()
     self.frameSize = 40
   end
+  buildQuads(self.frames, imageWidth, imageHeight)
 
-  for _, frame in pairs(self.frames) do
-    frame.quad = love.graphics.newQuad(
-      frame.x, frame.y, frame.w, frame.h, imageWidth, imageHeight
-    )
-  end
+  -- Strip-sized costume sheets are still cut with strip quads over a grid sheet.
+  buildQuads(self.stripFrames, STRIP_WIDTH, STRIP_HEIGHT)
 
   return self
 end
 
--- Returns the frame for a strip-layout name, whatever sheet is loaded.
+-- Returns the frame for a grid / strip name, whatever sheet is loaded.
 function Atlas:getFrame(name)
   if not self.frames then
     return nil
@@ -160,6 +210,30 @@ function Atlas:getFrame(name)
   return self.frames[name]
 end
 
+-- The full-body frame ('hurt_full' / 'death_full'), or nil on sheets without one.
+function Atlas:getFullBodyFrame(name)
+  if self.layout ~= 'grid' or not name then
+    return nil
+  end
+  return self.frames[name]
+end
+
+-- The quad to cut `name` out of an overlay (costume) sheet: either a sheet with
+-- the loaded sheet's layout, or an 832 x 32 strip costume that has not been
+-- redrawn for the grid. nil when the overlay fits neither.
+function Atlas:getOverlayFrame(image, name)
+  if self:matchesLayout(image) then
+    return self:getFrame(name)
+  end
+  if self.layout == 'grid' and image then
+    local width, height = image:getDimensions()
+    if width == STRIP_WIDTH and height == STRIP_HEIGHT then
+      return self.stripFrames[name]
+    end
+  end
+  return nil
+end
+
 -- Vertical offset (in sprite pixels) that seats the head on a given body pose.
 -- Legacy heads were drawn pre-aligned, so they need none.
 function Atlas:getHeadOffset(bodyFrameName)
@@ -167,7 +241,8 @@ function Atlas:getHeadOffset(bodyFrameName)
     return 0
   end
   local collarRow = BODY_COLLAR_ROW[bodyFrameName] or DEFAULT_COLLAR_ROW
-  return collarRow + HEAD_COLLAR_OVERLAP - HEAD_BOTTOM_ROW
+  local headBottom = self.layout == 'grid' and GRID_HEAD_BOTTOM_ROW or HEAD_BOTTOM_ROW
+  return collarRow + HEAD_COLLAR_OVERLAP - headBottom
 end
 
 -- True when another sheet (a costume) shares this atlas's frame layout.

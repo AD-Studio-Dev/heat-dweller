@@ -30,7 +30,7 @@ local CONTACT_DAMAGE = 0.5
 local CONTACT_RADIUS = 40
 local CONTACT_COOLDOWN = 0.75
 
-local CHASE_SPEED = 298    -- pixels/s; 0.85 of Matthew's 1.00 (350 px/s)
+local CHASE_SPEED = 210    -- pixels/s; 0.60 of Matthew's 1.00 (350 px/s)
 local ANIMATE_SPEED = 12   -- slower than this shows the standing frame
 
 local ATTACK_INTERVAL = 3.2

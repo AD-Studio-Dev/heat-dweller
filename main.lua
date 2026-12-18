@@ -131,7 +131,7 @@ local pickupNotification
 local pickupNotificationElapsed
 local pickupNotificationDuration = 3.2
 local matthewHurtSounds
-local extraSfx = { sweatIndex = 0 } -- deathSound, sweatSounds, deathPlayed
+local extraSfx = { sweatIndex = 0 } -- deathSound, matthewDeathSound, sweatSounds
 local bossDefeatSound
 local shopOffers
 local cultistOffer
@@ -483,6 +483,9 @@ function View.loadMusicStream(paths)
   end
   return nil
 end
+-- While Matthew holds a picked-up item overhead (0.8 s) he can walk. true: enemies,
+-- bosses and projectiles keep going, like Isaac; false: they freeze until the pose ends.
+View.PICKUP_ENEMIES_ACTIVE = true
 View.BOSS_INTRO_DURATION = 4.0 -- seconds on the "versus" splash; Enter skips it
 View.Victory = require('victory')         -- Victory Chest and "You escaped!" screen
 View.achievements = {}
@@ -802,6 +805,9 @@ local function hardStopMusicSources()
   end
   View.floorTrackFade = nil
   View.bossDefeatMusicActive = false
+  if View.deathMusic then
+    View.deathMusic:stop()
+  end
 end
 
 -- Boss music sources get muted by hardStopMusicSources() (boss death, floor
@@ -1437,6 +1443,13 @@ local function resetPlayer()
       end
     end
     local hurt = guardedTakeDamage(self, amount, damageClass, ...)
+    -- Played here, after the hit (and any Cultist Oath clamp) is applied, so a
+    -- lethal hit makes no hurt sound: death has its own.
+    if hurt and self.stats.health > 0 and matthewHurtSounds and #matthewHurtSounds > 0 then
+      local hurtSound = matthewHurtSounds[math.random(#matthewHurtSounds)]
+      hurtSound:setPitch(love.math.random(92, 108) / 100)
+      hurtSound:play()
+    end
     if hurt and View.owns(View.ITEM.PLAYDOUGH_SHIELD) then
       View.fx:startShield()
     end
@@ -1445,11 +1458,6 @@ local function resetPlayer()
   player.onDamaged = function()
     if View.owns(View.ITEM.CYBORG) then
       player.cyborgRetaliationReady = true
-    end
-    if matthewHurtSounds and #matthewHurtSounds > 0 then
-      local hurtSound = matthewHurtSounds[math.random(#matthewHurtSounds)]
-      hurtSound:setPitch(love.math.random(92, 108) / 100)
-      hurtSound:play()
     end
     triggerScreenShake(math.random(4, 6))
     if snowmanArmedTimer and snowmanArmedTimer > 0 then
@@ -1784,6 +1792,133 @@ local function restartRunAfterDeath()
   return true
 end
 
+-- ---------------------------------------------------------------------------
+-- Death: every death path ends in gameState 'game_over'. death_loop.ogg starts at
+-- once and loops until R restarts the run; meanwhile the room darkens, death_paper
+-- slides in from the top and the prompt from the bottom. View.death = { elapsed }
+-- while dead, nil otherwise.
+View.DEATH_FADE_SECONDS = 0.8    -- room darkens to DEATH_DARKNESS over this long
+View.DEATH_DARKNESS = 0.78
+View.DEATH_PAPER_SLIDE = { delay = 0.15, duration = 0.65 }
+View.DEATH_TEXT_SLIDE = { delay = 0.6, duration = 0.55 }
+View.DEATH_PROMPT = 'Press R to restart your run'
+
+function View.beginDeath()
+  View.death = { elapsed = 0 }
+  player.deathTime = 0
+  hardStopMusicSources() -- stops everything, death music included
+  for _, hurtSound in ipairs(matthewHurtSounds or {}) do
+    hurtSound:stop() -- one may still be playing from an earlier hit
+  end
+
+  local sound = extraSfx.deathSound
+  if selectedCharacter and selectedCharacter.name == 'Matthew' then
+    sound = extraSfx.matthewDeathSound or sound
+  end
+  if sound then
+    sound:stop()
+    sound:play()
+  end
+  if View.deathMusic then
+    View.deathMusic:setLooping(true)
+    View.deathMusic:setVolume(audioMusicVolume)
+    View.deathMusic:play()
+  end
+end
+
+function View.updateDeath(dt)
+  if gameState ~= 'game_over' then
+    View.death = nil
+    return
+  end
+  if not View.death then
+    View.beginDeath()
+    return
+  end
+  View.death.elapsed = View.death.elapsed + dt
+  player.deathTime = View.death.elapsed
+end
+
+-- R on the death screen. restartRunAfterDeath() stops the death music.
+function View.restartFromDeath()
+  if gameState ~= 'game_over' or not View.death then
+    return false
+  end
+  if restartRunAfterDeath() then
+    View.death = nil
+    return true
+  end
+  return false
+end
+
+function View.easeOutCubic(t)
+  t = math.max(0, math.min(1, t))
+  return 1 - (1 - t) ^ 3
+end
+
+-- Draws on the game canvas, over the room and HUD. 0..1 progress of a slide.
+function View.slideProgress(slide, elapsed)
+  return View.easeOutCubic((elapsed - slide.delay) / slide.duration)
+end
+
+function View.drawDeathOverlay()
+  local death = View.death
+  if gameState ~= 'game_over' or not death then
+    return
+  end
+  if View.deathAssets == nil then
+    View.deathAssets = { paper = false, font = false }
+    local paperPath = 'resources/gfx/ui/death_paper.png'
+    if love.filesystem.getInfo(paperPath) then
+      View.deathAssets.paper = love.graphics.newImage(paperPath)
+      View.deathAssets.paper:setFilter('nearest', 'nearest')
+    else
+      print('Missing image: ' .. paperPath)
+    end
+    local fontPath = 'resources/font/smallfont.ttf'
+    if love.filesystem.getInfo(fontPath) then
+      local ok, font = pcall(love.graphics.newFont, fontPath, 16)
+      if ok then
+        font:setFilter('nearest', 'nearest')
+        View.deathAssets.font = font
+      end
+    else
+      print('Missing font: ' .. fontPath)
+    end
+  end
+  local assets = View.deathAssets
+  local width, height = View.CANVAS_WIDTH, View.CANVAS_HEIGHT
+  local elapsed = death.elapsed
+
+  local darkness = View.DEATH_DARKNESS * math.min(1, elapsed / View.DEATH_FADE_SECONDS)
+  love.graphics.setColor(0.04, 0.01, 0.02, darkness)
+  love.graphics.rectangle('fill', 0, 0, width, height)
+
+  love.graphics.setColor(1, 1, 1, 1)
+  local paperBottom = height * 0.5
+  if assets.paper then
+    local imageWidth, imageHeight = assets.paper:getDimensions() -- 96 x 128
+    local scale = math.max(1, math.floor(height * 0.6 / imageHeight)) -- whole numbers only
+    local restY = math.floor((height - imageHeight * scale) / 2 - height * 0.05)
+    local startY = -imageHeight * scale
+    local y = math.floor(startY + (restY - startY) * View.slideProgress(View.DEATH_PAPER_SLIDE, elapsed))
+    love.graphics.draw(assets.paper, math.floor((width - imageWidth * scale) / 2), y,
+      0, scale, scale)
+    paperBottom = restY + imageHeight * scale
+  end
+
+  local font = assets.font or (renderer and renderer.smallFont)
+  if font then
+    love.graphics.setFont(font)
+    local restY = math.min(height - font:getHeight() - 24, paperBottom + 24)
+    local startY = height + font:getHeight()
+    local y = math.floor(startY + (restY - startY) * View.slideProgress(View.DEATH_TEXT_SLIDE, elapsed))
+    love.graphics.setColor(0.96, 0.89, 0.82, 1)
+    love.graphics.printf(View.DEATH_PROMPT, 0, y, width, 'center')
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 local function initializeProfileAndItems()
   loadProfile()
   View.achievements = View.Progression.load(love.filesystem)
@@ -1813,6 +1948,11 @@ local function initializeAudio()
   end
   Breathless.setSfxRegistrar(registerSfxSource)
   extraSfx.deathSound = loadOptionalSfx('resources/sfx/death_sound.wav')
+  extraSfx.matthewDeathSound = loadOptionalSfx('resources/sfx/matthew_death.wav')
+  View.deathMusic = View.loadMusicStream({ 'resources/music/death_loop.ogg' }) -- loops (setLooping)
+  if not View.deathMusic then
+    print('Missing death music: resources/music/death_loop.ogg')
+  end
   extraSfx.startRun = loadOptionalSfx('resources/sfx/run_start.wav')
   extraSfx.metalSweat = loadOptionalSfx('resources/sfx/metal_sweat.wav')
   local sweatSource = loadOptionalSfx('resources/sfx/sweat_shoot.wav')
@@ -3000,7 +3140,7 @@ end
 -- Zap crackle over frozen enemies, then the held Remote on top of Matthew.
 function View.drawRemoteLayer(camera)
   View.remote.drawZaps(enemies, camera)
-  if View.hasRemote() then
+  if View.hasRemote() and not player:isDead() and not renderer:showsFullBody(player) then
     local definition = items.definitions[View.remote.ITEM_ID]
     if definition and definition.image then
       renderer:drawRemote(player, camera, View.remote, definition.image)
@@ -3125,19 +3265,7 @@ function love.update(dt)
   View.updateFrameExtras(dt)
   View.updateMusicDuck(dt)
   View.updateFoamAudio(dt, fireFoam and fireFoam.beam) -- every state, so it always fades
-  -- Every death path ends in gameState 'game_over'; play the death sound once
-  -- on the way in (re-armed when a new run starts).
-  if gameState == 'game_over' then
-    if not extraSfx.deathPlayed then
-      extraSfx.deathPlayed = true
-      if extraSfx.deathSound then
-        extraSfx.deathSound:stop()
-        extraSfx.deathSound:play()
-      end
-    end
-  else
-    extraSfx.deathPlayed = false
-  end
+  View.updateDeath(dt)
   updateMainMenuMusic(dt)
   if mainMenu and gameState ~= 'title' then
     if gameState ~= 'character_select' then
@@ -3233,6 +3361,9 @@ function love.update(dt)
     end
   end
 
+  -- Holding the item overhead no longer freezes the game: Matthew keeps walking
+  -- (in the pickup pose) while attacks, item pickups / swaps, purchases, doors and
+  -- the ladder wait for the timer. See View.PICKUP_ENEMIES_ACTIVE.
   if isPickingUpItem then
     pickupTimer = pickupTimer - dt
     player:updatePickup(dt)
@@ -3241,7 +3372,6 @@ function love.update(dt)
       pickupTimer = 0
       player:endPickup()
     end
-    return
   end
 
   input:update()
@@ -3265,7 +3395,12 @@ function love.update(dt)
     end
   end
   player:update(dt, input, world)
-  if View.hasRemote() then
+  if isPickingUpItem and not View.PICKUP_ENEMIES_ACTIVE then
+    return -- enemies, shots and timers wait; only Matthew moved
+  end
+  if isPickingUpItem then
+    -- no attacks while the item is held up
+  elseif View.hasRemote() then
     -- Remote: no cooldown, one swing per click / key press (see View.pollRemoteAttack
     -- and love.mousepressed), so the held-fire path below is skipped.
     View.pollRemoteAttack()
@@ -3327,8 +3462,8 @@ function love.update(dt)
     player,
     player.foamEquipped,
     -- keys aim directly; holding the mouse aims the way shootSweat turned Matthew
-    input:getHeldAttackDirection()
-      or (love.mouse.isDown(1) and not View.hasRemote() and player.facing) or nil,
+    (not isPickingUpItem) and (input:getHeldAttackDirection()
+      or (love.mouse.isDown(1) and not View.hasRemote() and player.facing)) or nil,
     foamTargets,
     world,
     currentRoom and currentRoom.layout.walls or {}
@@ -3376,6 +3511,8 @@ function love.update(dt)
   applyBossContactDamage()
   if player.stats.health <= 0 then
     gameState = 'game_over'
+    isPickingUpItem, pickupTimer = false, 0 -- died holding an item: drop the pose
+    player:endPickup()
     hardStopMusicSources()
     return
   end
@@ -3469,15 +3606,15 @@ function love.update(dt)
     end
   end
 
-  if not doorsLocked and tryRoomTransition() then
+  if not isPickingUpItem and not doorsLocked and tryRoomTransition() then
     return
   end
 
-  if ladder and playerTouchesLadder() then
+  if ladder and not isPickingUpItem and playerTouchesLadder() then
     transitionToNextFloor()
     return
   end
-  if View.victoryExit and player.stats.health > 0
+  if View.victoryExit and player.stats.health > 0 and not isPickingUpItem
       and View.Victory.updateExit(View.victoryExit, dt, player) then
     View.completeRun()
     return
@@ -3488,15 +3625,20 @@ function love.update(dt)
   for _, notification in ipairs(items.statNotifications) do
     previousStatNotifications[notification] = true
   end
-  items:update(dt, player, function(definition)
-    isPickingUpItem = true
-    pickupTimer = 0.8
-    player:startPickup(definition)
-    pickupNotification = definition
-    pickupNotificationElapsed = 0
-    pauseGameAudio()
-    waitingForPickupSound = true
-  end)
+  -- Not run during the pose: this is where pedestals are picked up and active items
+  -- swapped, so skipping it blocks a second pickup. (Before, the whole update was
+  -- skipped, so nothing else in it was ticking during the pose either.)
+  if not isPickingUpItem then
+    items:update(dt, player, function(definition)
+      isPickingUpItem = true
+      pickupTimer = 0.8
+      player:startPickup(definition)
+      pickupNotification = definition
+      pickupNotificationElapsed = 0
+      pauseGameAudio()
+      waitingForPickupSound = true
+    end)
+  end
   for _, notification in ipairs(items.statNotifications) do
     if not previousStatNotifications[notification]
         and renderer:isHudStatNotification(notification) then
@@ -4266,38 +4408,6 @@ View.drawFrame = function()
     return
   end
 
-  if gameState == 'game_over' then
-    drawWorldFramed()
-    love.graphics.setColor(0.04, 0.01, 0.02, 0.82)
-    love.graphics.rectangle('fill', 0, 0, love.graphics.getWidth(), love.graphics.getHeight())
-
-    if deathScreenImage then
-      local width, height = love.graphics.getDimensions()
-      local imageWidth, imageHeight = deathScreenImage:getDimensions()
-      local scale = math.min((width * 0.68) / imageWidth, (height * 0.74) / imageHeight)
-      love.graphics.setColor(1, 1, 1, 1)
-      love.graphics.draw(
-        deathScreenImage,
-        width / 2,
-        height / 2,
-        0,
-        scale,
-        scale,
-        imageWidth / 2,
-        imageHeight / 2
-      )
-    else
-      love.graphics.setColor(0.95, 0.25, 0.2, 1)
-      love.graphics.setFont(renderer.bigFont)
-      love.graphics.printf('GAME OVER', 0, love.graphics.getHeight() / 2 - 20, love.graphics.getWidth(), 'center')
-    end
-
-    love.graphics.setColor(0.96, 0.89, 0.82, 1)
-    love.graphics.setFont(renderer.smallFont)
-    love.graphics.printf('PRESS R OR SPACE TO RESTART', 0, love.graphics.getHeight() * 0.84, love.graphics.getWidth(), 'center')
-    return
-  end
-
   if gameState == 'paused' then
     if mainMenu and mainMenu.pauseCaptureDirty then
       captureGameplayPauseFrame()
@@ -4332,6 +4442,7 @@ View.drawFrame = function()
       pickupNotificationDuration
     )
   end
+  View.drawDeathOverlay()
   renderer:drawUnlockBanner(View.unlockBanner)
   if gameState == 'paused' then
     mainMenu:drawPause(input, items)
@@ -4476,8 +4587,10 @@ function love.keypressed(key)
     return
   end
 
-  if gameState == 'game_over' and (key == 'r' or key == 'space') then
-    restartRunAfterDeath()
+  if gameState == 'game_over' then
+    if key == 'r' then
+      View.restartFromDeath()
+    end
     return
   end
 
@@ -6576,7 +6689,7 @@ function getOfferDistance(offer)
 end
 
 function tryShopPurchase()
-  if not shopOffers then
+  if not shopOffers or isPickingUpItem then
     return false
   end
   for _, offer in ipairs(shopOffers) do
@@ -6617,7 +6730,7 @@ function tryShopPurchase()
 end
 
 function tryCultistOffer()
-  if not cultistOffer or cultistOffer.purchased or getOfferDistance(cultistOffer) > 110 then
+  if isPickingUpItem or not cultistOffer or cultistOffer.purchased or getOfferDistance(cultistOffer) > 110 then
     return false
   end
   if not View.Cultist.isDealCostValid(

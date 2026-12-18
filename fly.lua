@@ -1,4 +1,5 @@
--- A small homing enemy that periodically commits to a straight dash.
+-- A small buzzing enemy: it flutters around the room, changing direction often, and
+-- drifts slowly toward the player. No dashing.
 local Fly = {}
 Fly.__index = Fly
 local Wet = require('wet')
@@ -53,8 +54,8 @@ function Fly:new(x, y)
     lastHealth = 5,
     hitFlashTimer = 0,
     damage = 0.5,
-    speed = 285,
-    acceleration = 900,
+    speed = 105,        -- very slow; the Aggressive Fly overrides this
+    acceleration = 650, -- high enough that direction changes read as fluttering
     drag = 0.35,
     velocityX = 0,
     velocityY = 0,
@@ -66,16 +67,7 @@ function Fly:new(x, y)
     animationName = 'appear',
     animationFrame = 1,
     animationTimer = 0,
-    dashCooldown = 5,
-    dashDuration = 0.32,
-    dashSpeed = 560,
-    recoveryDuration = 0.55,
-    stateTimer = 0,
-    dashDirectionX = 0,
-    dashDirectionY = 0,
     driftAngle = math.random() * math.pi * 2,
-    driftTargetX = nil,
-    driftTargetY = nil,
     driftTimer = 0,
   }, Fly)
 end
@@ -110,24 +102,36 @@ function Fly:updateAnimation(dt)
   end
 end
 
-function Fly:updateDrift(dt, world)
-  local margin = math.max(self.width, self.height) / 2
-  local targetReached = self.driftTargetX
-    and math.sqrt((self.driftTargetX - self.x) ^ 2 + (self.driftTargetY - self.y) ^ 2) <= 48
+-- Tuning for the buzzing wander (the Aggressive Fly doesn't use it).
+Fly.WANDER_TURN_MIN, Fly.WANDER_TURN_MAX = 0.2, 0.5 -- seconds between new headings
+Fly.PLAYER_PULL = 0.2 -- 0..1: how much of the heading is the slow pull toward the player
 
-  if self.driftTimer <= 0 or targetReached then
-    self.driftTargetX = math.random(margin, world.width - margin)
-    self.driftTargetY = math.random(margin, world.height - margin)
-    self.driftTimer = math.random(2, 4)
+-- Direction to push this frame: a random heading that is re-rolled every
+-- WANDER_TURN_MIN..MAX seconds (the flutter), blended with a gentle pull toward
+-- the player. Room bounds are clamped in applyMovementForces.
+function Fly:updateDrift(dt, world, player)
+  self.driftTimer = self.driftTimer - dt
+  if self.driftTimer <= 0 then
+    self.driftAngle = math.random() * math.pi * 2
+    self.driftTimer = Fly.WANDER_TURN_MIN
+      + math.random() * (Fly.WANDER_TURN_MAX - Fly.WANDER_TURN_MIN)
   end
 
-  self.driftTimer = self.driftTimer - dt
-  local targetX = self.driftTargetX - self.x
-  local targetY = self.driftTargetY - self.y
-  local targetDistance = math.sqrt(targetX * targetX + targetY * targetY)
-  if targetDistance > 0 then
-    self.driftAngle = math.atan2(targetY, targetX)
-    return targetX / targetDistance, targetY / targetDistance
+  local wanderX, wanderY = math.cos(self.driftAngle), math.sin(self.driftAngle)
+  local pullX, pullY = 0, 0
+  if player then
+    local dx, dy = player.x - self.x, player.y - self.y
+    local distance = math.sqrt(dx * dx + dy * dy)
+    if distance > 0 then
+      pullX, pullY = dx / distance, dy / distance
+    end
+  end
+  local pull = Fly.PLAYER_PULL
+  local x = wanderX * (1 - pull) + pullX * pull
+  local y = wanderY * (1 - pull) + pullY * pull
+  local length = math.sqrt(x * x + y * y)
+  if length > 0 then
+    return x / length, y / length
   end
   return 0, 0
 end
@@ -177,54 +181,16 @@ function Fly:update(dt, player, world)
     return
   end
 
+  -- Only 'appearing' and 'tracking' exist now; this also moves an old save's
+  -- 'dashing' / 'recovering' fly back to tracking.
+  self.state = 'tracking'
+
+  local directionX, directionY = self:updateDrift(dt, world, player)
+  self:applyMovementForces(dt, directionX, directionY, self.speed * speedScale, world)
+
   local distanceX = player.x - self.x
   local distanceY = player.y - self.y
   local distance = math.sqrt(distanceX * distanceX + distanceY * distanceY)
-
-  if self.state ~= 'appearing' then
-    self.dashCooldown = self.dashCooldown - dt
-  end
-
-  local directionX, directionY = 0, 0
-  local maximumSpeed = self.speed * speedScale
-  if self.state == 'tracking' then
-    if self.dashCooldown <= 0 then
-      if distance > 0 then
-        self.dashDirectionX = distanceX / distance
-        self.dashDirectionY = distanceY / distance
-      else
-        self.dashDirectionX = 0
-        self.dashDirectionY = 0
-      end
-      self.state = 'dashing'
-      self.stateTimer = self.dashDuration
-      self.dashCooldown = 5
-    else
-      directionX, directionY = self:updateDrift(dt, world)
-    end
-  end
-
-  if self.state == 'dashing' then
-    directionX = self.dashDirectionX
-    directionY = self.dashDirectionY
-    maximumSpeed = self.dashSpeed * speedScale
-    self.stateTimer = self.stateTimer - dt
-    if self.stateTimer <= 0 then
-      self.state = 'recovering'
-      self.stateTimer = self.recoveryDuration
-    end
-  elseif self.state == 'recovering' then
-    self.stateTimer = self.stateTimer - dt
-    if self.stateTimer <= 0 then
-      self.state = 'tracking'
-    end
-  end
-
-  self:applyMovementForces(dt, directionX, directionY, maximumSpeed, world)
-
-  distanceX = player.x - self.x
-  distanceY = player.y - self.y
-  distance = math.sqrt(distanceX * distanceX + distanceY * distanceY)
   self.attackCooldown = math.max(0, self.attackCooldown - dt)
   if distance <= self.contactRadius and self.attackCooldown <= 0 then
     player:takeDamage(self.damage)

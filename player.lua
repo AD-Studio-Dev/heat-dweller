@@ -30,6 +30,35 @@ Player.MIN_SPEED = 0.4
 Player.MIN_MAX_HEALTH = 20
 Player.MAX_MAX_HEALTH = 200
 
+-- Full-body hurt sequence, played in order. Every step draws the same 32x48
+-- hurt frame; `shape` stretches or squishes it at draw time (renderer.lua, feet
+-- stay planted) and `flash` tints it. nil means unchanged.
+Player.HURT_STEP_SECONDS = 0.05
+Player.HURT_FINAL_FRAMES = 2 -- the last (untinted) hurt frame lasts this many frames at 60 fps
+Player.HURT_SHAPES = { -- multipliers on the normal sprite scale
+  stretch = { x = 0.85, y = 1.2 },  -- taller and thinner
+  squish = { x = 1.2, y = 0.75 },   -- shorter and wider
+}
+Player.HURT_STEPS = {
+  { shape = 'stretch', flash = 'red' },
+  { shape = 'stretch', flash = 'white' },
+  { shape = 'squish', flash = 'yellow' },
+  { shape = 'squish', flash = 'red' },
+  { flash = 'white' },
+  { shape = 'squish', flash = 'yellow' },
+  { duration = Player.HURT_FINAL_FRAMES / 60 }, -- untinted, unscaled; then the blink starts
+}
+Player.HURT_DURATION = 0
+for _, step in ipairs(Player.HURT_STEPS) do
+  step.duration = step.duration or Player.HURT_STEP_SECONDS
+  Player.HURT_DURATION = Player.HURT_DURATION + step.duration
+end
+
+-- Death: the slumped frame stays at least this long (main.lua also waits for the
+-- death sound and some of the death loop), with a red flash on the way in only.
+Player.DEATH_DURATION = 1.0
+Player.DEATH_FLASH_SECONDS = 0.08
+
 local function clamp(value, minimum, maximum)
   return math.max(minimum, math.min(value, maximum))
 end
@@ -91,9 +120,9 @@ function Player.new(config)
     damageInvulnerabilityTimer = 0,
     damageInvulnerabilityDuration = config.damageInvulnerabilityDuration or 1,
     isHurt = false,
-    hurtDuration = config.hurtDuration or 0.4,
-    hurtFrameDuration = config.hurtFrameDuration or 0.1,
+    hurtDuration = Player.HURT_DURATION,
     hurtAnimationTime = 0,
+    deathTime = 0,          -- seconds since death, advanced by main.lua
     sweatShotCooldown = 0,
     sweatShotDelay = config.sweatShotDelay or 1 / Player.BASE_SHOTS_PER_SECOND,
     onShootSweat = config.onShootSweat, 
@@ -571,6 +600,31 @@ function Player:isDead()
   return self.stats.health <= 0
 end
 
+-- The full-body pose that replaces head + body right now: frame name, flash
+-- colour ('red' / 'white' / 'yellow' / nil) and hurt shape (HURT_SHAPES entry or
+-- nil). Returns nil when not hurt or dead.
+-- Sheets without full-body art (see atlas.lua) only use the flash colour.
+function Player:getPose()
+  if self:isDead() then
+    local flash = (self.deathTime or 0) < Player.DEATH_FLASH_SECONDS and 'red' or nil
+    return 'death_full', flash
+  end
+  if not self.isHurt or self.pickupItem then
+    return nil
+  end
+
+  local current = Player.HURT_STEPS[#Player.HURT_STEPS]
+  local stepEnd = 0
+  for _, step in ipairs(Player.HURT_STEPS) do
+    stepEnd = stepEnd + step.duration
+    if self.hurtAnimationTime < stepEnd then
+      current = step
+      break
+    end
+  end
+  return 'hurt_full', current.flash, Player.HURT_SHAPES[current.shape]
+end
+
 local WALK_FORWARD_FRAMES = 8 -- walk_forward_0..7
 local WALK_RIGHT_FRAMES = 7   -- walk_right_0..6
 
@@ -582,7 +636,8 @@ function Player:getBodyFrame()
   local sideways = self.walkSideways == true
   local prefix = sideways and 'walk_right_' or 'walk_forward_'
 
-  -- Hurt and dead bodies stand still; only the head changes (hurt_head / death_head).
+  -- Strip sheets: hurt and dead bodies stand still and only the head changes.
+  -- (The grid sheet draws a full-body pose instead, see getPose.)
   if not self.moving or self.isHurt or self:isDead() then
     return prefix .. '0'
   end

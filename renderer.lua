@@ -288,6 +288,23 @@ local REMOTE_REST = { -- hand offset from Matthew's centre and resting tilt, per
 local STELLA_HAIR_PATH = 'resources/gfx/characters/costumes/stella_hair.png'
 local STELLA_HAIR_CELL, STELLA_HAIR_FRAMES, STELLA_HAIR_SCALE = 48, 6, 2
 local BLOOD_HORNS_CELL, BLOOD_HORNS_FRAMES, BLOOD_HORNS_SCALE = 48, 6, 2
+-- Matthew's hurt / death colour flashes. A shader, because a setColor tint only
+-- multiplies and so can never turn a sprite white.
+-- Invulnerability blink after the hurt pose: visibility changes this many times a
+-- second (higher = faster).
+local PLAYER_BLINK_RATE = 8
+local PLAYER_FLASH_COLORS = {
+  red = { 1, 0.12, 0.1 },
+  white = { 1, 1, 1 },
+  yellow = { 1, 0.86, 0.12 },
+}
+local PLAYER_FLASH_SHADER_SOURCE = [[
+  extern vec3 flashColor;
+  vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen) {
+    vec4 pixel = Texel(tex, uv);
+    return vec4(mix(pixel.rgb, flashColor, 0.75), pixel.a) * color;
+  }
+]]
 local STELLA_HAIR_BY_HEAD = {
   head_forward = 1, head_forward_blink = 2,
   head_right = 3, head_right_blink = 4,
@@ -307,6 +324,14 @@ function Renderer.new(atlas)
     end
   end
   local renderer = setmetatable({ atlas = atlas }, Renderer)
+  if love.graphics.newShader then
+    local ok, shader = pcall(love.graphics.newShader, PLAYER_FLASH_SHADER_SOURCE)
+    if ok then
+      renderer.playerFlashShader = shader
+    else
+      print('Player flash shader unavailable: ' .. tostring(shader))
+    end
+  end
   renderer.enemyImage = love.graphics.newImage('resources/gfx/monsters/scar.png')
   renderer.gobImage = love.graphics.newImage('resources/gfx/monsters/gob.png')
   renderer.gunkImage = love.graphics.newImage('resources/gfx/monsters/gunk.png')
@@ -3202,11 +3227,43 @@ function Renderer:drawPlayer(player, camera)
 
   local alpha = player.ghostAlpha or 1 -- the Hand Mirror clone is a see-through proxy
   local tint = player.ghostTint or { 1, 1, 1 }
-  if player.damageInvulnerabilityTimer > 0
-      and math.floor(player.damageInvulnerabilityTimer * 16) % 2 == 0 then
+  local pose, flash, shape
+  if player.getPose then
+    pose, flash, shape = player:getPose()
+  end
+  -- The invulnerability blink waits until the hurt / death pose is over, so it
+  -- can't hide the flashes.
+  if not pose and player.damageInvulnerabilityTimer > 0
+      and math.floor(player.damageInvulnerabilityTimer * PLAYER_BLINK_RATE) % 2 == 0 then
     alpha = 0.35
   end
   love.graphics.setColor(tint[1], tint[2], tint[3], alpha)
+
+  local previousShader = love.graphics.getShader()
+  local flashColor = flash and PLAYER_FLASH_COLORS[flash]
+  if flashColor then
+    if self.playerFlashShader then
+      self.playerFlashShader:send('flashColor', flashColor)
+      love.graphics.setShader(self.playerFlashShader)
+    else
+      love.graphics.setColor(flashColor[1], flashColor[2], flashColor[3], alpha)
+    end
+  end
+
+  -- Full-body hurt / death art replaces head, body and every overlay. It is
+  -- anchored at its feet on the walking feet line, so a hurt stretch / squish
+  -- grows from the floor. `draw` is PixelGrid.raw.draw: the fractional factors
+  -- are not rounded to whole scales.
+  local full = self.atlas:getFullBodyFrame(pose)
+  if full then
+    draw(self.atlas.image, full.quad, snap(centerX), snap(groundY), 0,
+      scale * (shape and shape.x or 1), scale * (shape and shape.y or 1),
+      full.w / 2, full.feetRow)
+    love.graphics.setShader(previousShader)
+    love.graphics.setColor(1, 1, 1, 1)
+    return
+  end
+
   -- Costume overlays only fit Matthew's own sheet, not Stella's or the angel form.
   local costumable = not skyForm and self.atlas.imagePath
     and string.find(self.atlas.imagePath, 'matthew', 1, true) ~= nil
@@ -3286,19 +3343,28 @@ function Renderer:drawPlayer(player, camera)
     end
   end
 
+  love.graphics.setShader(previousShader) -- the flash never tints the held item
+
   local pickupItem = player.pickupItem
   if pickupItem and pickupItem.image and not legacy then
     -- Collected item floats centered above the (scaled) head and bobs gently.
     local image = pickupItem.image
     local itemScale = snapScale(math.min(scale, 16 * scale / math.max(image:getWidth(), image:getHeight())))
     local bob = math.sin(love.timer.getTime() * 5) * (scale)
-    local headTop = headY + 2 * scale -- head art starts on row 2 of its cell
+    -- head art starts on row 4 of its cell (grid sheet) or row 2 (strip)
+    local headTop = headY + (self.atlas.layout == 'grid' and 4 or 2) * scale
     local itemX = centerX - image:getWidth() * itemScale / 2
     local itemY = headTop - image:getHeight() * itemScale - 3 * scale + bob
     love.graphics.draw(image, snap(itemX), snap(itemY), 0, itemScale, itemScale)
   end
 
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- True while a full-body hurt / death pose is on screen, so held items hide.
+function Renderer:showsFullBody(player)
+  local pose = player.getPose and player:getPose()
+  return self.atlas:getFullBodyFrame(pose) ~= nil
 end
 
 -- Draws the held Remote with the exact collectible sprite. Resting in the hand
@@ -3381,7 +3447,7 @@ end
 function Renderer:drawHeldShotgun(player, camera, behind)
   local image = self.shotgunImage
   if not image or not player:hasEvolution('playdough_shotgun') or player.pickupItem
-      or player:isDead() or player.foamEquipped then
+      or player:isDead() or player.foamEquipped or self:showsFullBody(player) then
     return
   end
   local aim = player.headDirection or player.facing or 'down'
@@ -3395,7 +3461,7 @@ function Renderer:drawHeldShotgun(player, camera, behind)
   local angle = math.atan2(direction.y, direction.x) + (mirrored and 0 or -math.pi)
   local alpha = player.ghostAlpha or 1
   if player.damageInvulnerabilityTimer > 0
-      and math.floor(player.damageInvulnerabilityTimer * 16) % 2 == 0 then
+      and math.floor(player.damageInvulnerabilityTimer * PLAYER_BLINK_RATE) % 2 == 0 then
     alpha = 0.35 -- blinks with Matthew
   end
   local width, height = image:getDimensions()
@@ -3623,22 +3689,26 @@ end
 function Renderer:drawCostumeOverlays(player, frameName, x, y, scaleX, scaleY)
   for _, costume in ipairs(COSTUMES) do
     local image = self.costumeImages[costume.evolution]
-    -- Costume sheets must share the new 832x32 strip layout; older 40x40
-    -- costume sheets are skipped until they are redrawn.
-    if image and self.atlas:matchesLayout(image) and player:hasEvolution(costume.evolution) then
-      self:drawFrame(frameName, x, y, scaleX, scaleY, image)
+    -- getOverlayFrame accepts same-layout sheets and the older 832x32 strip
+    -- costumes; 40x40 costume sheets are skipped until they are redrawn.
+    if image and player:hasEvolution(costume.evolution) then
+      local frame = self.atlas:getOverlayFrame(image, frameName)
+      if frame then
+        local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+        draw(image, frame.quad, snap(x), snap(y), 0, scaleX, scaleY)
+      end
     end
   end
 end
 
-function Renderer:drawFrame(frameName, x, y, scaleX, scaleY, image)
+function Renderer:drawFrame(frameName, x, y, scaleX, scaleY)
   local frame = self.atlas:getFrame(frameName)
   if not frame then
     return
   end
 
   local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
-  draw(image or self.atlas.image, frame.quad, snap(x), snap(y), 0, scaleX, scaleY)
+  draw(self.atlas.image, frame.quad, snap(x), snap(y), 0, scaleX, scaleY)
 end
 
 function Renderer:drawScreenFlash(flash, width, height)
