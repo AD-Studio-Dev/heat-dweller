@@ -343,7 +343,10 @@ function Renderer.new(atlas)
   renderer.divineBeamImage:setFilter('nearest', 'nearest')
   renderer.clumpImage = love.graphics.newImage('resources/gfx/bosses/clump.png')
   renderer.clumpImage:setFilter('nearest', 'nearest')
-  renderer.clumpShadowImage = loadOptionalImage('resources/gfx/effects/shadow.png')
+  renderer.clumpShadowImage = loadOptionalImage('resources/gfx/effects/shadow_mediun.png')
+  if renderer.clumpShadowImage then renderer.clumpShadowImage:setFilter('nearest', 'nearest') end
+  renderer.sweatShadowImage = loadOptionalImage('resources/gfx/effects/shadow.png')
+  if renderer.sweatShadowImage then renderer.sweatShadowImage:setFilter('nearest', 'nearest') end
   renderer.geometricImage = love.graphics.newImage('resources/gfx/bosses/the_geometric.png')
   renderer.stuffingImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing.png')
   renderer.stuffingCharredImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing_charred.png')
@@ -432,6 +435,22 @@ function Renderer.new(atlas)
     renderer.costumeImages[costume.evolution] = loadOptionalImage(costume.path)
   end
   renderer.sweatSplashImage:setFilter('nearest', 'nearest')
+  -- Sweat atlas: 5 columns x 2 rows of equal cells, sliced from the image size.
+  -- Row 1 = drop size tiers 1..5 (3 is the default), row 2 = 5 splash frames.
+  -- Without the file the old single-frame sweat / splash art is used.
+  renderer.sweatAtlasImage = loadOptionalImage('resources/gfx/effects/sweat_atlas.png')
+  renderer.sweatTierQuads, renderer.sweatSplashQuads = {}, {}
+  if renderer.sweatAtlasImage then
+    local atlasWidth, atlasHeight = renderer.sweatAtlasImage:getDimensions()
+    local cellWidth, cellHeight = atlasWidth / 5, atlasHeight / 2
+    renderer.sweatCellWidth, renderer.sweatCellHeight = cellWidth, cellHeight
+    for column = 1, 5 do
+      renderer.sweatTierQuads[column] = love.graphics.newQuad(
+        (column - 1) * cellWidth, 0, cellWidth, cellHeight, atlasWidth, atlasHeight)
+      renderer.sweatSplashQuads[column] = love.graphics.newQuad(
+        (column - 1) * cellWidth, cellHeight, cellWidth, cellHeight, atlasWidth, atlasHeight)
+    end
+  end
   -- Fire Extinguisher foam sheet (loadOptionalImage sets 'nearest' filtering).
   renderer.foamImage = loadOptionalImage(FOAM_PATH)
   if renderer.foamImage then
@@ -1119,7 +1138,7 @@ function Renderer:drawEnemy(enemy, camera)
     local image = isGunk and self.gunkImage or self.gobImage
     local quads = isGunk and self.gunkQuads or self.gobQuads
     local frame = type(enemy.getFrame) == 'function' and enemy:getFrame() or 1
-    local baseScale = isGunk and 1.125 or 2
+    local baseScale = 2
     local scaleX, scaleY = baseScale, baseScale
     if frame == 1 then
       local breath = math.sin((enemy.animationTime or 0) * 4.2)
@@ -1144,8 +1163,11 @@ function Renderer:drawEnemy(enemy, camera)
     local hopOffset = math.sin(hopProgress * math.pi) * (isGunk and 13 or 0)
     local groundY = centerY + (enemy.height or (isGunk and 24 or 40)) * 0.45
     love.graphics.setColor(0, 0, 0, 0.3 * (1 - hopProgress * 0.45))
-    love.graphics.ellipse('fill', centerX, groundY,
-      (isGunk and 17 or 27) * (1 - hopProgress * 0.18), isGunk and 4 or 7)
+    -- Gunk's art has empty pixels under its body; lift the shadow so it
+    -- sits right under the sprite base instead of floating below it.
+    local shadowY = isGunk and (groundY - 17) or groundY
+    love.graphics.ellipse('fill', centerX, shadowY,
+      (isGunk and 22 or 27) * (1 - hopProgress * 0.18), isGunk and 5 or 7)
     love.graphics.setColor(1, 1, 1, 1)
 
     local previousShader, flashing = beginEntityRedFlash(enemy)
@@ -1306,11 +1328,12 @@ function Renderer:drawClump(clump, camera)
   local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
   if self.clumpShadowImage then
     local shadowWidth, shadowHeight = self.clumpShadowImage:getDimensions()
-    love.graphics.setColor(1, 1, 1, 0.32)
+    local shadowScale = snapScale(4) -- 48x16 -> 192x64, matches Clump's width
+    love.graphics.setColor(1, 1, 1, 0.28)
     draw(self.clumpShadowImage,
       math.floor(clump.x - camera.x),
-      math.floor(clump.y - camera.y + 24),
-      0, 192 / shadowWidth, 128 / shadowHeight,
+      math.floor(clump.y - camera.y + 34),
+      0, shadowScale, shadowScale,
       shadowWidth / 2, shadowHeight / 2)
   end
   local previousShader, flashing = beginEntityRedFlash(clump)
@@ -3278,7 +3301,16 @@ function Renderer:drawPlayer(player, camera)
   local headY = drawY + snap(steadyHeadOffset(self.atlas, bodyFrame) * scale)
 
   -- Only the side-view body mirrors; front/back bodies are drawn as-is.
-  local bodyScaleX, bodyX = mirrorX(facingLeft and (legacy or bodyFrame:find('^walk_right') ~= nil))
+  -- The sideways body is mirrored by the way he WALKS (walkFacing), not by the aim, so
+  -- walking right while shooting left keeps the body walking forward. (Legacy sheets
+  -- keep the old facing-based mirror.)
+  local bodyMirrored
+  if legacy then
+    bodyMirrored = facingLeft
+  else
+    bodyMirrored = bodyFrame:find('^walk_right') ~= nil and player.walkFacing == 'left'
+  end
+  local bodyScaleX, bodyX = mirrorX(bodyMirrored)
   self:drawFrame(bodyFrame, bodyX, drawY, bodyScaleX, scale)
   if costumable then
     self:drawCostumeOverlays(player, bodyFrame, bodyX, drawY, bodyScaleX, scale)
@@ -3450,7 +3482,10 @@ function Renderer:drawHeldShotgun(player, camera, behind)
       or player:isDead() or player.foamEquipped or self:showsFullBody(player) then
     return
   end
-  local aim = player.headDirection or player.facing or 'down'
+  -- The head now rests facing front, so the gun follows the aim only while attacking
+  -- and otherwise the way Matthew last moved or aimed.
+  local aim = ((player.shootHeadTimer or 0) > 0 and player.headDirection)
+    or player.facing or 'down'
   local direction = FOAM_DIRECTIONS[aim] or FOAM_DIRECTIONS.down
   if (aim == 'up') ~= behind then
     return
@@ -3556,16 +3591,45 @@ end
 
 local KNIFE_SPRITE_TILT = math.rad(25) -- kitchen_knife.png leans ~-25 degrees (up-left)
 
+-- Draws the size-tier drop from the sweat atlas (row 1) at 2x, centred. Returns false when
+-- the atlas is missing so the caller can use the old single-frame sweat art.
+function Renderer:drawSweatTier(projectile, camera)
+  if not self.sweatAtlasImage then
+    return false
+  end
+  local tier = math.max(1, math.min(5, math.floor(tonumber(projectile.tier) or 3)))
+  love.graphics.draw(self.sweatAtlasImage, self.sweatTierQuads[tier],
+    snap(projectile.x - camera.x), snap(projectile.y - camera.y),
+    0, 2, 2, self.sweatCellWidth / 2, self.sweatCellHeight / 2)
+  return true
+end
+
 function Renderer:drawSweatProjectile(projectile, camera)
+  -- Ground shadow: shots spawn ~22px above the feet, so drop it below the drop.
+  if self.sweatShadowImage then
+    local tier = math.max(1, math.min(5, math.floor(tonumber(projectile.tier) or 3)))
+    local shadowScale = snapScale(tier >= 4 and 2 or 1)
+    local shadowWidth, shadowHeight = self.sweatShadowImage:getDimensions()
+    love.graphics.setColor(1, 1, 1, 0.28)
+    love.graphics.draw(self.sweatShadowImage,
+      snap(projectile.x - camera.x), snap(projectile.y - camera.y + 36),
+      0, shadowScale, shadowScale, shadowWidth / 2, shadowHeight / 2)
+    love.graphics.setColor(1, 1, 1, 1)
+  end
   if projectile.metal then
-    local image = self.metalSweatImage or self.sweatImage
     if self.metalSweatImage then
       love.graphics.setColor(1, 1, 1, 1)
+      local image = self.metalSweatImage
+      love.graphics.draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
+        0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
     else
       love.graphics.setColor(0.68, 0.74, 0.8, 1)
+      if not self:drawSweatTier(projectile, camera) then
+        local image = self.sweatImage
+        love.graphics.draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
+          0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
+      end
     end
-    love.graphics.draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
-      0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
@@ -3599,14 +3663,12 @@ function Renderer:drawSweatProjectile(projectile, camera)
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
-  local image = projectile.fire and self.fireSweatImage or self.sweatImage
+  -- `image` is a variant's own dedicated art; nil means the plain drop, which is drawn
+  -- from the size-tier row of the sweat atlas (or the old sweat_attack.png).
+  local image = projectile.fire and self.fireSweatImage or nil
   love.graphics.setColor(1, 1, 1, 1)
   if projectile.blood then -- Cultist Oath's Floor Rage, over the normal and fire art
-    if self.bloodSweatImage then
-      image = self.bloodSweatImage
-    else
-      image = self.sweatImage
-    end
+    image = self.bloodSweatImage
     if projectile.homing then
       love.graphics.setColor(0.72, 0.38, 1, 1)
     elseif not self.bloodSweatImage then
@@ -3626,6 +3688,13 @@ function Renderer:drawSweatProjectile(projectile, camera)
       love.graphics.setColor(0.9, 0.6, 0.25, 1) -- no caramel art found: tint the sweat
     end
   end
+  if not image then
+    if self:drawSweatTier(projectile, camera) then
+      love.graphics.setColor(1, 1, 1, 1)
+      return
+    end
+    image = self.sweatImage
+  end
   love.graphics.draw(
     image,
     snap(projectile.x - camera.x),
@@ -3639,6 +3708,15 @@ function Renderer:drawSweatProjectile(projectile, camera)
 end
 
 function Renderer:drawSweatSplash(splash, camera)
+  if self.sweatAtlasImage then
+    -- Row 2 of the atlas: one frame per fifth of the splash, whole 2x scale, no fade.
+    local frame = require('sweat_projectile').getSplashFrame(splash, #self.sweatSplashQuads)
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(self.sweatAtlasImage, self.sweatSplashQuads[frame],
+      snap(splash.x - camera.x), snap(splash.y - camera.y),
+      0, 2, 2, self.sweatCellWidth / 2, self.sweatCellHeight / 2)
+    return
+  end
   local progress = math.max(0, 1 - splash.elapsed / 0.13)
   local scale = snapScale(2 + progress)
   love.graphics.setColor(1, 1, 1, progress)

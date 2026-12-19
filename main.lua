@@ -254,6 +254,34 @@ end
 
 -- Playdough Shotgun: one shot is a 5-pellet cone. Each pellet deals 0.5x damage, with a
 -- little spread jitter and speed / range variance so the blast feels loose.
+-- Sweat size tier (1..5, sweat_atlas.png row 1) for one shot. 3 is the default at 3.0 damage;
+-- each threshold above/below moves one tier. `damage` is the per-hit damage WITHOUT Mom's
+-- Mug's 0.35x (Player:getDamageIgnoringMug), times the shot's damageMultiplier. Mom's Mug
+-- then lowers the tier by 2 (minimum 1).
+function View.sweatTierForDamage(damage)
+  local tier = 3
+  if damage >= 5.0 then
+    tier = 5
+  elseif damage >= 3.75 then
+    tier = 4
+  elseif damage < 2.0 then
+    tier = 1
+  elseif damage < 2.75 then
+    tier = 2
+  end
+  return tier
+end
+
+function View.assignSweatTier(shot)
+  local damage = player:getDamageIgnoringMug() * (shot.damageMultiplier or 1)
+  local tier = View.sweatTierForDamage(damage)
+  if player.hasMomsMug then
+    tier = math.max(1, tier - 2)
+  end
+  shot.tier = tier
+  return tier
+end
+
 View.SHOTGUN_SPREAD = { -16, -8, 0, 8, 16 } -- degrees around the aim
 function View.fireShotgun(spawn, dirX, dirY, sticky)
   local aim = math.atan2(dirY, dirX)
@@ -266,6 +294,7 @@ function View.fireShotgun(spawn, dirX, dirY, sticky)
       shot.vx, shot.vy = shot.vx * speed, shot.vy * speed
       shot.maxRange = 540 * (0.75 + math.random() * 0.15)
       shot.damageMultiplier = (shot.damageMultiplier or 1) * pelletDamage
+      View.assignSweatTier(shot) -- after the pellet multiplier, so pellets read smaller
     end
   end
 end
@@ -1367,9 +1396,7 @@ local function resetPlayer()
               shot.scythe, shot.pierce = true, true
               shot.spin, shot.spinRate = 0, 14
             end
-            if player.hasMomsMug and not shot.metal and not shot.knife and not shot.scythe then
-              shot.sizeMultiplier = 0.78
-            end
+            View.assignSweatTier(shot) -- Mom's Mug's smaller drop is now tier -2
             if shot.sticky or shot.knife or shot.metal then -- called on every hit, piercing or not
               local onHit = shot.onHit
               shot.onHit = function(target)
@@ -3804,9 +3831,7 @@ function View.fxContext()
     reflectShot = function(dirX, dirY) -- Playdough Shield
       local shot = SweatProjectile.new(player.x, player.y, dirX, dirY)
       if shot then
-        if player.hasMomsMug then
-          shot.sizeMultiplier = 0.78
-        end
+        View.assignSweatTier(shot)
         local speed = math.sqrt(shot.vx * shot.vx + shot.vy * shot.vy)
         shot.aimX, shot.aimY = shot.vx / speed, shot.vy / speed
         sweatProjectiles[#sweatProjectiles + 1] = shot

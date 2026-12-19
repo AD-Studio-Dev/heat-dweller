@@ -233,6 +233,17 @@ function Player:getDamage()
   return damage
 end
 
+-- Damage as it would be without Mom's Mug's 0.35x penalty (used to pick the sweat size
+-- tier, so the Mug lowers the tier once, via main.lua, instead of twice). Goes through
+-- self:getDamage(), so wrappers such as the character damage bonus still count.
+function Player:getDamageIgnoringMug()
+  local hadMug = self.hasMomsMug
+  self.hasMomsMug = false
+  local damage = self:getDamage()
+  self.hasMomsMug = hadMug
+  return damage
+end
+
 function Player:getSpeed()
   local speedCap = getSpeedCap(self)
   self.speed = math.min(self.speed, speedCap)
@@ -442,19 +453,10 @@ function Player:update(dt, input, world)
     end
     self.facing = movementFacing
     self.walkFacing = movementFacing
-    -- Diagonals (horizontal and vertical input together) use the forward walk;
-    -- walk_right is reserved for pure horizontal movement.
-    self.walkSideways = directionX ~= 0 and directionY == 0
-
-    -- Not shooting: the head follows movement. Diagonals face front (south) or
-    -- back (north); the side view is only for pure west/east movement.
-    if self.shootHeadTimer <= 0 then
-      if directionY == 0 then
-        self.headDirection = movementFacing
-      else
-        self.headDirection = directionY < 0 and 'up' or 'down'
-      end
-    end
+    -- Any horizontal component (pure left/right and all four diagonals) uses the
+    -- sideways walk (walk_right_*, mirrored by walkFacing); walk_forward_* is only
+    -- for pure up/down movement.
+    self.walkSideways = directionX ~= 0
 
     if not wasMoving or self.walkFacing ~= previousWalkFacing
         or self.walkSideways ~= previousWalkSideways then
@@ -463,6 +465,12 @@ function Player:update(dt, input, world)
     self.animationTime = self.animationTime + dt
   elseif wasMoving then
     self.animationTime = 0
+  end
+
+  -- The head faces forward (south) while moving or standing still; it only turns
+  -- left / right / up while attacking (aimHead sets shootHeadTimer).
+  if self.shootHeadTimer <= 0 then
+    self.headDirection = 'down'
   end
 
   local halfWidth = self.width / 2
@@ -506,8 +514,11 @@ function Player:getAttackSpeed()
   return self:getShotsPerSecond()
 end
 
--- Shooting (sweat or Remote swing) turns the body facing and the head toward
--- the aim, and keeps the head there while attacks keep coming.
+-- Shooting (sweat or Remote swing) turns `facing` (used for aiming, the held item
+-- and the idle pose) and the head toward the aim, and keeps the head there while
+-- attacks keep coming. It never touches `walkFacing`, which alone decides which way
+-- the walking body is mirrored (renderer.lua), so walking one way while shooting
+-- the other does not flip the body backward.
 function Player:aimHead(directionX, directionY)
   if math.abs(directionX) > math.abs(directionY) then
     self.facing = directionX < 0 and 'left' or 'right'

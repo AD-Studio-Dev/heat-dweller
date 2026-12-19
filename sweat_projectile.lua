@@ -2,9 +2,21 @@ local SweatProjectile = {}
 local Knockback = require('knockback')
 
 local projectileSpeed = 480
-local projectileRadius = 7
+local projectileRadius = 7 -- Tier 3 (the default size)
 local maxRange = 540
-local splashDuration = 0.13
+-- 5 splash frames over 0.2 s = 25 FPS.
+local splashDuration = 0.2
+local DEFAULT_TIER, TIER_COUNT = 3, 5
+-- Collision radius per size tier (sweat_atlas.png row 1). Tier 3 is the old radius.
+local tierRadius = { 5, 6, projectileRadius, 8.5, 10 }
+
+SweatProjectile.DEFAULT_TIER, SweatProjectile.TIER_COUNT = DEFAULT_TIER, TIER_COUNT
+SweatProjectile.SPLASH_DURATION = splashDuration
+
+local function clampTier(tier)
+  tier = math.floor(tonumber(tier) or DEFAULT_TIER)
+  return math.max(1, math.min(TIER_COUNT, tier))
+end
 
 -- Per-shot tuning (all optional): `damageMultiplier` scales the hit (Playdough Shotgun
 -- pellets: 0.5) and `maxRange` replaces the default range.
@@ -47,6 +59,7 @@ function SweatProjectile.new(x, y, directionX, directionY)
     vy = math.sin(angle) * projectileSpeed,
     distance = 0,
     alive = true,
+    tier = DEFAULT_TIER, -- 1..5, set by the caller from damage (main.lua)
   }
 end
 
@@ -77,8 +90,8 @@ local function collidingTarget(x, y, targets, hit, radius)
   end
 end
 
-local function spawnSplash(splashes, x, y)
-  splashes[#splashes + 1] = { x = x, y = y, elapsed = 0 }
+local function spawnSplash(splashes, x, y, tier)
+  splashes[#splashes + 1] = { x = x, y = y, elapsed = 0, tier = clampTier(tier) }
 end
 
 local function strike(projectile, target, damage, defeated)
@@ -116,7 +129,8 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
 
   for index = #projectiles, 1, -1 do
     local projectile = projectiles[index]
-    local radius = projectileRadius * (projectile.sizeMultiplier or 1)
+    projectile.tier = clampTier(projectile.tier)
+    local radius = tierRadius[projectile.tier] * (projectile.sizeMultiplier or 1)
     local speed = math.sqrt(projectile.vx * projectile.vx
       + projectile.vy * projectile.vy)
     local stepCount = math.max(1, math.ceil(speed * dt / 5))
@@ -144,7 +158,7 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
           if projectile.onPierce then
             projectile.onPierce(target)
           end
-          spawnSplash(splashes, projectile.x, projectile.y)
+          spawnSplash(splashes, projectile.x, projectile.y, projectile.tier)
           target = collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets, radius)
         end
       else
@@ -155,7 +169,7 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
         if impactTarget and not hitWall then
           strike(projectile, impactTarget, damage, defeated)
         end
-        spawnSplash(splashes, projectile.x, projectile.y)
+        spawnSplash(splashes, projectile.x, projectile.y, projectile.tier)
         break
       end
 
@@ -182,6 +196,13 @@ end
 
 function SweatProjectile.getSplashProgress(splash)
   return math.max(0, 1 - splash.elapsed / splashDuration)
+end
+
+-- Current frame (1..frameCount) of the splash animation, played once over splashDuration.
+function SweatProjectile.getSplashFrame(splash, frameCount)
+  frameCount = frameCount or 5
+  local frame = math.floor(splash.elapsed / splashDuration * frameCount) + 1
+  return math.max(1, math.min(frameCount, frame))
 end
 
 return SweatProjectile
