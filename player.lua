@@ -105,7 +105,7 @@ function Player.new(config)
 
     facing = 'down',
     walkFacing = 'down',
-    walkSideways = false, -- true only for pure left/right movement
+    walkSideways = false, -- sticky: axis of the walk animation (see Player:update)
     headDirection = nil,  -- which way the head looks; nil = follow facing (old saves)
     shootHeadTimer = 0,   -- >0 while shooting, so aim overrides movement for the head
     shootBlinkTimer = 0,
@@ -441,22 +441,32 @@ function Player:update(dt, input, world)
   self.y = nextY
 
   if self.moving then
-    local movementFacing
-    if directionX < 0 then
-      movementFacing = 'left'
-    elseif directionX > 0 then
-      movementFacing = 'right'
-    elseif directionY < 0 then
-      movementFacing = 'up'
+    -- Sticky, axis-locked walk animation (like Flash Isaac). Pure left/right uses
+    -- the sideways walk (walk_right_*, mirrored by walkFacing); pure up/down uses
+    -- walk_forward_*. On a diagonal, keep whichever animation was already playing
+    -- when the second key was added. Starting from a standstill with both axes
+    -- pressed on the same frame defaults to sideways. Releasing the first key
+    -- leaves a pure axis, which switches the animation over.
+    local sideways
+    if directionX ~= 0 and directionY ~= 0 then
+      if wasMoving then
+        sideways = previousWalkSideways == true
+      else
+        sideways = true
+      end
     else
-      movementFacing = 'down'
+      sideways = directionX ~= 0
+    end
+
+    local movementFacing
+    if sideways then
+      movementFacing = directionX < 0 and 'left' or 'right'
+    else
+      movementFacing = directionY < 0 and 'up' or 'down'
     end
     self.facing = movementFacing
     self.walkFacing = movementFacing
-    -- Any horizontal component (pure left/right and all four diagonals) uses the
-    -- sideways walk (walk_right_*, mirrored by walkFacing); walk_forward_* is only
-    -- for pure up/down movement.
-    self.walkSideways = directionX ~= 0
+    self.walkSideways = sideways
 
     if not wasMoving or self.walkFacing ~= previousWalkFacing
         or self.walkSideways ~= previousWalkSideways then
