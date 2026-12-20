@@ -3201,11 +3201,20 @@ local SHOOT_BLINK_FRAME = {
 -- Walking sideways (the walk_right_* frames, mirrored for left) the head stays at
 -- one fixed height while the body walks underneath it, like The Binding of Isaac:
 -- every side frame uses walk_right_0's seat instead of its own bobbing offset.
+-- Matthew's own sheet seats his head 1 sprite pixel lower than the shared collar
+-- rows say (not Stella's strip, not the angel forms).
+local function isMatthewSheet(atlas)
+  local path = atlas and atlas.imagePath
+  return path ~= nil and string.find(path, 'matthew', 1, true) ~= nil
+    and string.find(path, 'angel', 1, true) == nil
+end
+
 local function steadyHeadOffset(atlas, bodyFrame)
+  local extra = isMatthewSheet(atlas) and 1 or 0
   if type(bodyFrame) == 'string' and bodyFrame:find('^walk_right') then
-    return atlas:getHeadOffset('walk_right_0')
+    return atlas:getHeadOffset('walk_right_0') + extra
   end
-  return atlas:getHeadOffset(bodyFrame)
+  return atlas:getHeadOffset(bodyFrame) + extra
 end
 
 function Renderer:drawPlayer(player, camera)
@@ -3239,7 +3248,9 @@ function Renderer:drawPlayer(player, camera)
 
   local groundY = centerY + (legacy and height / 2 or PLAYER_FEET_OFFSET)
   love.graphics.setColor(0, 0, 0, 0.22)
-  love.graphics.ellipse('fill', snap(centerX), snap(groundY), 20 * sizeMultiplier, 5)
+  -- Matthew's shadow sits 1 sprite pixel higher than the feet line.
+  local shadowY = isMatthewSheet(self.atlas) and (groundY - scale / sizeMultiplier) or groundY
+  love.graphics.ellipse('fill', snap(centerX), snap(shadowY), 20 * sizeMultiplier, 5)
 
   local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
   -- A negative scale mirrors around the draw point, so shift mirrored sprites

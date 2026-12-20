@@ -1,4 +1,5 @@
 -- Player movement and animation state.
+local Atlas = require('atlas') -- only read for the loaded sheet's side-walk range
 local Player = {}
 Player.__index = Player
 
@@ -647,7 +648,17 @@ function Player:getPose()
 end
 
 local WALK_FORWARD_FRAMES = 8 -- walk_forward_0..7
-local WALK_RIGHT_FRAMES = 7   -- walk_right_0..6
+
+-- Side walk: the loaded sheet says which frames loop (atlas.lua). On the 9-cell sheet
+-- walk_right_0 is the idle pose only and the loop is walk_right_1..8; older sheets
+-- loop 0..6. Falls back to 0..6 if the atlas has not loaded yet.
+local function sideWalkRange()
+  local first, last = Atlas.sideWalkFirst, Atlas.sideWalkLast
+  if type(first) ~= 'number' or type(last) ~= 'number' or last < first then
+    return 0, 6
+  end
+  return first, last
+end
 
 function Player:getBodyFrame()
   if self.pickupItem then
@@ -663,10 +674,15 @@ function Player:getBodyFrame()
     return prefix .. '0'
   end
 
-  local count = sideways and WALK_RIGHT_FRAMES or WALK_FORWARD_FRAMES
+  local first, count = 0, WALK_FORWARD_FRAMES
+  if sideways then
+    local last
+    first, last = sideWalkRange()
+    count = last - first + 1
+  end
   local cycleDuration = self.frameSpeed * count
   local cycleTime = self.animationTime % cycleDuration
-  local frameIndex = math.min(count - 1, math.floor(cycleTime / self.frameSpeed))
+  local frameIndex = first + math.min(count - 1, math.floor(cycleTime / self.frameSpeed))
   return prefix .. frameIndex
 end
 

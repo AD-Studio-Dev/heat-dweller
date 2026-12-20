@@ -1,9 +1,15 @@
 -- Character atlas data and LÖVE Quad creation.
 --
 -- Three sheet layouts are told apart by their pixel size:
---   grid   256 x 176  Matthew (characters_001_matthew.png): 32 x 32 cells in
+--   grid   288 x 176  Matthew (characters_001_matthew.png): 32 x 32 cells in
 --                     rows of heads / front walk / side walk / arms-up pickup,
 --                     then the full-body hurt (32 x 48) and death (32 x 32) art.
+--                     The side-walk row has 9 cells: walk_right_0 is the idle
+--                     pose ONLY, walk_right_1..8 are the walk loop.
+--          256 x 176  the previous Matthew sheet, still accepted (also used by
+--                     costume / angel sheets not redrawn yet): 7 side cells,
+--                     walk_right_0..6, where frame 0 is both idle and part of
+--                     the loop.
 --   strip  832 x 32   sheets not redrawn yet (Stella, the Sky's angel forms),
 --                     described by characters_001_matthew.json.
 --   legacy 40 x 40    anything else (the old angel grid).
@@ -13,9 +19,37 @@ local Json = require('json')
 local STRIP_WIDTH, STRIP_HEIGHT = 832, 32
 local FRAME_SIZE = 32
 local DEFAULT_FRAME_SECONDS = 0.1
-local GRID_WIDTH, GRID_HEIGHT = 256, 176
+local GRID_HEIGHT = 176
+local OLD_GRID_WIDTH, OLD_GRID_SIDE_FRAMES = 256, 7
+local NEW_GRID_SIDE_FRAMES = 9 -- 288 px wide: idle + 8 walk frames
 
-local function gridFrames()
+-- Number of side-walk cells for a grid-sized image, or nil if it is not a grid sheet.
+local function gridSideFrameCount(width, height)
+  if height ~= GRID_HEIGHT or width % FRAME_SIZE ~= 0 then
+    return nil
+  end
+  if width == OLD_GRID_WIDTH then
+    return OLD_GRID_SIDE_FRAMES
+  end
+  if width >= NEW_GRID_SIDE_FRAMES * FRAME_SIZE and width <= 16 * FRAME_SIZE then
+    return width / FRAME_SIZE
+  end
+  return nil
+end
+
+-- Maps a new-sheet side frame name onto the old 7-frame side row (used when an
+-- overlay sheet has not been redrawn yet). Old frame 0 was the idle pose.
+local function oldSideName(name)
+  local index = name:match('^walk_right_(%d+)$')
+  index = index and tonumber(index)
+  if index and index >= 1 then
+    return 'walk_right_' .. ((index - 1) % OLD_GRID_SIDE_FRAMES)
+  end
+  return name
+end
+
+local function gridFrames(sideFrames)
+  sideFrames = sideFrames or OLD_GRID_SIDE_FRAMES
   local frames = {}
   local function add(name, x, y, height, feetRow)
     frames[name] = {
@@ -36,7 +70,9 @@ local function gridFrames()
     'pickup_head',
   })
   for index = 0, 7 do add('walk_forward_' .. index, index * FRAME_SIZE, FRAME_SIZE) end
-  for index = 0, 6 do add('walk_right_' .. index, index * FRAME_SIZE, 2 * FRAME_SIZE) end
+  for index = 0, sideFrames - 1 do
+    add('walk_right_' .. index, index * FRAME_SIZE, 2 * FRAME_SIZE)
+  end
   row(3, { 'pickup_1', 'pickup_2' })
   -- Full-body poses. feetRow = the row, inside the frame, just under the art's
   -- lowest pixel; the renderer stands that row where the walking feet are.
@@ -119,6 +155,12 @@ local Atlas = {
   stripFrames = nil,
   frames = nil,
   tags = {},
+  -- Side-walk loop of the loaded sheet (inclusive frame indices). New 9-cell sheet:
+  -- idle is walk_right_0 and the loop is 1..8. Every other sheet: 0..6.
+  sideIdleFrame = 0,
+  sideWalkFirst = 0,
+  sideWalkLast = 6,
+  oldGridFrames = nil,
 }
 
 function Atlas:loadStripData()
@@ -178,10 +220,18 @@ function Atlas:load()
   self.image:setFilter('nearest', 'nearest')
   local imageWidth, imageHeight = self.image:getDimensions()
 
-  if imageWidth == GRID_WIDTH and imageHeight == GRID_HEIGHT then
+  self.sideIdleFrame, self.sideWalkFirst, self.sideWalkLast = 0, 0, 6
+  local sideFrames = gridSideFrameCount(imageWidth, imageHeight)
+  if sideFrames then
     self.layout = 'grid'
-    self.frames = gridFrames()
+    self.frames = gridFrames(sideFrames)
     self.frameSize = FRAME_SIZE
+    if sideFrames >= NEW_GRID_SIDE_FRAMES then
+      -- Frame 0 is the idle pose only; the walk loop never includes it.
+      self.sideIdleFrame, self.sideWalkFirst, self.sideWalkLast = 0, 1, sideFrames - 1
+    else
+      self.sideIdleFrame, self.sideWalkFirst, self.sideWalkLast = 0, 0, sideFrames - 1
+    end
   elseif imageWidth == STRIP_WIDTH and imageHeight == STRIP_HEIGHT then
     self.layout = 'strip'
     self.frames = self.stripFrames
@@ -228,7 +278,16 @@ function Atlas:getOverlayFrame(image, name)
   if self.layout == 'grid' and image then
     local width, height = image:getDimensions()
     if width == STRIP_WIDTH and height == STRIP_HEIGHT then
-      return self.stripFrames[name]
+      return self.stripFrames[name] or self.stripFrames[oldSideName(name)]
+    end
+    -- Costume sheets still in the old 256 x 176 layout: same cells for heads, front
+    -- walk and pickup; the side row is remapped onto its 7 old frames.
+    if width == OLD_GRID_WIDTH and height == GRID_HEIGHT then
+      if not self.oldGridFrames then
+        self.oldGridFrames = gridFrames(OLD_GRID_SIDE_FRAMES)
+        buildQuads(self.oldGridFrames, OLD_GRID_WIDTH, GRID_HEIGHT)
+      end
+      return self.oldGridFrames[oldSideName(name)]
     end
   end
   return nil
