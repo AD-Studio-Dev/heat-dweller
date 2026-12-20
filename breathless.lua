@@ -25,7 +25,7 @@ local SIDE_ART_FACES_RIGHT = true
 local FORWARD_FPS = 12
 local SIDE_FPS = 12
 
-local HEALTH = 12
+local HEALTH = 9
 local CONTACT_DAMAGE = 0.5
 local CONTACT_RADIUS = 40
 local CONTACT_COOLDOWN = 0.75
