@@ -166,30 +166,75 @@ local STAT_ICON_SOURCE = 32
 local STAT_ICON_SCALE = 1
 local STAT_ICON_SIZE = STAT_ICON_SOURCE * STAT_ICON_SCALE
 
--- Door sprites. Each sheet is 128 x 64 with 32 x 32 frames (see doors.json):
--- closed (0,0), three opening frames (32..96, 0), open (0,32). The art is drawn
--- for the TOP wall (wide edge outward) and rotated for the other three walls. At
--- 2x each door is exactly one 64 px tile, the same as the wall thickness.
--- Sheets that are missing on disk are skipped; the procedural door is used then.
+-- Door sprites. The art is drawn for the TOP wall (wide edge outward) and rotated
+-- for the other three walls. Missing sheets are skipped (the procedural door is
+-- used then).
+--
+-- Modular sheets: 48 x 48 cells, drawn at 2x (96 x 96). Two layouts:
+--   'standard' (doors_basement / doors_item_room / doors_shop, 288 x 96, 6 columns):
+--     row 1: closed, bolted, open, empty frame
+--     row 2: full planks, left-half planks, full bolted planks, left-half bolted
+--            planks, full open void, left-half open void
+--   'glow' (doors_boss / doors_cultist_deal, 4 columns):
+--     row 1: closed, open (glowing), empty frame, 48x16 floor light spill at (144, 32)
+--     row 2: full slabs, left-half slabs, full open glow, left-half open glow
+-- 'legacy' sheets (roof / sky, 128 x 64, 32 x 32 frames) keep the old layout:
+-- closed (0,0), three opening frames (32..96, 0), open (0,32). A "new" sheet that
+-- turns out to be 128 px wide is treated as legacy too.
 local DOOR_SHEET_PATHS = {
-  normal = 'resources/gfx/grid/doors_001_basementdoor.png',
-  boss = 'resources/gfx/grid/doors_002_bossdoor.png',
-  shop = 'resources/gfx/grid/doors_003_shopdoor.png',
-  itemroom = 'resources/gfx/grid/doors_004_itemroomdoor.png',
-  shoproom = 'resources/gfx/grid/doors_005_shoproomdoor.png',
-  cultist = 'resources/gfx/grid/doors_006_cultistdealdoor.png',
+  normal = 'resources/gfx/grid/doors_basement.png',
+  boss = 'resources/gfx/grid/doors_boss.png',
+  cultist = 'resources/gfx/grid/doors_cultist_deal.png',
+  item = 'resources/gfx/grid/doors_item_room.png',
+  shop = 'resources/gfx/grid/doors_shop.png',
   roof = 'resources/gfx/grid/doors_008_the_roof.png',
   sky = 'resources/gfx/grid/doors_007_the_sky_door.png',
+}
+local DOOR_SHEET_LAYOUT = {
+  normal = 'standard', item = 'standard', shop = 'standard',
+  boss = 'glow', cultist = 'glow',
+  roof = 'legacy', sky = 'legacy',
 }
 -- Regular doors on these floors use their own sheet (boss, shop, item and deal doors don't).
 local DOOR_SHEET_FOR_FLOOR = { roof = 'roof', sky = 'sky' }
 -- Which sheet each kind of door uses (kind comes from main.lua's door list).
 local DOOR_SHEET_FOR_KIND = {
-  normal = 'normal', boss = 'boss', deal = 'cultist', shop = 'shoproom', item = 'itemroom',
+  normal = 'normal', boss = 'boss', deal = 'cultist', shop = 'shop', item = 'item',
 }
-local DOOR_FRAME_SIZE, DOOR_SCALE, DOOR_FRAME_SECONDS = 32, 2, 0.1
-local DOOR_APPEAR_FRAME_SECONDS = 0.14 -- a door that appears plays all five frames
+local DOOR_FRAME_SIZE, DOOR_SCALE, DOOR_FRAME_SECONDS = 32, 2, 0.1 -- legacy 32 px frames
+local DOOR_APPEAR_FRAME_SECONDS = 0.14 -- a legacy door that appears plays all five frames
 local DOOR_ROTATION = { up = 0, right = math.pi / 2, down = math.pi, left = -math.pi / 2 }
+-- Modular sheet geometry, in source pixels of one 48 x 48 cell. The frame art ends on
+-- row 42, which is the doorway threshold: it sits flush on the floor edge while the
+-- lintel, crest, sign or horns reach out over the wall. The doorway opening is the
+-- 32 px between columns 8 and 40; each half panel is 16 px wide.
+local DOOR_CELL = 48
+local DOOR_THRESHOLD_ROW = 42
+local DOOR_OPENING_LEFT, DOOR_HALF_WIDTH = 8, 16
+-- Opening animation runs on a fixed low frame rate (TBOI-style choppy pixel art):
+-- 4 steps at 14 fps = ~0.29s. The halves slide whole source pixels per step, and the
+-- door squashes down first, then stretches up, then settles at 1.0.
+local DOOR_STEP_FPS = 14
+local DOOR_SLIDE_STEPS = 4
+local DOOR_SLIDE_SECONDS = DOOR_SLIDE_STEPS / DOOR_STEP_FPS
+local DOOR_SQUASH_STEPS = { -- { scaleX, scaleY } per step
+  { 1.16, 0.80 }, -- squash down into the threshold
+  { 0.90, 1.14 }, -- stretch up
+  { 1.03, 0.96 }, -- small rebound
+  { 0.99, 1.02 },
+}
+local DOOR_SQUASH_SECONDS = #DOOR_SQUASH_STEPS / DOOR_STEP_FPS
+-- 'glow' sheets only. The 48 x 16 slice at y = 32 has 2 empty rows above and below the
+-- trapezoid, so the quad starts at y = 34 (12 rows): the glow's top row sits right on
+-- the doorway threshold. Drawn see-through so the floor still shows.
+local DOOR_SPILL = { x = 144, y = 34, width = 48, height = 12 }
+local DOOR_SPILL_ALPHA = 0.55
+-- The tall accessories (star, SHOP sign, horns) reach up to 82 px past the threshold, but
+-- the wall ring is 64 px and the canvas has no spare margin on the left and right. When
+-- true, a door whose art would run off the canvas edge is moved inward by just the
+-- overflow (never outward), so nothing is cut off. Set false to keep the threshold
+-- exactly on the floor edge and accept the clipping.
+local DOOR_KEEP_IN_CANVAS = false -- thresholds always sit flush on frame.inner*; tall art may pass the outer wall
 
 -- Optional art: a missing file just means the normal look, never a crash.
 -- Minimap sheet: 64x32, 16x16 cells, drawn edge to edge at 2x.
@@ -662,15 +707,70 @@ function Renderer.new(atlas)
       local image = love.graphics.newImage(path)
       image:setFilter('nearest', 'nearest')
       local imageWidth, imageHeight = image:getDimensions()
-      local function frameQuad(x, y)
-        return love.graphics.newQuad(x, y, DOOR_FRAME_SIZE, DOOR_FRAME_SIZE, imageWidth, imageHeight)
+      local layout = DOOR_SHEET_LAYOUT[sheetName] or 'standard'
+      if imageWidth <= 128 then
+        layout = 'legacy' -- old 128 x 64 art
       end
-      renderer.doorSheets[sheetName] = {
-        image = image,
-        closed = frameQuad(0, 0),
-        opening = { frameQuad(32, 0), frameQuad(64, 0), frameQuad(96, 0) },
-        open = frameQuad(0, 32),
-      }
+      local function cellQuad(x, y, width, height)
+        return love.graphics.newQuad(x, y, width or DOOR_CELL, height or DOOR_CELL,
+          imageWidth, imageHeight)
+      end
+      if layout == 'legacy' then
+        local function frameQuad(x, y)
+          return love.graphics.newQuad(x, y, DOOR_FRAME_SIZE, DOOR_FRAME_SIZE, imageWidth, imageHeight)
+        end
+        renderer.doorSheets[sheetName] = {
+          layout = 'legacy',
+          image = image,
+          closed = frameQuad(0, 0),
+          opening = { frameQuad(32, 0), frameQuad(64, 0), frameQuad(96, 0) },
+          open = frameQuad(0, 32),
+        }
+      else
+        local sheet = {
+          layout = layout,
+          image = image,
+          -- Scratch quads for the sliding half panels (their width changes every frame).
+          cropLeft = cellQuad(0, DOOR_CELL),
+          cropRight = cellQuad(0, DOOR_CELL),
+        }
+        if layout == 'standard' then
+          sheet.closed = cellQuad(0, 0)
+          sheet.bolted = cellQuad(DOOR_CELL, 0)
+          sheet.open = cellQuad(DOOR_CELL * 2, 0)
+          sheet.frame = cellQuad(DOOR_CELL * 3, 0)
+          sheet.under = cellQuad(DOOR_CELL * 4, DOOR_CELL) -- open void, full width
+          sheet.halfX = DOOR_CELL -- left half of the unlocked planks
+          sheet.halfBoltedX = DOOR_CELL * 3 -- left half of the bolted planks
+        else -- 'glow': boss and cultist doors
+          sheet.closed = cellQuad(0, 0)
+          sheet.open = cellQuad(DOOR_CELL, 0)
+          sheet.frame = cellQuad(DOOR_CELL * 2, 0)
+          sheet.spill = cellQuad(DOOR_SPILL.x, DOOR_SPILL.y, DOOR_SPILL.width, DOOR_SPILL.height)
+          sheet.under = cellQuad(DOOR_CELL * 2, DOOR_CELL) -- open doorway glow, full width
+          sheet.halfX = DOOR_CELL -- left half of the closed slabs
+        end
+        -- How far the art reaches past the threshold (the topmost opaque row of the
+        -- closed door), in screen pixels. Used to keep tall accessories on the canvas.
+        local measured, data = pcall(love.image.newImageData, path)
+        local artTop = 11
+        if measured and data then
+          artTop = nil
+          for row = 0, DOOR_CELL - 1 do
+            for column = 0, DOOR_CELL - 1 do
+              local _, _, _, alpha = data:getPixel(column, row)
+              if alpha > 0 then
+                artTop = row
+                break
+              end
+            end
+            if artTop then break end
+          end
+          artTop = artTop or 11
+        end
+        sheet.reach = math.max(0, DOOR_THRESHOLD_ROW - artTop) * DOOR_SCALE
+        renderer.doorSheets[sheetName] = sheet
+      end
     end
   end
   renderer.doorStates = {}
@@ -2179,34 +2279,48 @@ end
 
 -- A doorway cut through the band: stone jamb, dark passage, then the door
 -- (solid when locked, an open threshold strip when unlocked).
--- Draws one door from its sprite sheet in the 64 px wall ring, playing the
--- opening animation when it goes from locked to unlocked. Returns false when no
--- sheet is loaded so the caller can fall back to the procedural door.
-local function drawDoorSprite(self, door, frame)
+-- Picks the sheet for a door: the floor's own sheet for ordinary doors on the Roof /
+-- Sky, otherwise the sheet for the door's kind, falling back to the basement door.
+local function resolveDoorSheet(self, door, frame)
   local kindSheet = DOOR_SHEET_FOR_KIND[door.kind or 'normal']
   local floorSheet = kindSheet == 'normal' and DOOR_SHEET_FOR_FLOOR[frame.floorType] or nil
-  local sheet = (floorSheet and self.doorSheets[floorSheet])
+  return (floorSheet and self.doorSheets[floorSheet])
     or self.doorSheets[kindSheet]
     or (door.kind == 'deal' and self.doorSheets.boss) -- until the cultist art is in place
     or self.doorSheets.normal
-  if not sheet then
-    return false
-  end
+end
 
-  local now = love.timer.getTime()
-  local locked = door.locked and true or false
-  local state = self.doorStates[door.side]
-  if not state then
-    state = { locked = locked }
-    self.doorStates[door.side] = state
+-- Where a door's threshold sits: the middle of its wall, on the floor edge. The
+-- modular art is anchored here, so the doorway stays put whatever the sprite height.
+local function doorThreshold(door, frame, sheet)
+  local middleX = frame.innerX + frame.innerWidth / 2
+  local middleY = frame.innerY + frame.innerHeight / 2
+  local x, y, room
+  if door.side == 'up' then
+    x, y = middleX, frame.innerY
+    room = y - frame.outerY
+  elseif door.side == 'down' then
+    x, y = middleX, frame.innerY + frame.innerHeight
+    room = frame.outerY + frame.outerHeight - y
+  elseif door.side == 'left' then
+    x, y = frame.innerX, middleY
+    room = x - frame.outerX
+  else
+    x, y = frame.innerX + frame.innerWidth, middleY
+    room = frame.outerX + frame.outerWidth - x
   end
-  if locked then
-    state.openedAt = nil
-  elseif state.locked then
-    state.openedAt = now -- just unlocked: start the opening frames
+  local overflow = DOOR_KEEP_IN_CANVAS and sheet and sheet.reach and math.max(0, sheet.reach - room) or 0
+  if overflow > 0 then -- move inward by the overflow
+    if door.side == 'up' then y = y + overflow
+    elseif door.side == 'down' then y = y - overflow
+    elseif door.side == 'left' then x = x + overflow
+    else x = x - overflow end
   end
-  state.locked = locked
+  return x, y
+end
 
+-- Old 128 x 64 sheets (Roof / Sky): closed, three opening frames, open.
+local function drawLegacyDoor(self, sheet, door, frame, state, locked, now)
   local quad = sheet.closed
   if not locked then
     local openFor = state.openedAt and (now - state.openedAt) or math.huge
@@ -2218,6 +2332,7 @@ local function drawDoorSprite(self, door, frame)
       quad = frames[step] or sheet.open
     end
   end
+  state.openProgress = locked and 0 or 1
 
   local half = DOOR_FRAME_SIZE * DOOR_SCALE / 2
   local middleX = frame.innerX + frame.innerWidth / 2
@@ -2237,7 +2352,134 @@ local function drawDoorSprite(self, door, frame)
     sheet.image, quad, math.floor(x), math.floor(y), DOOR_ROTATION[door.side],
     DOOR_SCALE, DOOR_SCALE, DOOR_FRAME_SIZE / 2, DOOR_FRAME_SIZE / 2
   )
+end
+
+-- Draws one door from its sprite sheet in the 64 px wall ring. Closed doors show the
+-- bolted sprite when `door.bolted` / `door.keyLocked` is set (a Shop or Item Room
+-- that needs a Screwdriver) and the plain closed sprite for a combat lock. When a
+-- door goes from locked to open its two half panels slide apart over the open
+-- doorway, clipped to the opening, with the empty frame drawn on top. Returns false
+-- when no sheet is loaded so the caller can fall back to the procedural door.
+local function drawDoorSprite(self, door, frame)
+  local sheet = resolveDoorSheet(self, door, frame)
+  if not sheet then
+    return false
+  end
+
+  local now = love.timer.getTime()
+  local bolted = (door.bolted or door.keyLocked) and true or false
+  local locked = (door.locked or bolted) and true or false
+  local state = self.doorStates[door.side]
+  if not state then
+    state = { locked = locked, bolted = bolted }
+    self.doorStates[door.side] = state
+  end
+  if locked then
+    state.openedAt, state.slideBolted = nil, nil
+  elseif state.locked then
+    state.openedAt = now -- just unlocked: start the opening animation
+    state.slideBolted = state.bolted
+  end
+  state.locked, state.bolted = locked, bolted
+
+  if sheet.layout == 'legacy' then
+    drawLegacyDoor(self, sheet, door, frame, state, locked, now)
+    return true
+  end
+
+  -- 0 = shut, 1 = fully open; in between the halves are sliding apart.
+  local slideStart = state.appearAt or state.openedAt
+  local progress = 0
+  if not locked then
+    if slideStart then
+      local step = math.floor(math.max(0, now - slideStart) * DOOR_STEP_FPS)
+      progress = math.min(1, (step + 1) / DOOR_SLIDE_STEPS) -- first frame already moves
+      if step >= DOOR_SLIDE_STEPS then progress = 1 end
+    else
+      progress = 1
+    end
+  end
+  state.openProgress = progress
+
+  local thresholdX, thresholdY = doorThreshold(door, frame, sheet)
+  local image = sheet.image
+  local scale = DOOR_SCALE
+  -- Opening pop: the door stretches away from the floor, then springs back. The base
+  -- stays planted on the threshold; the squash is in the door's own (rotated) frame,
+  -- so it follows the wall it is on.
+  local scaleX, scaleY = scale, scale
+  local sinceOpen = slideStart and (now - slideStart) or math.huge
+  if not locked and sinceOpen < DOOR_SQUASH_SECONDS then
+    local key = DOOR_SQUASH_STEPS[math.floor(sinceOpen * DOOR_STEP_FPS) + 1]
+    if key then
+      scaleX, scaleY = scale * key[1], scale * key[2]
+    end
+  end
+  -- Origin of a whole cell: bottom-centre of the art, the doorway threshold.
+  local cellOriginX, cellOriginY = DOOR_CELL / 2, DOOR_THRESHOLD_ROW
+
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw -- keeps -2 (mirror) exact
+  love.graphics.push()
+  love.graphics.translate(math.floor(thresholdX), math.floor(thresholdY))
+  love.graphics.rotate(DOOR_ROTATION[door.side])
+  love.graphics.setColor(1, 1, 1, 1)
+  if locked then
+    local quad = bolted and sheet.bolted or sheet.closed
+    draw(image, quad, 0, 0, 0, scale, scale, cellOriginX, cellOriginY)
+  elseif progress >= 1 then
+    draw(image, sheet.open, 0, 0, 0, scaleX, scaleY, cellOriginX, cellOriginY)
+  else
+    local offset = math.floor(progress * DOOR_HALF_WIDTH + 0.5) -- whole source pixels, stepped
+    local visible = DOOR_HALF_WIDTH - offset
+    -- 1. the open doorway underneath
+    draw(image, sheet.under, 0, 0, 0, scaleX, scaleY, cellOriginX, cellOriginY)
+    -- 2. the two half panels part from the centre seam and recede behind the frame
+    -- posts: their art never moves, only the inner edges are cropped away (the left
+    -- half keeps its outer 16 - offset px, the right half is the same art mirrored).
+    -- Nothing is ever drawn outside the 32 px opening.
+    if visible > 0 then
+      local halfX = (state.slideBolted and sheet.halfBoltedX or sheet.halfX) or sheet.halfX
+      local halfY = DOOR_CELL
+      local panelX = halfX + DOOR_OPENING_LEFT
+      sheet.cropLeft:setViewport(panelX, halfY, visible, DOOR_CELL, image:getDimensions())
+      draw(image, sheet.cropLeft, 0, 0, 0, scaleX, scaleY,
+        cellOriginX - DOOR_OPENING_LEFT, cellOriginY)
+      sheet.cropRight:setViewport(panelX, halfY, visible, DOOR_CELL, image:getDimensions())
+      draw(image, sheet.cropRight, 0, 0, 0, -scaleX, scaleY,
+        cellOriginX - DOOR_OPENING_LEFT, cellOriginY)
+    end
+    -- 3. the empty outer frame on top
+    draw(image, sheet.frame, 0, 0, 0, scaleX, scaleY, cellOriginX, cellOriginY)
+  end
+  love.graphics.pop()
+  love.graphics.setColor(1, 1, 1, 1)
   return true
+end
+
+-- Boss and Cultist Deal doors spill a trapezoid of light onto the floor in front of
+-- the open doorway (48 x 16 art at 2x = 96 x 32 on screen). Drawn after the wall
+-- shadows so they don't darken it; it fades in as the door slides open.
+local function drawDoorSpill(self, door, frame)
+  local sheet = resolveDoorSheet(self, door, frame)
+  local state = self.doorStates[door.side]
+  if not (sheet and sheet.spill and state) then
+    return
+  end
+  local progress = state.openProgress or 0
+  if progress <= 0 then
+    return
+  end
+  local thresholdX, thresholdY = doorThreshold(door, frame, sheet)
+  love.graphics.push()
+  love.graphics.translate(math.floor(thresholdX), math.floor(thresholdY))
+  love.graphics.rotate(DOOR_ROTATION[door.side])
+  love.graphics.setColor(1, 1, 1, progress * DOOR_SPILL_ALPHA)
+  -- Local +y points into the room on every wall once rotated; the top edge of the
+  -- quad sits on the threshold.
+  love.graphics.draw(sheet.image, sheet.spill, 0, 0, 0, DOOR_SCALE, DOOR_SCALE,
+    DOOR_SPILL.width / 2, 0)
+  love.graphics.pop()
+  love.graphics.setColor(1, 1, 1, 1)
 end
 
 local function drawWallDoor(self, theme, geometry, door, frame)
@@ -2362,6 +2604,11 @@ function Renderer:drawRoomFrame(theme, frame, doors)
     love.graphics.rectangle('fill', ix + iw - offset - 2, iy, 2, ih)
     love.graphics.setColor(0, 0, 0, alpha * 0.7)
     love.graphics.rectangle('fill', ix, iy + ih - offset - 2, iw, 2)
+  end
+
+  -- Boss / Cultist Deal doors: light spilling onto the floor (above the wall shadows).
+  for _, door in ipairs(doors or {}) do
+    drawDoorSpill(self, door, frame)
   end
 
   love.graphics.setLineWidth(previousLineWidth)

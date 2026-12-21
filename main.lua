@@ -546,6 +546,13 @@ function View.shopDoorLocked(room)
   return not not (room and room.shop and (world.floorIndex or 1) >= 2 and not room.shopUnlocked)
 end
 
+-- Item Rooms lock the same way from Floor 2 on: one Screwdriver opens the door for good
+-- (tryRoomTransition sets room.itemRoomUnlocked, which is saved with the room).
+function View.itemDoorLocked(room)
+  return not not (room and room.itemRoom and (world.floorIndex or 1) >= 2
+    and not room.itemRoomUnlocked)
+end
+
 -- The Shopkeeper stands under the SHOPKEEPER banner. In a Shop whose only door is
 -- the top one he stands lower, so Matthew doesn't arrive inside him and can walk
 -- around him to that door. `room.shopkeeperReact` (saved with the room, and there
@@ -1982,6 +1989,7 @@ local function initializeAudio()
   end
   extraSfx.startRun = loadOptionalSfx('resources/sfx/run_start.wav')
   extraSfx.metalSweat = loadOptionalSfx('resources/sfx/metal_sweat.wav')
+  extraSfx.doorOpen = loadOptionalSfx('resources/sfx/door_open.wav') -- screwdriver doors
   local sweatSource = loadOptionalSfx('resources/sfx/sweat_shoot.wav')
   extraSfx.sweatSounds, extraSfx.sweatIndex = nil, 0
   if sweatSource then
@@ -2949,6 +2957,18 @@ function View.spawnBonusPickup(boss)
   end
   local y = View.bossRewardY()
   View.addFloorPickup('heart', x, y)
+end
+
+-- Spending a Screwdriver on a locked Shop / Item Room: door_open.wav, or the pickup
+-- chime if that file is missing.
+function View.playDoorOpenSound()
+  local source = extraSfx.doorOpen
+  if source then
+    source:stop()
+    source:play()
+  else
+    View.playPickupSound()
+  end
 end
 
 function View.playPickupSound()
@@ -5097,26 +5117,38 @@ function drawWorld()
         local destination = rooms[currentRoom.connections[direction]]
         local locked = doorsLocked or (currentRoom.doors and currentRoom.doors[direction]
           and currentRoom.doors[direction].locked)
-        if View.shopDoorLocked(destination) then
-          locked = true -- drawn with the dark locked shop-door colours
+        -- Needs a Screwdriver (Shop / Item Room on Floor 2+): shown shut and bolted.
+        local bolted = View.shopDoorLocked(destination) or View.itemDoorLocked(destination)
+        if bolted then
+          locked = true -- drawn with the dark locked shop / item door colours
         end
         local color, kind
         -- Per-doorway type assigned in rooms.lua (nil = ordinary door).
         local doorKind = currentRoom.doors and currentRoom.doors[direction]
           and currentRoom.doors[direction].kind
-        if currentRoom.cultistDeal
-            or (currentRoom.boss and currentRoom.dealDirection == direction) then
+        -- A doorway looks the same from both sides: it takes the type of whichever
+        -- special room it joins (the one being left or the one being entered).
+        local toDeal = currentRoom.cultistDeal or (destination and destination.cultistDeal)
+          or (currentRoom.boss and currentRoom.dealDirection == direction)
+        local toShop = doorKind == 'shop' or currentRoom.shop or (destination and destination.shop)
+        local toItem = doorKind == 'item' or currentRoom.itemRoom
+          or (destination and destination.itemRoom)
+        local toBoss = currentRoom.roomType == 'boss' or currentRoom.boss
+          or (destination and destination.roomType == 'boss')
+        if toDeal then
           color, kind = { 0.72, 0.18, 0.7, 1 }, 'deal'
-        elseif doorKind == 'shop' then
+        elseif toShop then
           color, kind = locked and { 0.4, 0.13, 0.17, 1 } or { 0.66, 0.27, 0.31, 1 }, 'shop'
-        elseif doorKind == 'item' then
+        elseif toItem then
           color, kind = locked and { 0.68, 0.45, 0.08, 1 } or { 1, 0.8, 0.2, 1 }, 'item'
-        elseif destination and destination.roomType == 'boss' then
+        elseif toBoss then
           color, kind = locked and { 0.45, 0.12, 0.08, 1 } or { 0.2, 0.75, 0.35, 1 }, 'boss'
         else
           color, kind = locked and { 0.45, 0.12, 0.08, 1 } or { 0.2, 0.75, 0.35, 1 }, 'normal'
         end
-        doors[#doors + 1] = { side = direction, color = color, locked = locked, kind = kind }
+        doors[#doors + 1] = {
+          side = direction, color = color, locked = locked, kind = kind, bolted = bolted or nil,
+        }
       end
     end
 
@@ -5792,7 +5824,18 @@ function tryRoomTransition()
           stats.screwdrivers = stats.screwdrivers - 1
           destination.shopUnlocked = true
           View.doorHint = nil
-          View.playPickupSound()
+          View.playDoorOpenSound()
+        else
+          blocked = true
+          View.doorHint = { text = 'LOCKED - NEEDS 1 SCREWDRIVER', untilTime = love.timer.getTime() + 1.5 }
+        end
+      elseif View.itemDoorLocked(destination) then
+        local stats = player.stats
+        if (stats.screwdrivers or 0) >= 1 then
+          stats.screwdrivers = stats.screwdrivers - 1
+          destination.itemRoomUnlocked = true
+          View.doorHint = nil
+          View.playDoorOpenSound()
         else
           blocked = true
           View.doorHint = { text = 'LOCKED - NEEDS 1 SCREWDRIVER', untilTime = love.timer.getTime() + 1.5 }
