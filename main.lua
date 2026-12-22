@@ -841,6 +841,7 @@ local function hardStopMusicSources()
   end
   View.floorTrackFade = nil
   View.bossDefeatMusicActive = false
+  View.stopCultistMusic()
   if View.deathMusic then
     View.deathMusic:stop()
   end
@@ -1012,6 +1013,9 @@ local function setAudioSettings(musicVolume, sfxVolume, shakeEnabled)
   if bossIntroMusic then bossIntroMusic:setVolume(audioMusicVolume) end
   if bossFightMusic then bossFightMusic:setVolume(audioMusicVolume) end
   if View.bossDefeatLoop then View.bossDefeatLoop:setVolume(audioMusicVolume) end
+  for _, track in pairs(View.cultistTracks or {}) do
+    if track:isPlaying() then track:setVolume(audioMusicVolume) end
+  end
   if basementOscMusic then basementOscMusic:setVolume(audioMusicVolume) end
   if kitchenMusic then kitchenMusic:setVolume(audioMusicVolume) end
   if skyMusic then skyMusic:setVolume(audioMusicVolume) end
@@ -1990,6 +1994,7 @@ local function initializeAudio()
   extraSfx.startRun = loadOptionalSfx('resources/sfx/run_start.wav')
   extraSfx.metalSweat = loadOptionalSfx('resources/sfx/metal_sweat.wav')
   extraSfx.doorOpen = loadOptionalSfx('resources/sfx/door_open.wav') -- screwdriver doors
+  extraSfx.cultistOpen = loadOptionalSfx('resources/sfx/cultist_open.wav') -- first Deal entry per floor
   local sweatSource = loadOptionalSfx('resources/sfx/sweat_shoot.wav')
   extraSfx.sweatSounds, extraSfx.sweatIndex = nil, 0
   if sweatSource then
@@ -2030,6 +2035,26 @@ local function initializeAudio()
   bossFightMusic:setVolume(audioMusicVolume)
   View.bossDefeatLoop = View.Music.loadOptionalLoop(
     'resources/music/boss_defeat_loop.ogg')
+  -- Cultist Deal room music: not looping, so updateCultistMusic can chain them and
+  -- occasionally swap in the alt version. Missing files just mean no music.
+  View.cultistTracks = {}
+  for key, path in pairs({
+    main = 'resources/music/cultist_deal.ogg',
+    alt = 'resources/music/cultist_deal_alt.ogg',
+  }) do
+    if love.filesystem.getInfo(path) then
+      local ok, source = pcall(love.audio.newSource, path, 'stream')
+      if ok then
+        source:setLooping(false)
+        source:setVolume(audioMusicVolume)
+        View.cultistTracks[key] = source
+      else
+        print('Could not load ' .. path .. ': ' .. tostring(source))
+      end
+    else
+      print('Missing music: ' .. path)
+    end
+  end
   bossDefeatSound = nil
   local bossDefeatPaths = {
     'resources/sfx/boss_defeat.wav',
@@ -3311,6 +3336,8 @@ end
 function love.update(dt)
   View.updateFrameExtras(dt)
   View.updateMusicDuck(dt)
+  View.updateCultistMusic()
+  View.updateCultistCross()
   View.updateFoamAudio(dt, fireFoam and fireFoam.beam) -- every state, so it always fades
   View.updateDeath(dt)
   updateMainMenuMusic(dt)
@@ -5635,6 +5662,18 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     currentRoom.pickupStock = currentRoom.pickupStock
       or View.Pickups.makeShopStock(world.width / 2, world.height / 2 + 150)
   elseif currentRoom.cultistDeal then
+    if not currentRoom.cultistOpenPlayed then -- saved with the room: once per floor
+      currentRoom.cultistOpenPlayed = true
+      View.stopBossDefeatMusic()
+      local openSound = extraSfx.cultistOpen
+      View.cultistFirstOpen = nil
+      if openSound then
+        View.cancelCultistCross() -- also resets the sound's volume
+        openSound:setVolume(audioSfxVolume)
+        openSound:play()
+        View.cultistFirstOpen = openSound -- the music crossfades in from its tail
+      end
+    end
     if not currentRoom.cultistOffer then
       currentRoom.cultistOffer = items:makeOffer('cultistdeal', world.width / 2, world.height / 2)
     end
@@ -5694,7 +5733,13 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     if currentRoom.boss and currentRoom.cleared then
       View.placeBossExit()
     end
-    if View.isBossDefeatMusicRoom(currentRoom) then
+    if not currentRoom.cultistDeal then
+      View.stopCultistMusic() -- leaving the Deal room: floor music resumes below
+    end
+    if currentRoom.cultistDeal and View.cultistTracks and View.cultistTracks.main then
+      View.startCultistMusic(View.cultistFirstOpen)
+      View.cultistFirstOpen = nil
+    elseif View.isBossDefeatMusicRoom(currentRoom) then
       View.startBossDefeatMusic(not View.bossDefeatMusicActive)
     elseif View.bossDefeatMusicActive then
       for _, room in ipairs(rooms or {}) do
@@ -6433,6 +6478,104 @@ function View.installMusicDucking()
   duck.active = true
 end
 
+-- Cultist Deal room music --------------------------------------------------------
+-- First entry only: cultist_open.wav fades out over its last stretch while the music
+-- fades in underneath. State lives in View.cultistCross = { sfx, duration }.
+function View.cancelCultistCross()
+  local cross = View.cultistCross
+  if cross then
+    cross.sfx:stop()
+    cross.sfx:setVolume(audioSfxVolume) -- ready for the next floor
+    View.cultistCross = nil
+  end
+end
+
+function View.updateCultistCross()
+  local cross = View.cultistCross
+  if not cross then
+    return
+  end
+  local music = View.cultistActive
+  if not (music and currentRoom and currentRoom.cultistDeal) then
+    View.cancelCultistCross()
+    return
+  end
+  local progress = 1
+  if cross.sfx:isPlaying() then
+    local duration = cross.duration
+    local fadeLength = math.min(1.0, duration * 0.5)
+    progress = math.max(0, math.min(1,
+      (cross.sfx:tell('seconds') - (duration - fadeLength)) / fadeLength))
+  end
+  music:setVolume(audioMusicVolume * progress) -- ducking is applied on top of this
+  if progress >= 1 then
+    View.cancelCultistCross() -- sound finished: back to full volumes
+  else
+    cross.sfx:setVolume(audioSfxVolume * (1 - progress))
+  end
+end
+
+function View.stopCultistMusic()
+  View.cancelCultistCross()
+  for _, track in pairs(View.cultistTracks or {}) do
+    track:stop()
+  end
+  View.cultistActive = nil
+end
+
+function View.playCultistTrack(key, startVolume)
+  local track = View.cultistTracks and View.cultistTracks[key]
+  if not track then
+    return false
+  end
+  for _, other in pairs(View.cultistTracks) do
+    if other ~= track then other:stop() end
+  end
+  track:setVolume(startVolume or audioMusicVolume)
+  track:stop()
+  track:play()
+  View.cultistActive = track
+  return true
+end
+
+function View.startCultistMusic(crossfadeSfx)
+  if not (View.cultistTracks and View.cultistTracks.main) then
+    return false
+  end
+  if View.cultistActive then
+    return true
+  end
+  -- Floor and boss tracks out first.
+  View.stopBossDefeatMusic()
+  stopBasementMusic(true)
+  stopKitchenMusic(true)
+  stopSkyMusic(false)
+  View.stopFloorTrackMusic(true)
+  if backgroundMusic then backgroundMusic:stop() end
+  local duration = crossfadeSfx and crossfadeSfx:getDuration('seconds') or 0
+  if duration > 0 then
+    View.cultistCross = { sfx = crossfadeSfx, duration = duration }
+    return View.playCultistTrack('main', 0)
+  end
+  return View.playCultistTrack('main')
+end
+
+-- Called every frame: chains the next loop when the current one ends.
+function View.updateCultistMusic()
+  if gameState ~= 'playing' or isAudioLocked or not currentRoom or not currentRoom.cultistDeal
+      or not (View.cultistTracks and View.cultistTracks.main) then
+    return
+  end
+  local active = View.cultistActive
+  if not active then
+    View.startCultistMusic() -- e.g. after Continue
+  elseif not active:isPlaying() then
+    local key = (View.cultistTracks.alt and math.random() < 0.28) and 'alt' or 'main'
+    View.cancelCultistCross()
+    View.playCultistTrack(key) -- chained loops start at full volume
+  end
+end
+
 function View.updateMusicDuck(dt)
   View.installMusicDucking()
   local duck = View.duck
@@ -6451,6 +6594,9 @@ function View.updateMusicDuck(dt)
   register(bossIntroMusic)
   register(bossFightMusic)
   register(View.bossDefeatLoop)
+  for _, track in pairs(View.cultistTracks or {}) do
+    register(track)
+  end
   register(basementOscMusic)
   register(kitchenMusic)
   register(skyMusic)
@@ -6494,7 +6640,11 @@ function pauseGameAudio(hard)
   duck(backgroundMusic)
   duck(bossIntroMusic)
   duck(bossFightMusic)
+  View.cancelCultistCross()
   duck(View.bossDefeatLoop)
+  for _, track in pairs(View.cultistTracks or {}) do
+    duck(track)
+  end
   duck(basementOscMusic)
   duck(kitchenMusic)
   duck(skyMusic)
@@ -6515,6 +6665,11 @@ function resumeGameAudio()
         source:play()
       end
     end
+  end
+
+  if View.cultistActive and currentRoom and currentRoom.cultistDeal then
+    restore(View.cultistActive, audioMusicVolume)
+    return
   end
 
   if View.bossDefeatMusicActive then
