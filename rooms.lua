@@ -861,7 +861,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   elseif floorType == 'kitchen' then
     bossTypes = { 'peeler' }
   elseif floorType == 'bedroom' then
-    bossTypes = { 'stuffing', 'big_broach' }
+    bossTypes = { 'stuffing', 'big_boned' }
   elseif floorType == 'attic' then
     bossTypes = { 'malice' }
   else
@@ -902,7 +902,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     peeler = 'Peeler',
     stuffing = 'The Stuffing',
     sogface = 'Sogface Lair',
-    big_broach = 'Big Broach Nest',
+    big_boned = 'Big Boned',
     malice = "Malice's Rafters",
   }
   bossRoom.bossType = bossRoom.bossType == 'crawler' and 'clump' or bossRoom.bossType

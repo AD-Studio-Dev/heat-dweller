@@ -149,7 +149,7 @@ local debugBosses = {
   { name = 'Peeler', type = 'peeler', floorIndex = 3 },
   { name = 'The Stuffing', type = 'stuffing', floorIndex = 4 },
   { name = 'Sogface', type = 'sogface', floorIndex = 1 },
-  { name = 'Big Broach', type = 'big_broach', floorIndex = 3 },
+  { name = 'Big Boned', type = 'big_boned', floorIndex = 4 },
   { name = 'Malice', type = 'malice', floorIndex = 5 },
 }
 local characters = {
@@ -399,7 +399,7 @@ function View.updateBloodBursts(dt)
       -- enemy's centre (kept inside the playable floor).
       local wall = world.wall or 64
       local poolX = math.max(wall, math.min(world.width - wall, burst.x))
-      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 32))
+      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 20))
       View.addBloodPool(poolX, poolY, 2, 0.5)
     end
     if burst.elapsed >= burst.duration then
@@ -1582,7 +1582,7 @@ local function resetPlayerRunState()
   stuffing = nil
   peeler = nil
   View.sogface = nil
-  View.big_broach = nil
+  View.big_boned = nil
   View.malice = nil
   View.runBosses = nil
   acidProjectiles = {}
@@ -2281,7 +2281,7 @@ function love.load()
   stuffing = nil
   peeler = nil
   View.sogface = nil
-  View.big_broach = nil
+  View.big_boned = nil
   View.malice = nil
   acidProjectiles = {}
   screenShakeTime = 0
@@ -2523,10 +2523,12 @@ saveRun = function()
       'stateDuration', 'animationTime', 'attackCount', 'contactCooldown',
       'variant', 'sewerChampion', 'bonusPickup',
     }),
-    big_broach = saveEntity(View.big_broach, {
-      'x', 'y', 'health', 'maxHealth', 'alive', 'state', 'stateTimer', 'stateDuration',
-      'stateElapsed', 'animationTime', 'facing', 'targetX', 'targetY', 'dashDirX',
-      'dashDirY', 'dashSpeed', 'contactCooldown',
+    big_boned = saveEntity(View.big_boned, {
+      'x', 'y', 'health', 'maxHealth', 'alive', 'phase', 'state', 'stateTimer',
+      'stateDuration', 'animationTime', 'hitFlashTimer', 'contactCooldown', 'invulnerable',
+      'vx', 'vy', 'hopFromX', 'hopFromY', 'hopToX', 'hopToY', 'hopsLeft', 'fired',
+      'holeX', 'holeY', 'holeAlpha', 'sinkFrac', 'rollAngle', 'nextSpitTimer',
+      'rumbleTimer', 'popHeight', 'radius', 'width', 'height', 'projectiles',
     }),
     malice = saveEntity(View.malice, {
       'x', 'y', 'health', 'maxHealth', 'alive', 'state', 'stateTimer', 'attack',
@@ -2700,7 +2702,7 @@ continueRun = function()
   restoreEntity(stuffing, snapshot.stuffing)
   restoreEntity(peeler, snapshot.peeler)
   restoreEntity(View.sogface, snapshot.sogface)
-  restoreEntity(View.big_broach, snapshot.big_broach)
+  restoreEntity(View.big_boned, snapshot.big_boned)
   restoreEntity(View.malice, snapshot.malice)
   if geometric then
     geometric:restoreRuntimeState()
@@ -2829,7 +2831,7 @@ continueRun = function()
     startBasementMusic()
   end
   renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_broach or View.malice, 0)
+    or View.sogface or View.big_boned or View.malice, 0)
   mainMenu.hasSave = true
   mainMenu.message = nil
   return true
@@ -3552,10 +3554,9 @@ function love.update(dt)
   if View.malice and View.malice.alive then
     foamTargets[#foamTargets + 1] = View.malice
   end
-  if View.big_broach then
-    foamTargets[#foamTargets + 1] = View.big_broach
-    for _, fly in ipairs(View.big_broach:getFlyTargets()) do
-      foamTargets[#foamTargets + 1] = fly
+  if View.big_boned then
+    for _, target in ipairs(View.big_boned:getTargets()) do
+      foamTargets[#foamTargets + 1] = target
     end
   end
   for _, enemy in ipairs(enemies) do
@@ -3611,17 +3612,8 @@ function love.update(dt)
   if View.sogface and (View.sogface.stunTimer or 0) <= 0 then
     View.sogface:update(dt * View.fx:timeScale(View.sogface), player, world.solidObstacles)
   end
-  if View.big_broach and (View.big_broach.stunTimer or 0) <= 0 then
-    -- Big Broach asks for real fly enemies (released shield flies, red chasers).
-    for _, spawn in ipairs(View.big_broach:update(dt * View.fx:timeScale(View.big_broach), player, world.solidObstacles)) do
-      if #enemies < 14 then
-        if spawn.type == 'aggressivefly' then
-          table.insert(enemies, AggressiveFly:new(spawn.x, spawn.y))
-        else
-          table.insert(enemies, Fly:new(spawn.x, spawn.y))
-        end
-      end
-    end
+  if View.big_boned and (View.big_boned.stunTimer or 0) <= 0 then
+    View.big_boned:update(dt * View.fx:timeScale(View.big_boned), player, world)
   end
   if View.malice and (View.malice.stunTimer or 0) <= 0 then -- adds the minions she summons to `enemies`
     View.malice:update(dt * View.fx:timeScale(View.malice), player, world, enemies)
@@ -3687,7 +3679,7 @@ function love.update(dt)
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_broach or View.malice
+    or View.sogface or View.big_boned or View.malice
   if currentRoom and currentRoom.boss then
     renderer:updateBossHealth(activeBoss, dt)
   else
@@ -3807,10 +3799,9 @@ local function getLivingRoomTargets()
     View.addPartTargets(targets, 'soggy', View.sogface:getSoggyTargets(), View.sogface:getSoggyTargets())
   end
   if View.malice and View.malice.alive then targets[#targets + 1] = View.malice end
-  if View.big_broach and View.big_broach.alive then
-    targets[#targets + 1] = View.big_broach
-    View.addPartTargets(targets, 'broachFly', View.big_broach:getFlyTargets(),
-      View.big_broach:getFlyTargets())
+  if View.big_boned and View.big_boned.alive then
+    View.addPartTargets(targets, 'bigBoned', View.big_boned:getTargets(),
+      View.big_boned:getTargets())
   end
   return targets
 end
@@ -3868,7 +3859,7 @@ function View.enemyShotLists()
   addFrom(lilSnake)
   addFrom(geometric)
   addFrom(View.sogface)
-  addFrom(View.big_broach)
+  addFrom(View.big_boned)
   addFrom(View.malice)
   for _, enemy in ipairs(enemies) do
     addFrom(enemy)
@@ -4280,8 +4271,8 @@ local function captureGameplayPauseFrame()
   if View.sogface then
     View.sogface:draw(world.camera)
   end
-  if View.big_broach then
-    View.big_broach:draw(world.camera)
+  if View.big_boned then
+    renderer:drawBigBoned(View.big_boned, world.camera)
   end
   if View.malice then
     View.malice:draw(world.camera)
@@ -4306,7 +4297,7 @@ local function captureGameplayPauseFrame()
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
     renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
-      or View.sogface or View.big_broach or View.malice)
+      or View.sogface or View.big_boned or View.malice)
   end
   if pickupNotification then
     renderer:drawPickupNotification(pickupNotification, pickupNotificationElapsed, pickupNotificationDuration)
@@ -4369,8 +4360,8 @@ function drawGameplayScene(shakeX, shakeY)
   if View.sogface then
     View.sogface:draw(world.camera)
   end
-  if View.big_broach then
-    View.big_broach:draw(world.camera)
+  if View.big_boned then
+    renderer:drawBigBoned(View.big_boned, world.camera)
   end
   if View.malice then
     View.malice:draw(world.camera)
@@ -4552,7 +4543,7 @@ View.drawFrame = function()
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
     renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
-      or View.sogface or View.big_broach or View.malice)
+      or View.sogface or View.big_boned or View.malice)
   end
   if pickupNotification then
     renderer:drawPickupNotification(
@@ -5530,8 +5521,8 @@ function updateBossDeathSequence(dt, boss)
         peeler = nil
       elseif View.sogface == boss then
         View.sogface = nil
-      elseif View.big_broach == boss then
-        View.big_broach = nil
+      elseif View.big_boned == boss then
+        View.big_boned = nil
       elseif View.malice == boss then
         View.malice = nil
       end
@@ -5560,7 +5551,7 @@ function areAllRoomEnemiesDefeated()
 
   -- A boss variable stays set while it is alive and during its death sequence.
   if clump or lilSnake or geometric or stuffing or peeler
-      or View.sogface or View.big_broach or View.malice then
+      or View.sogface or View.big_boned or View.malice then
     return false
   end
   return true
@@ -5569,7 +5560,7 @@ end
 -- True while a boss is alive or still playing its death sequence.
 function bossBattleOngoing()
   return (clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_broach or View.malice) ~= nil
+    or View.sogface or View.big_boned or View.malice) ~= nil
 end
 
 local function attachGeometricFeedback(boss)
@@ -5586,7 +5577,7 @@ function spawnRoomEnemies(room)
   stuffing = nil
   peeler = nil
   View.sogface = nil
-  View.big_broach = nil
+  View.big_boned = nil
   View.malice = nil
 
   if room.cleared then
@@ -5639,9 +5630,9 @@ function spawnRoomEnemies(room)
       View.sogface.onScreenShake = function(strength)
         triggerScreenShake(strength)
       end
-    elseif definition.type == 'big_broach' then
-      View.big_broach = require('big_broach').new(world)
-      View.big_broach.onScreenShake = function(strength)
+    elseif definition.type == 'big_boned' then
+      View.big_boned = require('big_boned').new(world)
+      View.big_boned.onScreenShake = function(strength)
         triggerScreenShake(strength)
       end
     elseif definition.type == 'malice' then
@@ -6746,7 +6737,7 @@ function resumeGameAudio()
     local bossEncounterActive = currentRoom and currentRoom.boss and not currentRoom.cleared
     local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss
       and (clump or lilSnake or geometric or stuffing or peeler
-        or View.sogface or View.big_broach or View.malice))
+        or View.sogface or View.big_boned or View.malice))
     if bossBattleActive or gameState == 'boss_intro' then
       if skyMusic then
         skyMusic:stop()
@@ -6777,7 +6768,7 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
   end
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_broach or View.malice
+    or View.sogface or View.big_boned or View.malice
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
     bossFightMusic:play()
@@ -6878,7 +6869,7 @@ loadFloor = function(floorIndex)
   lilSnake = nil
   geometric = nil
   View.sogface = nil
-  View.big_broach = nil
+  View.big_boned = nil
   View.malice = nil
   acidProjectiles = {}
   ladder = nil
@@ -7084,7 +7075,7 @@ function drawSpecialRoomContents()
   end
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_broach or View.malice
+    or View.sogface or View.big_boned or View.malice
   if activeBoss and activeBoss.deathSequence then
     local progress = 1 - activeBoss.deathSequence.timer / activeBoss.deathSequence.duration
     local radius = 18 + progress * 110

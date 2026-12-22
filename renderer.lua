@@ -394,6 +394,7 @@ function Renderer.new(atlas)
   renderer.stuffingImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing.png')
   renderer.stuffingCharredImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing_charred.png')
   renderer.peelerImage = love.graphics.newImage('resources/gfx/bosses/peeler.png')
+  renderer.bigBonedImage = loadOptionalImage('resources/gfx/bosses/big_boned.png')
   renderer.geometricPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_geometric.png')
   renderer.stuffingPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_stuffing.png')
   renderer.acidImage = love.graphics.newImage('resources/gfx/effects/acid_attack.png')
@@ -575,6 +576,9 @@ function Renderer.new(atlas)
   renderer.stuffingImage:setFilter('nearest', 'nearest')
   renderer.stuffingCharredImage:setFilter('nearest', 'nearest')
   renderer.peelerImage:setFilter('nearest', 'nearest')
+  if renderer.bigBonedImage then
+    renderer.bigBonedImage:setFilter('nearest', 'nearest')
+  end
   if renderer.geometricProjectileImage then
     renderer.geometricProjectileImage:setFilter('nearest', 'nearest') -- Peeler's shots
   end
@@ -643,6 +647,22 @@ function Renderer.new(atlas)
     renderer.stuffingCharredQuads[frame] = love.graphics.newQuad(
       frame * 64, 0, 64, 64, renderer.stuffingCharredImage:getDimensions()
     )
+  end
+  -- big_boned.png (256x224): row 1 = four 64x64 heads, row 2 = skull, cracked skull and a
+  -- 32x64 bone, row 3 = 96x96 torso.
+  renderer.bigBonedQuads = { head = {}, skull = {}, body = {} }
+  if renderer.bigBonedImage then
+    local bonedWidth, bonedHeight = renderer.bigBonedImage:getDimensions()
+    local function bonedQuad(x, y, w, h)
+      return love.graphics.newQuad(x, y, w, h, bonedWidth, bonedHeight)
+    end
+    for frame = 1, 4 do
+      renderer.bigBonedQuads.head[frame] = bonedQuad((frame - 1) * 64, 0, 64, 64)
+    end
+    renderer.bigBonedQuads.skull[1] = bonedQuad(0, 64, 64, 64)
+    renderer.bigBonedQuads.skull[2] = bonedQuad(64, 64, 64, 64)
+    renderer.bigBonedQuads.bone = bonedQuad(128, 64, 32, 64)
+    renderer.bigBonedQuads.body[1] = bonedQuad(0, 128, 96, 96)
   end
   -- peeler.png (192x96): top row = four 48x64 boss frames, bottom row = six 32x32 cores.
   -- Cell sizes come from the loaded image so a resized sheet still lines up.
@@ -815,7 +835,7 @@ function Renderer:drawBossHealthBarSprite(boss)
   local y = math.floor(love.graphics.getHeight() - drawHeight - 28)
 
   local label = boss.kind == 'malice' and 'MALICE'
-    or boss.kind == 'big_broach' and 'BIG BROACH'
+    or boss.kind == 'big_boned' and 'BIG BONED'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
@@ -897,7 +917,7 @@ function Renderer:drawBossHealthBar(boss)
   local height = 18
   local y = love.graphics.getHeight() - 56
   local label = boss.kind == 'malice' and 'MALICE'
-    or boss.kind == 'big_broach' and 'BIG BROACH'
+    or boss.kind == 'big_boned' and 'BIG BONED'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
@@ -938,7 +958,10 @@ function Renderer:drawBossHealthBar(boss)
     or boss.kind == 'peeler' and self.peelerImage
     or boss.kind == 'stuffing' and self.stuffingPortrait
     or boss.kind == 'sogface' and require('sogface').getPortrait(boss.variant)
-    or boss.kind == 'big_broach' and require('big_broach').getPortrait()
+    or boss.kind == 'big_boned' and self.bigBonedImage
+  end
+  if boss.kind == 'big_boned' and self.bigBonedQuads then
+    portraitQuad = self.bigBonedQuads.head[1] -- Head Frame 1
   end
   local portraitX = panelX + width - iconSize
   local portraitY = y + (height - iconSize) / 2
@@ -1512,6 +1535,164 @@ function Renderer:drawStuffing(boss, camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+
+-- Big Boned (Bedroom boss). Sheet resources/gfx/bosses/big_boned.png (256x224), drawn with
+-- PixelGrid.raw.draw at 2x, nearest filtering. Every visual timer is quantised to 14 steps
+-- per second (the doors' DOOR_STEP_FPS), so breathing, hops, the sink and the skull's roll
+-- all animate in choppy TBOI steps.
+local BB_STEP_FPS = 14
+local BB_BODY_FEET = 94       -- body cell row of the feet (cell is 96x96)
+local BB_NECK_X, BB_NECK_Y = 45, 14 -- the neck stump's hole inside the body cell
+
+local function bbStepTime(time)
+  return math.floor(time * BB_STEP_FPS) / BB_STEP_FPS
+end
+
+-- Progress (0-1) of a timed state, held in 14 fps steps.
+local function bbStepProgress(timer, duration)
+  if not duration or duration <= 0 then
+    return 1
+  end
+  local progress = 1 - math.max(0, timer or 0) / duration
+  local steps = math.max(1, math.floor(duration * BB_STEP_FPS + 0.5))
+  return math.min(1, math.floor(progress * steps) / steps)
+end
+
+local function bbLerp(a, b, t) return a + (b - a) * t end
+
+-- Draws a sprite cell, optionally cut off at a screen-space floor line (everything below
+-- `lineY` is hidden) so the sinking body disappears into the hole.
+local function bbDraw(self, draw, quad, x, y, scaleX, scaleY, originX, originY, lineY)
+  if not lineY then
+    draw(self.bigBonedImage, quad, x, y, 0, scaleX, scaleY, originX, originY)
+    return
+  end
+  local qx, qy, qw, qh = quad:getViewport()
+  local top = y - originY * scaleY
+  local visibleHeight = math.floor((lineY - top) / scaleY)
+  if visibleHeight <= 0 then
+    return
+  end
+  local imageWidth, imageHeight = self.bigBonedImage:getDimensions()
+  self.bigBonedScratch = self.bigBonedScratch
+    or love.graphics.newQuad(0, 0, 1, 1, imageWidth, imageHeight)
+  self.bigBonedScratch:setViewport(qx, qy, qw, math.min(qh, visibleHeight), imageWidth, imageHeight)
+  draw(self.bigBonedImage, self.bigBonedScratch, x, y, 0, scaleX, scaleY, originX, originY)
+end
+
+function Renderer:drawBigBoned(boss, camera)
+  if not boss or not self.bigBonedImage then
+    return
+  end
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  local quads = self.bigBonedQuads
+  local camX, camY = camera.x, camera.y
+  local alpha = 1
+  if boss.deathSequence then
+    alpha = 1 - (1 - math.max(0, boss.deathSequence.timer) / boss.deathSequence.duration)
+  end
+  local state = boss.state
+
+  -- Floor hole (sink / hidden / pop) and the dust it kicks up.
+  if (boss.holeAlpha or 0) > 0 then
+    local hx, hy = math.floor(boss.holeX - camX), math.floor(boss.holeY - camY)
+    love.graphics.setColor(0.04, 0.02, 0.03, 0.95 * boss.holeAlpha)
+    love.graphics.ellipse('fill', hx, hy, 70 * (0.5 + 0.5 * boss.holeAlpha), 20 * (0.5 + 0.5 * boss.holeAlpha))
+    love.graphics.setColor(0.2, 0.1, 0.1, 0.8 * boss.holeAlpha)
+    love.graphics.ellipse('line', hx, hy, 70 * (0.5 + 0.5 * boss.holeAlpha), 20 * (0.5 + 0.5 * boss.holeAlpha))
+  end
+  for _, dust in ipairs(boss.dust or {}) do
+    love.graphics.setColor(0.55, 0.45, 0.38, math.max(0, dust.life / dust.maxLife))
+    love.graphics.rectangle('fill', math.floor(dust.x - camX), math.floor(dust.y - camY), dust.size, dust.size)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+
+  local step = bbStepTime(boss.animationTime or 0)
+  if boss.alive or boss.deathSequence then
+    if boss.phase == 1 and state ~= 'hidden' then
+      -- Torso + head. Fast heavy panting: ~3 breaths per second, in 14 fps steps.
+      local breath = math.sin(step * math.pi * 2 * 3.0)
+      local scaleX, scaleY = 2 * (1 + 0.045 * breath), 2 * (1 - 0.04 * breath)
+      local lift = 0
+      if state == 'crouch' then
+        local p = bbStepProgress(boss.stateTimer, boss.stateDuration)
+        scaleX, scaleY = bbLerp(2.1, 2.35, p), bbLerp(1.9, 1.65, p) -- wide and low
+      elseif state == 'air' then
+        local p = bbStepProgress(boss.stateTimer, boss.stateDuration)
+        lift = math.sin(p * math.pi) * 26
+        if p < 0.7 then scaleX, scaleY = 1.8, 2.3 else scaleX, scaleY = 2, 2.15 end -- stretched
+      elseif state == 'land' then
+        local p = bbStepProgress(boss.stateTimer, boss.stateDuration)
+        scaleX, scaleY = bbLerp(2.4, 2, p), bbLerp(1.6, 2, p)
+      end
+      local feetX = math.floor(boss.x - camX)
+      local feetY = math.floor(boss.y + 72 - camY)
+      local sinkOffset = 0
+      local lineY
+      if state == 'sink' then
+        sinkOffset = math.floor((boss.sinkFrac or 0) * 290)
+        lineY = math.floor(boss.holeY - camY)
+      end
+
+      -- shadow
+      if not lineY then
+        love.graphics.setColor(0, 0, 0, 0.3 * alpha * (1 - math.min(0.5, lift / 60)))
+        love.graphics.ellipse('fill', feetX, feetY - 6, 70 - lift * 0.5, 16)
+      end
+
+      love.graphics.setColor(1, 1, 1, alpha)
+      local previousShader, flashing = beginEntityRedFlash(boss)
+      local bodyY = feetY - math.floor(lift) + sinkOffset
+      bbDraw(self, draw, quads.body[1], feetX, bodyY, scaleX, scaleY, 48, BB_BODY_FEET, lineY)
+
+      local headFrame = (state == 'windup' and 2) or (state == 'spit' and 3)
+        or (state == 'recoil' and 4) or 1
+      local neckX = feetX + (BB_NECK_X - 48) * scaleX
+      local neckY = bodyY + (BB_NECK_Y - BB_BODY_FEET) * scaleY
+      local bob = math.floor(-breath * 3 + 0.5) -- head heaves with the shoulders
+      bbDraw(self, draw, quads.head[headFrame], math.floor(neckX), math.floor(neckY) + bob,
+        2 * (1 + 0.03 * breath), 2 * (1 - 0.03 * breath), 32, 48, lineY)
+      endEntityRedFlash(previousShader, flashing)
+    elseif boss.phase == 2 then
+      -- The skull alone: rolls with its ground travel, snaps upright to spit bones.
+      local stepIndex = math.floor((boss.animationTime or 0) * BB_STEP_FPS)
+      if boss.visStep ~= stepIndex then
+        boss.visStep, boss.visAngle = stepIndex, boss.rollAngle or 0
+      end
+      local angle = (state == 'upright' or state == 'pop') and 0 or (boss.visAngle or 0)
+      local lift = boss.popHeight or 0
+      local x, y = math.floor(boss.x - camX), math.floor(boss.y - camY)
+      love.graphics.setColor(0, 0, 0, 0.32 * alpha * (1 - math.min(0.6, lift / 90)))
+      love.graphics.ellipse('fill', x, y + 38, 46 - lift * 0.3, 12) -- contact shadow
+      love.graphics.setColor(1, 1, 1, alpha)
+      local previousShader, flashing = beginEntityRedFlash(boss)
+      local quad = (state == 'upright') and quads.skull[2] or quads.skull[1]
+      -- Bone spit: subtle damped squash and stretch around the skull's centre (14 fps).
+      local bounce = boss:getSpitBounce()
+      local bounceLift = -math.floor(4 * bounce + 0.5)
+      draw(self.bigBonedImage, quad, x, y - math.floor(lift) + bounceLift, angle,
+        2 * (1 - 0.14 * bounce), 2 * (1 + 0.20 * bounce), 32, 32)
+      endEntityRedFlash(previousShader, flashing)
+    end
+  end
+
+  -- Projectiles: sweat shots (sweat_attack_enemy.png, 2x) and spinning bones (stepped).
+  local shotImage = self.geometricProjectileImage
+  love.graphics.setColor(1, 1, 1, 1)
+  for _, shot in ipairs(boss.projectiles or {}) do
+    local px, py = math.floor(shot.x - camX), math.floor(shot.y - camY)
+    if shot.kind == 'bone' then
+      local angle = bbStepTime(shot.age or 0) * 9 + (shot.spinSeed or 0)
+      draw(self.bigBonedImage, quads.bone, px, py, angle, 2, 2, 16, 32)
+    elseif shotImage then
+      draw(shotImage, px, py, 0, 2, 2, shotImage:getWidth() / 2, shotImage:getHeight() / 2)
+    else
+      love.graphics.circle('fill', px, py, shot.radius or 10)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 -- Peeler (Kitchen boss). Drawn with PixelGrid.raw.draw at integer 2x, nearest filtering,
 -- with every animation value stepped at PEELER_STEP_FPS (TBOI style, a little smoother
 -- than the doors' 14 fps). Sheet: top row = four 48x64 frames (1 curved idle, 2 squished,
@@ -1872,15 +2053,15 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
   local fade = clamp01((elapsed - (duration - INTRO_FADE_TIME)) / INTRO_FADE_TIME)
   local vsAlpha = clamp01(elapsed / (INTRO_SLIDE_TIME * 0.6))
 
-  -- Resolve the boss art. Name images exist for every boss except Big Broach.
+  -- Resolve the boss art. Name images exist for every boss except Big Boned.
   local portrait, portraitQuad, nameImage, nameText, subtitle
   if bossType == 'malice' then
     portrait, portraitQuad = require('attic_enemies').malicePortrait()
     nameText = 'MALICE'
   elseif bossType == 'geometric' then
     portrait, nameImage, nameText = self.geometricPortrait, self.geometricNameImage, 'THE GEOMETRIC'
-  elseif bossType == 'big_broach' then
-    portrait, nameText = require('big_broach').getPortrait(), 'BIG BONED'
+  elseif bossType == 'big_boned' then
+    portrait, portraitQuad, nameText = self.bigBonedImage, self.bigBonedQuads.head[1], 'BIG BONED'
   elseif bossType == 'sogface' then
     portrait, nameImage, nameText = require('sogface').getPortrait(bossVariant), self.sogfaceNameImage, 'SOGFACE'
     subtitle = bossVariant == 'sewer' and 'SEWER CHAMPION' or nil
