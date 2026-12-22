@@ -313,8 +313,7 @@ local function touchesRect(x, y, clearance, rects)
 end
 
 -- Stationary Angels never move, so they must not sit inside a wall or obstacle
--- (shots couldn't reach them and the room would never clear). A Gob accompanies
--- them on the Sky floor like it does in the other floor pools.
+-- (shots couldn't reach them and the room would never clear).
 local function makeSkyEnemies(random, layout)
   local slots = {
     { 480, 224 }, { 672, 224 }, { 864, 224 },
@@ -333,15 +332,6 @@ local function makeSkyEnemies(random, layout)
   end
 
   local enemies = {}
-  local gobSlot = table.remove(free, random(1, #free))
-  enemies[1] = {
-    type = 'gob',
-    x = gobSlot[1],
-    y = gobSlot[2],
-  }
-  if #free == 0 then
-    free[1] = { Rooms.WIDTH / 2, Rooms.HEIGHT / 2 + 160 }
-  end
   -- Weighted toward fewer angels: 1 (33%), 2 (33%), 3 (17%), 4 (17%).
   local countChoices = { 1, 1, 2, 2, 3, 4 }
   local count = math.min(
@@ -376,13 +366,13 @@ end
 
 local function makeEnemies(random, floorType, layout)
   local enemyTypesByFloor = {
-    basement = { 'gob', 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    living_room = { 'gob', 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    kitchen = { 'gob', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    bedroom = { 'gob', 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    attic = { 'gob', 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    roof = { 'gob', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
-    sky = { 'stationaryangel', 'gob' },
+    basement = { 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    living_room = { 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    kitchen = { 'mini_banana', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    bedroom = { 'spider', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    attic = { 'spider', 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    roof = { 'fly', 'centipede', 'breathless', 'panicker', 'puffer', 'aimless', 'linked' },
+    sky = { 'stationaryangel' },
   }
   local enemyTypes = enemyTypesByFloor[floorType] or enemyTypesByFloor.basement
 
@@ -391,7 +381,7 @@ local function makeEnemies(random, floorType, layout)
   end
   local minimumCount = (floorType == 'sky' or floorType == 'roof') and 3 or 2
   local special = floorType == 'living_room' and random() < 0.2
-  local fixedTypes = special and { 'gob', 'spider', 'spider' } or nil
+  local fixedTypes = special and { 'spider', 'spider' } or nil
   local count = fixedTypes and #fixedTypes or random(minimumCount, 4)
   local enemies = {}
   for index = 1, count do
@@ -869,7 +859,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   if floorType == 'basement' or floorType == 'living_room' then
     bossTypes = { 'clump', 'lilsnake', 'sogface' }
   elseif floorType == 'kitchen' then
-    bossTypes = { 'elemental_twins' }
+    bossTypes = { 'peeler' }
   elseif floorType == 'bedroom' then
     bossTypes = { 'stuffing', 'big_broach' }
   elseif floorType == 'attic' then
@@ -909,7 +899,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     crawler = 'Clump Nest',
     lilsnake = "Lil' Snake Den",
     geometric = 'Geometric Core',
-    elemental_twins = 'Elemental Twins',
+    peeler = 'Peeler',
     stuffing = 'The Stuffing',
     sogface = 'Sogface Lair',
     big_broach = 'Big Broach Nest',

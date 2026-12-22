@@ -377,9 +377,7 @@ function Renderer.new(atlas)
       print('Player flash shader unavailable: ' .. tostring(shader))
     end
   end
-  renderer.enemyImage = love.graphics.newImage('resources/gfx/monsters/scar.png')
-  renderer.gobImage = love.graphics.newImage('resources/gfx/monsters/gob.png')
-  renderer.gunkImage = love.graphics.newImage('resources/gfx/monsters/gunk.png')
+  renderer.miniBananaImage = love.graphics.newImage('resources/gfx/monsters/mini_bananas.png')
   renderer.spiderImage = love.graphics.newImage('resources/gfx/monsters/spider.png')
   renderer.centipedeImage = love.graphics.newImage('resources/gfx/monsters/centipede.png')
   renderer.stationaryAngelImage = love.graphics.newImage('resources/gfx/monsters/stationaryangel.png')
@@ -395,9 +393,7 @@ function Renderer.new(atlas)
   renderer.geometricImage = love.graphics.newImage('resources/gfx/bosses/the_geometric.png')
   renderer.stuffingImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing.png')
   renderer.stuffingCharredImage = love.graphics.newImage('resources/gfx/bosses/the_stuffing_charred.png')
-  renderer.elementalTwinsImage = love.graphics.newImage('resources/gfx/bosses/elemental_twins.png')
-  renderer.elementalTwinsImage:setFilter('nearest', 'nearest')
-  renderer.elementalTwinsShadowImage = loadOptionalImage('resources/gfx/effects/shadow.png')
+  renderer.peelerImage = love.graphics.newImage('resources/gfx/bosses/peeler.png')
   renderer.geometricPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_geometric.png')
   renderer.stuffingPortrait = love.graphics.newImage('resources/gfx/ui/boss/portrait_the_stuffing.png')
   renderer.acidImage = love.graphics.newImage('resources/gfx/effects/acid_attack.png')
@@ -561,15 +557,16 @@ function Renderer.new(atlas)
     'resources/gfx/ui/boss/bossname_the_geomertric.png',
     'resources/gfx/ui/boss/bossname_the_geometric.png')
   renderer.stuffingNameImage = loadBossName('resources/gfx/ui/boss/bossname_the_stuffing.png')
-  renderer.enemyImage:setFilter('nearest', 'nearest')
-  renderer.gobImage:setFilter('nearest', 'nearest')
-  renderer.gunkImage:setFilter('nearest', 'nearest')
+  renderer.miniBananaImage:setFilter('nearest', 'nearest')
   renderer.spiderImage:setFilter('nearest', 'nearest')
   renderer.centipedeImage:setFilter('nearest', 'nearest')
   renderer.geometricImage:setFilter('nearest', 'nearest')
   renderer.stuffingImage:setFilter('nearest', 'nearest')
   renderer.stuffingCharredImage:setFilter('nearest', 'nearest')
-  renderer.elementalTwinsImage:setFilter('nearest', 'nearest')
+  renderer.peelerImage:setFilter('nearest', 'nearest')
+  if renderer.geometricProjectileImage then
+    renderer.geometricProjectileImage:setFilter('nearest', 'nearest') -- Peeler's shots
+  end
   renderer.geometricPortrait:setFilter('nearest', 'nearest')
   renderer.stuffingPortrait:setFilter('nearest', 'nearest')
   renderer.acidImage:setFilter('nearest', 'nearest')
@@ -578,15 +575,11 @@ function Renderer.new(atlas)
   renderer.playerNameImage:setFilter('nearest', 'nearest')
   renderer.playerIconImage:setFilter('nearest', 'nearest')
   renderer.vsImage:setFilter('nearest', 'nearest')
-  renderer.enemyQuads = {}
-  renderer.gobQuads = {}
-  renderer.gunkQuads = {}
-  for frame = 1, 3 do
-    local x = (frame - 1) * 32
-    renderer.gobQuads[frame] = love.graphics.newQuad(
-      x, 0, 32, 32, renderer.gobImage:getDimensions())
-    renderer.gunkQuads[frame] = love.graphics.newQuad(
-      x, 0, 32, 32, renderer.gunkImage:getDimensions())
+  -- mini_bananas.png: six 32x32 frames (smiling 1-2, droopy 3-4, angry 5-6).
+  renderer.miniBananaQuads = {}
+  for frame = 1, 6 do
+    renderer.miniBananaQuads[frame] = love.graphics.newQuad(
+      (frame - 1) * 32, 0, 32, 32, renderer.miniBananaImage:getDimensions())
   end
   -- spider.png: 4 frames of 16 x 16 in a row. Frame 1 is the idle pose; 1 -> 4 loops to walk.
   renderer.spiderQuads = {}
@@ -640,13 +633,21 @@ function Renderer.new(atlas)
       frame * 64, 0, 64, 64, renderer.stuffingCharredImage:getDimensions()
     )
   end
-  renderer.elementalTwinsQuads = {}
-  local twinsWidth, twinsHeight = renderer.elementalTwinsImage:getDimensions()
-  local twinsFrameWidth = twinsWidth / 16
-  for frame = 1, 16 do
-    renderer.elementalTwinsQuads[frame] = love.graphics.newQuad(
-      (frame - 1) * twinsFrameWidth, 0, twinsFrameWidth, twinsHeight,
-      twinsWidth, twinsHeight)
+  -- peeler.png (192x96): top row = four 48x64 boss frames, bottom row = six 32x32 cores.
+  -- Cell sizes come from the loaded image so a resized sheet still lines up.
+  local peelerWidth, peelerHeight = renderer.peelerImage:getDimensions()
+  local peelerBossWidth, peelerBossHeight = peelerWidth / 4, peelerHeight * 2 / 3
+  local peelerCoreWidth, peelerCoreHeight = peelerWidth / 6, peelerHeight / 3
+  renderer.peelerQuads, renderer.peelerCoreQuads = {}, {}
+  for frame = 1, 4 do
+    renderer.peelerQuads[frame] = love.graphics.newQuad(
+      (frame - 1) * peelerBossWidth, 0, peelerBossWidth, peelerBossHeight,
+      peelerWidth, peelerHeight)
+  end
+  for frame = 1, 6 do
+    renderer.peelerCoreQuads[frame] = love.graphics.newQuad(
+      (frame - 1) * peelerCoreWidth, peelerBossHeight, peelerCoreWidth, peelerCoreHeight,
+      peelerWidth, peelerHeight)
   end
   renderer.matthewPortraitQuad = love.graphics.newQuad(0, 0, 64, 64, renderer.matthewPortrait:getDimensions())
   renderer.heartsImage = love.graphics.newImage('resources/gfx/ui/hud/heartshud.png')
@@ -692,14 +693,6 @@ function Renderer.new(atlas)
     }
   end
 
-  renderer.enemyQuads.idle_0 = love.graphics.newQuad(0, 0, 32, 32, renderer.enemyImage:getDimensions())
-  for frame = 0, 8 do
-    local x = (frame % 4) * 32
-    local y = math.floor((frame + 1) / 4) * 32
-    renderer.enemyQuads['scream_' .. frame] = love.graphics.newQuad(
-      x, y, 32, 32, renderer.enemyImage:getDimensions()
-    )
-  end
 
   renderer.doorSheets = {}
   for sheetName, path in pairs(DOOR_SHEET_PATHS) do
@@ -815,7 +808,7 @@ function Renderer:drawBossHealthBarSprite(boss)
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
-    or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
+    or boss.kind == 'peeler' and 'PEELER'
     or boss.kind == 'stuffing' and 'THE STUFFING' or 'CLUMP'
   love.graphics.setFont(self.smallFont)
   local labelX = math.floor((love.graphics.getWidth() - self.smallFont:getWidth(label)) / 2)
@@ -897,7 +890,7 @@ function Renderer:drawBossHealthBar(boss)
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and 'VIPER'
     or boss.kind == 'geometric' and 'THE GEOMETRIC'
-    or boss.kind == 'elemental_twins' and 'ELEMENTAL TWINS'
+    or boss.kind == 'peeler' and 'PEELER'
     or boss.kind == 'stuffing' and 'THE STUFFING' or 'CLUMP'
 
   love.graphics.setFont(self.smallFont)
@@ -931,7 +924,7 @@ function Renderer:drawBossHealthBar(boss)
   else
     portrait = boss.kind == 'geometric' and self.geometricPortrait
     or boss.kind == 'lilsnake' and self.viperPortrait
-    or boss.kind == 'elemental_twins' and self.elementalTwinsImage
+    or boss.kind == 'peeler' and self.peelerImage
     or boss.kind == 'stuffing' and self.stuffingPortrait
     or boss.kind == 'sogface' and require('sogface').getPortrait(boss.variant)
     or boss.kind == 'big_broach' and require('big_broach').getPortrait()
@@ -948,14 +941,10 @@ function Renderer:drawBossHealthBar(boss)
     end
     return
   end
-  if boss.kind == 'elemental_twins' then
-    local frameWidth, frameHeight = self.elementalTwinsImage:getDimensions()
-    frameWidth = frameWidth / 16
-    local scaleX, scaleY = iconSize / (2 * frameWidth), iconSize / frameHeight
-    love.graphics.draw(self.elementalTwinsImage, self.elementalTwinsQuads[1],
-      math.floor(portraitX), math.floor(portraitY), 0, scaleX, scaleY)
-    love.graphics.draw(self.elementalTwinsImage, self.elementalTwinsQuads[9],
-      math.floor(portraitX + iconSize / 2), math.floor(portraitY), 0, scaleX, scaleY)
+  if boss.kind == 'peeler' then -- Frame 1 (curved idle banana), aspect preserved
+    local scale = iconSize / 64
+    love.graphics.draw(self.peelerImage, self.peelerQuads[1],
+      math.floor(portraitX + (iconSize - 48 * scale) / 2), math.floor(portraitY), 0, scale, scale)
     love.graphics.setColor(1, 1, 1, 1)
     return
   end
@@ -1233,49 +1222,8 @@ function Renderer:drawEnemy(enemy, camera)
     return
   end
 
-  if enemy.kind == 'gob' or enemy.kind == 'scar' or enemy.kind == 'gunk' then
-    local isGunk = enemy.kind == 'gunk'
-    local image = isGunk and self.gunkImage or self.gobImage
-    local quads = isGunk and self.gunkQuads or self.gobQuads
-    local frame = type(enemy.getFrame) == 'function' and enemy:getFrame() or 1
-    local baseScale = 2
-    local scaleX, scaleY = baseScale, baseScale
-    if frame == 1 then
-      local breath = math.sin((enemy.animationTime or 0) * 4.2)
-      scaleX = baseScale * (1 + breath * 0.055)
-      scaleY = baseScale * (1 - breath * 0.055)
-    elseif frame == 2 then
-      scaleX, scaleY = baseScale * 1.08, baseScale * 0.68
-    elseif frame == 3 then
-      local speed = math.sqrt((enemy.slideVX or 0) ^ 2 + (enemy.slideVY or 0) ^ 2)
-      local speedRatio = math.min(1, speed / (enemy.slideSpeed or (isGunk and 460 or 640)))
-      local slideEnd = math.min(1, math.max(0, (enemy.slideTimer or 0) / 0.12))
-      local stretch = speedRatio * slideEnd
-      scaleX, scaleY = baseScale * (1 - stretch * 0.16), baseScale * (1 + stretch * 0.22)
-    end
-
-    local centerX, centerY = enemy.x - camera.x, enemy.y - camera.y
-    local hopProgress = 0
-    if isGunk and (enemy.hopTimer or 0) > 0 then
-      hopProgress = 1 - math.max(0, math.min(1,
-        enemy.hopTimer / math.max(enemy.hopDuration or 0.32, 0.001)))
-    end
-    local hopOffset = math.sin(hopProgress * math.pi) * (isGunk and 13 or 0)
-    local groundY = centerY + (enemy.height or (isGunk and 24 or 40)) * 0.45
-    love.graphics.setColor(0, 0, 0, 0.3 * (1 - hopProgress * 0.45))
-    -- Gunk's art has empty pixels under its body; lift the shadow so it
-    -- sits right under the sprite base instead of floating below it.
-    local shadowY = isGunk and (groundY - 17) or groundY
-    love.graphics.ellipse('fill', centerX, shadowY,
-      (isGunk and 22 or 27) * (1 - hopProgress * 0.18), isGunk and 5 or 7)
-    love.graphics.setColor(1, 1, 1, 1)
-
-    local previousShader, flashing = beginEntityRedFlash(enemy)
-    local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
-    draw(image, quads[frame] or quads[1],
-      centerX, groundY - hopOffset, 0, scaleX, scaleY, 16, 32)
-    endEntityRedFlash(previousShader, flashing)
-    love.graphics.setColor(1, 1, 1, 1)
+  if enemy.kind == 'mini_banana' then
+    self:drawMiniBanana(enemy, camera)
     return
   end
 
@@ -1321,33 +1269,6 @@ function Renderer:drawEnemy(enemy, camera)
     endEntityRedFlash(previousShader, flashing)
     return
   end
-
-  local frameName = 'idle_0'
-  if enemy.anim and type(enemy.anim.getFrame) == 'function' then
-    frameName = enemy.anim:getFrame()
-  elseif type(enemy.getFrame) == 'function' then
-    frameName = enemy:getFrame()
-  end
-
-  local quad = self.enemyQuads[frameName]
-  if not quad then
-    return
-  end
-
-  love.graphics.setColor(1, 1, 1, 1)
-  local previousShader, flashing = beginEntityRedFlash(enemy)
-  love.graphics.draw(
-    self.enemyImage,
-    quad,
-    math.floor(enemy.x - camera.x),
-    math.floor(enemy.y - camera.y),
-    0,
-    2,
-    2,
-    16,
-    16
-  )
-  endEntityRedFlash(previousShader, flashing)
 end
 
 -- Stationary Angel: ground telegraph, divine beam, then the (shaking, shrinking)
@@ -1565,98 +1486,140 @@ function Renderer:drawStuffing(boss, camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
-function Renderer:drawElementalTwins(boss, camera)
-  if not boss or not boss.alive then
+-- Peeler (Kitchen boss). Drawn with PixelGrid.raw.draw at integer 2x, nearest filtering,
+-- with every animation value stepped at PEELER_STEP_FPS (TBOI style, a little smoother
+-- than the doors' 14 fps). Sheet: top row = four 48x64 frames (1 curved idle, 2 squished,
+-- 3 vertical, 4 floor shadow), bottom row = six 32x32 core frames (Smiling, Droopy,
+-- Angry, two dash frames each).
+local PEELER_STEP_FPS = 22
+local PEELER_PARTICLE_COLORS = {
+  yellow = { 1, 0.86, 0.25 },
+  bruise = { 0.45, 0.28, 0.12 },
+}
+
+local function peelerStep(time)
+  return math.floor(time * PEELER_STEP_FPS)
+end
+
+local function drawPeelerShadow(self, draw, x, y, scale, alpha)
+  love.graphics.setColor(1, 1, 1, alpha)
+  draw(self.peelerImage, self.peelerQuads[4], x, y, 0, scale, scale, 24, 56)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Renderer:drawPeelerCore(core, camera, draw)
+  -- Rolls toward Matthew: frame 1-6 from the bottom row (full / half-bitten), rotated around
+  -- its centre in 16 stepped angles.
+  local quad = self.peelerCoreQuads[require('peeler').coreFrame(core)]
+  local steps = 16
+  local angle = math.floor((core.rollAngle or 0) / (math.pi * 2) * steps + 0.5) % steps
+  local x, y = math.floor(core.x - camera.x), math.floor(core.y - camera.y)
+  love.graphics.setColor(0, 0, 0, 0.3)
+  love.graphics.ellipse('fill', x, y + 20, 22, 6)
+  love.graphics.setColor(1, 1, 1, 1)
+  local previousShader, flashing = beginEntityRedFlash({ hitFlashTimer = core.flash })
+  draw(self.peelerImage, quad, x, y, angle / steps * math.pi * 2, 2, 2, 16, 16)
+  endEntityRedFlash(previousShader, flashing)
+end
+
+function Renderer:drawPeeler(boss, camera)
+  if not boss or not self.peelerImage then
     return
   end
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  local state, step = boss.state, peelerStep(boss.animationTime or 0)
 
-  local x, feetY = math.floor(boss.x - camera.x), math.floor(boss.y - camera.y)
-  local bodyScaleY = 3 * (boss.scaleY or 1)
-  local shadowY = feetY - 22
-  local frameNumber = boss.moving and (math.floor(boss.animationTime * 9) % 8 + 1) or 1
-  if boss.activeTwin == 'fire' then
-    frameNumber = frameNumber + 8
-  end
-  local quad = self.elementalTwinsQuads[frameNumber]
-  local _, _, frameWidth, frameHeight = quad:getViewport()
-
-  for _, patch in ipairs(boss.frostPatches or {}) do
-    love.graphics.setColor(0.35, 0.82, 1, 0.22)
-    love.graphics.ellipse('fill', math.floor(patch.x - camera.x),
-      math.floor(patch.y - camera.y), patch.radius, patch.radius * 0.46)
-    love.graphics.setColor(0.65, 0.94, 1, 0.34)
-    love.graphics.setLineWidth(2)
-    love.graphics.ellipse('line', math.floor(patch.x - camera.x),
-      math.floor(patch.y - camera.y), patch.radius, patch.radius * 0.46)
-    love.graphics.setLineWidth(1)
-  end
-
-  if self.elementalTwinsShadowImage then
-    local image = self.elementalTwinsShadowImage
-    local shadowWidth, shadowHeight = image:getDimensions()
-    local shadowScale = 7
-    love.graphics.setColor(1, 1, 1, 0.32)
-    love.graphics.draw(image, x, shadowY, 0, shadowScale, shadowScale,
-      shadowWidth / 2, shadowHeight / 2)
-  else
-    love.graphics.setColor(0, 0, 0, 0.32)
-    love.graphics.ellipse('fill', x, shadowY, boss.width * 0.56, 13)
-  end
-
-  if boss.swapFlashTimer > 0 then
-    local progress = boss.swapFlashTimer / 0.25
-    love.graphics.setColor(0.72, 0.94, 1, progress * 0.38)
-    if boss.activeTwin == 'fire' then
-      love.graphics.setColor(1, 0.48, 0.18, progress * 0.38)
-    end
-    love.graphics.setLineWidth(4)
-    love.graphics.circle('line', x, feetY - frameHeight * 1.5,
-      frameWidth * (1.1 + (1 - progress) * 0.7))
-    love.graphics.setLineWidth(1)
-  end
-
-  local scaleX = 3 * (boss.scaleX or 1)
-  if boss.facingLeft then
-    scaleX = -scaleX
+  -- Peel / bruise particles.
+  for _, particle in ipairs(boss.particles or {}) do
+    local color = PEELER_PARTICLE_COLORS[particle.color] or PEELER_PARTICLE_COLORS.yellow
+    love.graphics.setColor(color[1], color[2], color[3], math.max(0, particle.life / particle.maxLife))
+    love.graphics.rectangle('fill', math.floor(particle.x - camera.x),
+      math.floor(particle.y - camera.y), particle.size, particle.size)
   end
   love.graphics.setColor(1, 1, 1, 1)
-  local previousShader, flashing = beginEntityRedFlash(boss)
-  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
-  draw(self.elementalTwinsImage, quad, x, feetY, 0,
-    scaleX, bodyScaleY, frameWidth / 2, frameHeight)
-  endEntityRedFlash(previousShader, flashing)
 
+  if boss.alive and boss.phase == 1 then
+    -- Floor shadow (Frame 4): chases Matthew, grows in steps, then blinks while locked.
+    if state == 'track' or state == 'lock' or state == 'slam' then
+      local sx, sy = math.floor(boss.shadowX - camera.x), math.floor(boss.shadowY - camera.y)
+      local grow = boss.shadowGrow or 0
+      local scale = grow >= 0.6 and 3 or 2
+      local alpha = 0.35 + 0.5 * math.floor(grow * 5) / 5
+      if state == 'lock' and step % 2 == 0 then
+        alpha = 1
+      elseif state == 'lock' then
+        alpha = 0.6
+      end
+      drawPeelerShadow(self, draw, sx, sy, scale, alpha)
+    end
+
+    -- Banana body.
+    local visible = state ~= 'track' and state ~= 'lock' and (boss.x or 0) > -200
+    if visible then
+      local frame, scaleX, scaleY, lift = 1, 2, 2, 0
+      if state == 'slam' then
+        frame = 3
+        lift = boss.fallOffset or 0
+      elseif state == 'leap' then
+        frame, scaleY = 3, 2
+      elseif state == 'squish' then
+        frame = 2
+        -- landing squash: a few stepped frames of extra flattening
+        if (boss.slamImpact or 0) > 0 then
+          scaleX = 2
+        end
+      elseif state == 'curl' or state == 'intro' then
+        frame = 1
+        if boss.facingLeft then scaleX = -2 end
+      end
+      local x, y = math.floor(boss.x - camera.x), math.floor(boss.y - camera.y)
+      local feetY = y + 52
+      if state ~= 'leap' and state ~= 'slam' then
+        drawPeelerShadow(self, draw, x, feetY - 4, 2, 0.5)
+      end
+      -- idle bob in whole pixels, stepped
+      local bob = (state == 'curl' or state == 'intro') and (step % 6 < 3 and 0 or 2) or 0
+      love.graphics.setColor(1, 1, 1, 1)
+      local previousShader, flashing = beginEntityRedFlash(boss)
+      draw(self.peelerImage, self.peelerQuads[frame], x, feetY - lift - bob, 0,
+        scaleX, scaleY, 24, 60)
+      endEntityRedFlash(previousShader, flashing)
+    end
+  end
+
+  -- The three peeled cores.
+  for _, core in ipairs(boss.cores or {}) do
+    if core.alive then
+      self:drawPeelerCore(core, camera, draw)
+    end
+  end
+
+  -- Sweat shots: sweat_attack_enemy.png at an integer scale, nearest filtering.
+  local shotImage = self.geometricProjectileImage
   for _, projectile in ipairs(boss.projectiles or {}) do
     local px, py = math.floor(projectile.x - camera.x), math.floor(projectile.y - camera.y)
-    if self.geometricProjectileImage then
-      local tint = projectile.twin == 'ice' and { 0.55, 0.9, 1, 1 }
-        or { 1, 0.42, 0.18, 1 }
-      love.graphics.setColor(tint[1], tint[2], tint[3], tint[4])
-      love.graphics.draw(self.geometricProjectileImage, px, py,
-        math.atan2(projectile.vy, projectile.vx), 1, 1,
-        self.geometricProjectileImage:getWidth() / 2,
-        self.geometricProjectileImage:getHeight() / 2)
+    love.graphics.setColor(1, 1, 1, 1)
+    if shotImage then
+      draw(shotImage, px, py, 0, 2, 2, shotImage:getWidth() / 2, shotImage:getHeight() / 2)
     else
-      if projectile.twin == 'ice' then
-        love.graphics.setColor(0.55, 0.9, 1, 1)
-      else
-        love.graphics.setColor(1, 0.42, 0.18, 1)
-      end
-      love.graphics.circle('fill', px, py, projectile.radius or 9)
+      love.graphics.circle('fill', px, py, projectile.radius or 10)
     end
-  end
-
-  for _, particle in ipairs(boss.effectParticles or {}) do
-    local alpha = math.max(0, particle.life / particle.maxLife)
-    if particle.twin == 'ice' then
-      love.graphics.setColor(0.55, 0.9, 1, alpha)
-    else
-      love.graphics.setColor(1, 0.42, 0.18, alpha)
-    end
-    love.graphics.circle('fill', math.floor(particle.x - camera.x),
-      math.floor(particle.y - camera.y), 4 * alpha)
   end
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Mini Banana (Kitchen enemy): rolls toward Matthew. The sprite (32x32, frame 1-6 from
+-- enemy:getFrame(), bitten at half HP) spins around its centre in stepped angles.
+function Renderer:drawMiniBanana(enemy, camera)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  local x, y = math.floor(enemy.x - camera.x), math.floor(enemy.y - camera.y)
+  love.graphics.setColor(0, 0, 0, 0.3)
+  love.graphics.ellipse('fill', x, y + 20, 22, 6)
+  love.graphics.setColor(1, 1, 1, 1)
+  local previousShader, flashing = beginEntityRedFlash(enemy)
+  draw(self.miniBananaImage, self.miniBananaQuads[enemy:getFrame()], x, y,
+    enemy:getRotation(), 2, 2, 16, 16)
+  endEntityRedFlash(previousShader, flashing)
 end
 
 local function drawGeometricProjectiles(self, boss, camera, shakeX, shakeY)
@@ -1897,9 +1860,8 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
     subtitle = bossVariant == 'sewer' and 'SEWER CHAMPION' or nil
   elseif bossType == 'stuffing' then
     portrait, nameImage, nameText = self.stuffingPortrait, self.stuffingNameImage, 'THE STUFFING'
-  elseif bossType == 'elemental_twins' then
-    portrait, portraitQuad, nameText = self.elementalTwinsImage,
-      self.elementalTwinsQuads[1], 'ELEMENTAL TWINS'
+  elseif bossType == 'peeler' then
+    portrait, portraitQuad, nameText = self.peelerImage, self.peelerQuads[1], 'PEELER'
   elseif bossType == 'lilsnake' then
     portrait = self.viperPortrait
     portraitQuad = portrait == Viper.image and self.viperPortraitQuad or nil
@@ -1945,9 +1907,6 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
   local playerHalf = math.max(112, portraitWidth(playerImage, nil, playerScale) / 2,
     (playerNameImage and playerNameImage:getWidth() * INTRO_NAME_SCALE or textWidth(playerNameText or '')) / 2)
   local bossArtHalf = portraitWidth(portrait, portraitQuad, bossScale) / 2
-  if bossType == 'elemental_twins' then
-    bossArtHalf = portraitWidth(portrait, portraitQuad, bossScale) + 12
-  end
   local bossHalf = math.max(200, bossArtHalf,
     (nameImage and nameImage:getWidth() * INTRO_NAME_SCALE or textWidth(nameText)) / 2)
   local playerX = playerCenterX - (playerCenterX + playerHalf) * (1 - slide)
@@ -1999,13 +1958,7 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
 
   -- Portraits, standing slightly above the shadow centre.
   drawPortrait(playerImage, nil, playerX, playerGroundY + 14, playerScale)
-  if bossType == 'elemental_twins' then
-    local offset = portraitWidth(portrait, portraitQuad, bossScale) * 0.52
-    drawPortrait(portrait, self.elementalTwinsQuads[1], bossX - offset,
-      bossGroundY + 20, bossScale)
-    drawPortrait(portrait, self.elementalTwinsQuads[9], bossX + offset,
-      bossGroundY + 20, bossScale)
-  elseif portrait then
+  if portrait then
     drawPortrait(portrait, portraitQuad, bossX, bossGroundY + 20, bossScale)
   end
 

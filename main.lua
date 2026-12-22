@@ -5,8 +5,7 @@ local MainMenu = require('mainmenu')
 local Items = require('items')
 local Player = require('player')
 local Renderer = require('renderer')
-local Enemy = require('enemy')
-local Scar = require('scar')
+local MiniBanana = require('mini_banana')
 local Spider = require('spider')
 local Fly = require('fly')
 local AggressiveFly = require('aggressive_fly')
@@ -19,7 +18,7 @@ local Clump = require('clump')
 local Viper = require('viper')
 local TheGeometric = require('the_geometric')
 local TheStuffing = require('the_stuffing')
-local ElementalTwins = require('elemental_twins')
+local Peeler = require('peeler')
 local AcidProjectile = require('acid_projectile')
 local SweatProjectile = require('sweat_projectile')
 local Rooms = require('rooms')
@@ -97,7 +96,7 @@ local clump
 local lilSnake
 local geometric
 local stuffing
-local elementalTwins
+local peeler
 local acidProjectiles
 local sweatProjectiles = {}
 local sweatSplashes = {}
@@ -147,7 +146,7 @@ local debugBosses = {
   { name = 'CLUMP', type = 'clump', floorIndex = 1 },
   { name = 'VIPER', type = 'lilsnake', floorIndex = 2 },
   { name = 'The Geometric', type = 'geometric', floorIndex = 3 },
-  { name = 'Elemental Twins', type = 'elemental_twins', floorIndex = 3 },
+  { name = 'Peeler', type = 'peeler', floorIndex = 3 },
   { name = 'The Stuffing', type = 'stuffing', floorIndex = 4 },
   { name = 'Sogface', type = 'sogface', floorIndex = 1 },
   { name = 'Big Broach', type = 'big_broach', floorIndex = 3 },
@@ -411,40 +410,9 @@ function View.onEnemyKilled(enemy)
       end
     end
   end
-  local splitGunks
-  if enemy and (enemy.kind == 'gob' or enemy.kind == 'scar') then
-    splitGunks = Scar.split(enemy)
-    for _, gunk in ipairs(splitGunks) do
-      if currentRoom then
-        currentRoom.enemies[#currentRoom.enemies + 1] = gunk.roomDefinition
-      end
-      table.insert(bossDeathParticles, {
-        x = enemy.x + math.random(-8, 8),
-        y = enemy.y + math.random(-8, 8),
-        vx = math.random(-110, 110),
-        vy = math.random(-150, 25),
-        radius = math.random(2, 5),
-        life = 0.55 + math.random() * 0.3,
-        maxLife = 0.85,
-        color = { 0.12, 0.08, 0.07 },
-      })
-    end
-    for _ = 1, 10 do
-      bossDeathParticles[#bossDeathParticles + 1] = {
-        x = enemy.x + math.random(-10, 10),
-        y = enemy.y + math.random(-10, 10),
-        vx = math.random(-145, 145),
-        vy = math.random(-180, 30),
-        radius = math.random(2, 5),
-        life = 0.45 + math.random() * 0.35,
-        maxLife = 0.8,
-        color = { 0.12, 0.08, 0.07 },
-      }
-    end
-  end
   if not View.owns(View.ITEM.UTENSILS) or not currentRoom or not player or not enemy
       or type(enemy.x) ~= 'number' or type(enemy.y) ~= 'number' then
-    return splitGunks
+    return
   end
   local chance = player.stats.health >= player.stats.maxHealth and 0.5 or 0.2
   if math.random() < chance then
@@ -453,7 +421,6 @@ function View.onEnemyKilled(enemy)
       math.max(margin, math.min(world.width - margin, enemy.x)),
       math.max(margin, math.min(world.height - margin, enemy.y)))
   end
-  return splitGunks
 end
 
 -- Shop price after the Credit Card's 50% cut (never below $1).
@@ -1534,7 +1501,7 @@ local function resetPlayerRunState()
   lilSnake = nil
   geometric = nil
   stuffing = nil
-  elementalTwins = nil
+  peeler = nil
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
@@ -2233,7 +2200,7 @@ function love.load()
   lilSnake = nil
   geometric = nil
   stuffing = nil
-  elementalTwins = nil
+  peeler = nil
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
@@ -2385,12 +2352,11 @@ saveRun = function()
     'x', 'y', 'health', 'maxHealth', 'alive', 'phase', 'animationTime',
     'suctioning', 'pullStrength', 'projectileTimer', 'charred', 'stateTimer',
   }
-  local elementalTwinsFields = {
-    'x', 'y', 'health', 'maxHealth', 'alive', 'activeTwin', 'switchCount',
-    'nextSwitchHealth', 'hitFlashTimer', 'swapTimer', 'swapFlashTimer',
-    'attackTimer', 'windupTimer', 'dashTimer', 'dashX', 'dashY',
-    'contactCooldown', 'animationTime', 'moving', 'facingLeft', 'scaleX', 'scaleY',
-    'projectiles', 'frostPatches', 'effectParticles',
+  local peelerFields = {
+    'x', 'y', 'health', 'maxHealth', 'alive', 'phase', 'state', 'stateTimer',
+    'stateDuration', 'animationTime', 'hitFlashTimer', 'contactCooldown',
+    'shadowX', 'shadowY', 'shadowGrow', 'slamImpact', 'fallOffset', 'invulnerable',
+    'facingLeft', 'splitDone', 'curlShot', 'cores', 'projectiles',
   }
   local enemyFields = {
     'kind', 'x', 'y', 'health', 'alive', 'speed', 'aggravated',
@@ -2412,6 +2378,8 @@ saveRun = function()
     'slideDuration', 'slideSpeed', 'friction', 'windupDuration',
     'contactCooldown', 'hopTimer', 'hopDuration', 'hopVX', 'hopVY',
     'knockbackVX', 'knockbackVY',
+    -- Mini Banana (Kitchen)
+    'variant', 'rollAngle', 'facingLeft',
   }
   local savedEnemies = {}
   for index, enemy in ipairs(enemies) do
@@ -2468,7 +2436,7 @@ saveRun = function()
     lilSnake = saveEntity(lilSnake, snakeFields),
     geometric = saveEntity(geometric, geometricFields),
     stuffing = saveEntity(stuffing, stuffingFields),
-    elementalTwins = saveEntity(elementalTwins, elementalTwinsFields),
+    peeler = saveEntity(peeler, peelerFields),
     sogface = saveEntity(View.sogface, {
       'x', 'y', 'health', 'maxHealth', 'alive', 'vx', 'vy', 'state', 'stateTimer',
       'stateDuration', 'animationTime', 'attackCount', 'contactCooldown',
@@ -2649,7 +2617,7 @@ continueRun = function()
   end
   restoreEntity(geometric, snapshot.geometric)
   restoreEntity(stuffing, snapshot.stuffing)
-  restoreEntity(elementalTwins, snapshot.elementalTwins)
+  restoreEntity(peeler, snapshot.peeler)
   restoreEntity(View.sogface, snapshot.sogface)
   restoreEntity(View.big_broach, snapshot.big_broach)
   restoreEntity(View.malice, snapshot.malice)
@@ -2662,14 +2630,14 @@ continueRun = function()
   if lilSnake and snapshot.lilSnakeTrail then
     lilSnake.trail = snapshot.lilSnakeTrail
   end
-  local restoredGunks = {}
+  local restoredMinis = {}
   for index, enemySnapshot in ipairs(snapshot.enemies or {}) do
     local enemy = enemies[index]
     -- Skip a mismatch (the list shifts as enemies die), so one kind never takes
     -- another's state.
-    if enemySnapshot.kind == 'gunk' and (not enemy or enemy.kind ~= 'gunk') then
+    if enemySnapshot.kind == 'mini_banana' and (not enemy or enemy.kind ~= 'mini_banana') then
       for _, candidate in ipairs(enemies) do
-        if candidate.kind == 'gunk' and not restoredGunks[candidate] then
+        if candidate.kind == 'mini_banana' and not restoredMinis[candidate] then
           enemy = candidate
           break
         end
@@ -2677,29 +2645,8 @@ continueRun = function()
     end
     if enemy and (not enemy.kind or not enemySnapshot.kind or enemy.kind == enemySnapshot.kind) then
       restoreEntity(enemy, enemySnapshot)
-      local dashDuration, dashSpeed, dashFriction
-      if (enemy.kind == 'gob' or enemy.kind == 'scar') and enemy.slideSpeed == 390 then
-        dashDuration, dashSpeed = 0.38, 640
-        dashFriction = dashSpeed / (dashDuration * 1.4)
-      elseif enemy.kind == 'gunk' and enemy.slideSpeed == 320 then
-        dashDuration, dashSpeed, dashFriction = 0.34, 460, 10
-      end
-      if dashSpeed then
-        enemy.slideDuration, enemy.slideSpeed, enemy.friction =
-          dashDuration, dashSpeed, dashFriction
-        if enemy.state == 'slide' or enemy.state == 'dashing' then
-          local speed = math.sqrt((enemy.slideVX or 0) ^ 2 + (enemy.slideVY or 0) ^ 2)
-          if speed > 0 then
-            enemy.slideVX = enemy.slideVX / speed * dashSpeed
-            enemy.slideVY = enemy.slideVY / speed * dashSpeed
-          end
-          if (enemy.slideTimer or 0) > 0 then
-            enemy.slideTimer = math.min(enemy.slideTimer, dashDuration)
-          end
-        end
-      end
-      if enemy.kind == 'gunk' then
-        restoredGunks[enemy] = true
+      if enemy.kind == 'mini_banana' then
+        restoredMinis[enemy] = true
       end
     end
   end
@@ -2800,7 +2747,7 @@ continueRun = function()
     end
     startBasementMusic()
   end
-  renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or elementalTwins
+  renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or peeler
     or View.sogface or View.big_broach or View.malice, 0)
   mainMenu.hasSave = true
   mainMenu.message = nil
@@ -3510,8 +3457,10 @@ function love.update(dt)
   if stuffing then
     foamTargets[#foamTargets + 1] = stuffing
   end
-  if elementalTwins then
-    foamTargets[#foamTargets + 1] = elementalTwins
+  if peeler then
+    for _, target in ipairs(peeler:getTargets()) do
+      foamTargets[#foamTargets + 1] = target
+    end
   end
   if View.sogface then
     foamTargets[#foamTargets + 1] = View.sogface
@@ -3561,8 +3510,22 @@ function love.update(dt)
   if stuffing and (stuffing.stunTimer or 0) <= 0 then
     stuffing:update(dt * View.fx:timeScale(stuffing), player, world.solidObstacles)
   end
-  if elementalTwins and (elementalTwins.stunTimer or 0) <= 0 then
-    elementalTwins:update(dt * View.fx:timeScale(elementalTwins), player, world, View.flames)
+  if peeler and (peeler.stunTimer or 0) <= 0 then
+    peeler:update(dt * View.fx:timeScale(peeler), player, world, View.flames)
+    -- Stomps can pop MiniBananas; they join the room like any other enemy (and its saved
+    -- definition list, so save/load brings them back).
+    for _, request in ipairs(peeler.spawnRequests or {}) do
+      if #enemies < 14 then
+        local mini = MiniBanana.new(request)
+        mini.roomDefinition = request
+        if currentRoom then
+          currentRoom.enemies = currentRoom.enemies or {}
+          currentRoom.enemies[#currentRoom.enemies + 1] = request
+        end
+        enemies[#enemies + 1] = mini
+      end
+    end
+    peeler.spawnRequests = nil
   end
   if View.sogface and (View.sogface.stunTimer or 0) <= 0 then
     View.sogface:update(dt * View.fx:timeScale(View.sogface), player, world.solidObstacles)
@@ -3642,7 +3605,7 @@ function love.update(dt)
   end
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
-  local activeBoss = clump or lilSnake or geometric or stuffing or elementalTwins
+  local activeBoss = clump or lilSnake or geometric or stuffing or peeler
     or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss then
     renderer:updateBossHealth(activeBoss, dt)
@@ -3754,7 +3717,9 @@ local function getLivingRoomTargets()
     View.addPartTargets(targets, 'geometric', geometric:getTargets(), geometric:getTargets())
   end
   if stuffing and stuffing.alive then targets[#targets + 1] = stuffing end
-  if elementalTwins and elementalTwins.alive then targets[#targets + 1] = elementalTwins end
+  if peeler and peeler.alive then
+    View.addPartTargets(targets, 'peeler', peeler:getTargets(), peeler:getTargets())
+  end
   if View.sogface and View.sogface.alive then targets[#targets + 1] = View.sogface end
   if View.sogface then -- its Soggy minions can be shot too (same tables every call)
     View.addPartTargets(targets, 'soggy', View.sogface:getSoggyTargets(), View.sogface:getSoggyTargets())
@@ -3816,7 +3781,7 @@ function View.enemyShotLists()
     end
   end
   addFrom(stuffing)
-  addFrom(elementalTwins)
+  addFrom(peeler)
   addFrom(clump)
   addFrom(lilSnake)
   addFrom(geometric)
@@ -4219,7 +4184,7 @@ local function captureGameplayPauseFrame()
   renderer:drawClump(clump, world.camera)
   renderer:drawGeometric(geometric, world.camera)
   renderer:drawStuffing(stuffing, world.camera)
-  renderer:drawElementalTwins(elementalTwins, world.camera)
+  renderer:drawPeeler(peeler, world.camera)
   if stuffing and stuffing.projectiles then
     for _, projectile in ipairs(stuffing.projectiles) do
       renderer:drawStuffingProjectile(projectile, world.camera)
@@ -4258,7 +4223,7 @@ local function captureGameplayPauseFrame()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or elementalTwins
+    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
       or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
@@ -4308,7 +4273,7 @@ function drawGameplayScene(shakeX, shakeY)
   renderer:drawClump(clump, world.camera)
   renderer:drawGeometric(geometric, world.camera)
   renderer:drawStuffing(stuffing, world.camera)
-  renderer:drawElementalTwins(elementalTwins, world.camera)
+  renderer:drawPeeler(peeler, world.camera)
   if stuffing and stuffing.projectiles then
     for _, projectile in ipairs(stuffing.projectiles) do
       renderer:drawStuffingProjectile(projectile, world.camera)
@@ -4504,7 +4469,7 @@ View.drawFrame = function()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and currentRoom.boss then
-    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or elementalTwins
+    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
       or View.sogface or View.big_broach or View.malice)
   end
   if pickupNotification then
@@ -5476,8 +5441,8 @@ function updateBossDeathSequence(dt, boss)
         geometric = nil
       elseif stuffing == boss then
         stuffing = nil
-      elseif elementalTwins == boss then
-        elementalTwins = nil
+      elseif peeler == boss then
+        peeler = nil
       elseif View.sogface == boss then
         View.sogface = nil
       elseif View.big_broach == boss then
@@ -5503,14 +5468,13 @@ function areAllRoomEnemiesDefeated()
     end
   end
   for _, definition in ipairs(currentRoom and currentRoom.enemies or {}) do
-    if definition.type == 'gob' or definition.type == 'scar'
-        or definition.type == 'gunk' then
+    if definition.type == 'mini_banana' then
       return false
     end
   end
 
   -- A boss variable stays set while it is alive and during its death sequence.
-  if clump or lilSnake or geometric or stuffing or elementalTwins
+  if clump or lilSnake or geometric or stuffing or peeler
       or View.sogface or View.big_broach or View.malice then
     return false
   end
@@ -5519,7 +5483,7 @@ end
 
 -- True while a boss is alive or still playing its death sequence.
 function bossBattleOngoing()
-  return (clump or lilSnake or geometric or stuffing or elementalTwins
+  return (clump or lilSnake or geometric or stuffing or peeler
     or View.sogface or View.big_broach or View.malice) ~= nil
 end
 
@@ -5535,7 +5499,7 @@ function spawnRoomEnemies(room)
   lilSnake = nil
   geometric = nil
   stuffing = nil
-  elementalTwins = nil
+  peeler = nil
   View.sogface = nil
   View.big_broach = nil
   View.malice = nil
@@ -5547,10 +5511,8 @@ function spawnRoomEnemies(room)
   local angelCount = 0
   for _, definition in ipairs(room.enemies) do
     local enemy
-    if definition.type == 'scar' or definition.type == 'gob' then
-      enemy = Scar.new(definition)
-    elseif definition.type == 'gunk' then
-      enemy = Scar.newGunk(definition)
+    if definition.type == 'mini_banana' then
+      enemy = MiniBanana.new(definition)
     elseif definition.type == 'spider' then
       enemy = Spider.new(definition)
     elseif definition.type == 'aggressivefly' then
@@ -5582,9 +5544,9 @@ function spawnRoomEnemies(room)
       attachGeometricFeedback(geometric)
     elseif definition.type == 'stuffing' then
       stuffing = TheStuffing.new(world)
-    elseif definition.type == 'elemental_twins' then
-      elementalTwins = ElementalTwins.new(world)
-      elementalTwins.onScreenShake = function(strength)
+    elseif definition.type == 'peeler' then
+      peeler = Peeler.new(world)
+      peeler.onScreenShake = function(strength)
         triggerScreenShake(strength)
       end
     elseif definition.type == 'sogface' then
@@ -5612,7 +5574,7 @@ function spawnRoomEnemies(room)
     elseif definition.type == 'linked' then
       enemy = Linked.new(definition)
     else
-      enemy = Enemy.new(definition)
+      print('Unknown enemy type in room definition: ' .. tostring(definition.type))
     end
     if enemy then
       enemy.roomDefinition = definition
@@ -6697,7 +6659,7 @@ function resumeGameAudio()
 
     local bossEncounterActive = currentRoom and currentRoom.boss and not currentRoom.cleared
     local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss
-      and (clump or lilSnake or geometric or stuffing or elementalTwins
+      and (clump or lilSnake or geometric or stuffing or peeler
         or View.sogface or View.big_broach or View.malice))
     if bossBattleActive or gameState == 'boss_intro' then
       if skyMusic then
@@ -6728,7 +6690,7 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
     return
   end
 
-  local activeBoss = clump or lilSnake or geometric or stuffing or elementalTwins
+  local activeBoss = clump or lilSnake or geometric or stuffing or peeler
     or View.sogface or View.big_broach or View.malice
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
@@ -7035,7 +6997,7 @@ function drawSpecialRoomContents()
     end
   end
 
-  local activeBoss = clump or lilSnake or geometric or stuffing or elementalTwins
+  local activeBoss = clump or lilSnake or geometric or stuffing or peeler
     or View.sogface or View.big_broach or View.malice
   if activeBoss and activeBoss.deathSequence then
     local progress = 1 - activeBoss.deathSequence.timer / activeBoss.deathSequence.duration

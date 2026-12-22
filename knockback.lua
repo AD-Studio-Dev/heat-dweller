@@ -25,7 +25,7 @@ local STACK_FRACTION = 0.4  -- a hit landing while already knocked back adds onl
 local STOP_SPEED = 5
 
 Knockback.KINDS = {
-  scar = true, gob = true, gunk = true, spider = true, fly = true, centipede = true,
+  mini_banana = true, spider = true, fly = true, centipede = true,
 }
 
 local function enemySize(enemy)
