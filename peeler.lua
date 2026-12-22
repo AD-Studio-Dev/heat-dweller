@@ -24,12 +24,12 @@ Peeler.CONTACT_DAMAGE = 10        -- half a heart
 Peeler.SHOT_RADIUS = 10
 Peeler.SHOT_SPEED = 300
 
-Peeler.TRACK_TIME = 1.4
-Peeler.LOCK_TIME = 0.35
-Peeler.SLAM_FALL_TIME = 0.12
+Peeler.TRACK_TIME = 0.95        -- shadow chase (fair telegraph, with the lock below)
+Peeler.LOCK_TIME = 0.4         -- locked shadow warning
+Peeler.SLAM_FALL_TIME = 0.09   -- super fast drop
 Peeler.SQUISH_TIME = 0.85
 Peeler.CURL_TIME = 1.0
-Peeler.LEAP_TIME = 0.45
+Peeler.LEAP_TIME = 0.18        -- shoots up into the sky
 Peeler.SPLIT_TIME = 0.5
 
 local CORE_KINDS = { 'smiling', 'droopy', 'angry' }

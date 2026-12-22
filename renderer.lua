@@ -419,6 +419,17 @@ function Renderer.new(atlas)
     [2] = loadOptionalImage('resources/gfx/effects/blood_pool_2.png'),
     [3] = loadOptionalImage(bloodPool3Path),
   }
+  -- blood_burst.png: horizontal strip of 32x32 frames (5), played when an enemy dies.
+  renderer.bloodBurstImage = loadOptionalImage('resources/gfx/effects/blood_burst.png')
+  renderer.bloodBurstQuads = {}
+  if renderer.bloodBurstImage then
+    renderer.bloodBurstImage:setFilter('nearest', 'nearest')
+    local burstWidth, burstHeight = renderer.bloodBurstImage:getDimensions()
+    for frame = 1, math.floor(burstWidth / 32) do
+      renderer.bloodBurstQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * 32, 0, 32, 32, burstWidth, burstHeight)
+    end
+  end
   renderer.scytheImage = loadOptionalImage('resources/gfx/items/collectibles/collectibles_020_scythe.png')
   renderer.knifeImage = loadOptionalImage('resources/gfx/items/collectibles/collectibles_018_kitchenknife.png')
   renderer.stellaHairImage = loadOptionalImage(STELLA_HAIR_PATH)
@@ -1215,6 +1226,21 @@ function Renderer:drawBloodPools(pools, camera)
     end
   end
   love.graphics.setColor(1, 1, 1, 1)
+end
+
+function Renderer:drawBloodBurst(burst, camera)
+  local frameCount = #(self.bloodBurstQuads or {})
+  if frameCount == 0 then
+    return
+  end
+  camera = camera or { x = 0, y = 0 }
+  local frame = math.min(frameCount,
+    math.floor(burst.elapsed / burst.duration * frameCount) + 1)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  love.graphics.setColor(1, 1, 1, 1)
+  draw(self.bloodBurstImage, self.bloodBurstQuads[frame],
+    math.floor(burst.x - camera.x), math.floor(burst.y - camera.y), 0,
+    burst.flipX and -2 or 2, 2, 16, 16)
 end
 
 function Renderer:drawEnemy(enemy, camera)

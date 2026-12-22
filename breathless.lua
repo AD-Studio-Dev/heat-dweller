@@ -181,9 +181,17 @@ function Breathless.load()
   getTearSprite()
 end
 
-local function playDeath(self)
+-- `health` is the value the hit left it at: a hit that takes it to -15 or lower is an
+-- overkill, which leaves nothing behind. Otherwise 50% to leave an Aimless (main.lua
+-- spawns it from View.onEnemyKilled when `splitIntoAimless` is set).
+local OVERKILL_HEALTH = -15
+local AIMLESS_CHANCE = 0.5
+
+local function playDeath(self, health)
   if not self.deathPlayed then
     self.deathPlayed = true
+    self.splitIntoAimless = (health or 0) > OVERKILL_HEALTH
+      and love.math.random() < AIMLESS_CHANCE
     playSound(love.math.random() < 0.5 and 'death' or 'death2')
   end
 end
@@ -205,7 +213,7 @@ local instanceMeta = {
     end
     rawset(self, '_health', value)
     if value <= 0 then
-      playDeath(self)
+      playDeath(self, value)
     end
   end,
 }
@@ -322,7 +330,7 @@ function Breathless:update(dt, player, world)
     return nil
   end
   if self.health <= 0 then
-    playDeath(self)
+    playDeath(self, self.health)
     return nil
   end
 

@@ -373,6 +373,41 @@ function View.reflectHit(amount, damageClass)
   end
 end
 
+-- Blood burst (blood_burst.png, 5 frames) played where an enemy dies. The persistent floor
+-- pool appears when the burst reaches its last frame (the splat). Bursts live on View so
+-- main.lua gains no new top-level locals; they are cleared on room transitions.
+View.bloodBursts = {}
+View.BLOOD_BURST_DURATION = 0.25
+
+function View.addBloodBurst(x, y)
+  if type(x) ~= 'number' or type(y) ~= 'number' then
+    return
+  end
+  View.bloodBursts[#View.bloodBursts + 1] = {
+    x = x, y = y, elapsed = 0, duration = View.BLOOD_BURST_DURATION,
+    flipX = math.random() < 0.5, poolSpawned = false,
+  }
+end
+
+function View.updateBloodBursts(dt)
+  for index = #View.bloodBursts, 1, -1 do
+    local burst = View.bloodBursts[index]
+    burst.elapsed = burst.elapsed + dt
+    if burst.elapsed >= burst.duration * 0.8 and not burst.poolSpawned then
+      burst.poolSpawned = true -- frame 5: the droplets hit the floor
+      -- The droplets land at the bottom of frame 5, so the puddle sits 20 px below the
+      -- enemy's centre (kept inside the playable floor).
+      local wall = world.wall or 64
+      local poolX = math.max(wall, math.min(world.width - wall, burst.x))
+      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 32))
+      View.addBloodPool(poolX, poolY, 2, 0.5)
+    end
+    if burst.elapsed >= burst.duration then
+      table.remove(View.bloodBursts, index)
+    end
+  end
+end
+
 function View.addBloodPool(x, y, scale, alpha)
   if not currentRoom or type(x) ~= 'number' or type(y) ~= 'number' then
     return false
@@ -400,7 +435,7 @@ end
 function View.onEnemyKilled(enemy)
   if enemy and enemy.kind ~= 'stationaryangel'
       and type(enemy.x) == 'number' and type(enemy.y) == 'number' then
-    View.addBloodPool(enemy.x, enemy.y + 8, 2, 0.5)
+    View.addBloodBurst(enemy.x, enemy.y)
   end
   if enemy and currentRoom and enemy.roomDefinition then
     for index, definition in ipairs(currentRoom.enemies or {}) do
@@ -410,9 +445,52 @@ function View.onEnemyKilled(enemy)
       end
     end
   end
+  -- A Breathless that died with `splitIntoAimless` set (50%, not overkilled; see
+  -- breathless.lua) leaves an Aimless behind. A Linked has the same 50% chance (unless
+  -- overkilled past -15 HP) to leave 1-2, one per half. They join the room's enemies, so
+  -- they count toward room clear and are saved with the room definitions.
+  local children
+  local spawnPoints
+  if enemy and type(enemy.x) == 'number' and type(enemy.y) == 'number' then
+    if enemy.kind == 'breathless' and enemy.splitIntoAimless then
+      spawnPoints = { { enemy.x, enemy.y } }
+    elseif enemy.kind == 'linked' and (enemy.health or 0) > -15 and math.random() < 0.5 then
+      local first, second = enemy.bodyA, enemy.bodyB
+      spawnPoints = {
+        { first and first.x or enemy.x - 36, first and first.y or enemy.y },
+        { second and second.x or enemy.x + 36, second and second.y or enemy.y },
+      }
+      if math.random() < 0.5 then
+        spawnPoints[2] = nil -- 1 or 2 Aimless
+      end
+    end
+  end
+  for _, point in ipairs(spawnPoints or {}) do
+    local definition = { type = 'aimless', x = point[1], y = point[2] }
+    local child = Aimless.new(definition)
+    child.roomDefinition = definition
+    if currentRoom then
+      currentRoom.enemies = currentRoom.enemies or {}
+      currentRoom.enemies[#currentRoom.enemies + 1] = definition
+    end
+    children = children or {}
+    children[#children + 1] = child
+    for _ = 1, 12 do -- burst of blood particles
+      bossDeathParticles[#bossDeathParticles + 1] = {
+        x = point[1] + math.random(-10, 10),
+        y = point[2] + math.random(-10, 10),
+        vx = math.random(-145, 145),
+        vy = math.random(-180, 30),
+        radius = math.random(2, 5),
+        life = 0.45 + math.random() * 0.35,
+        maxLife = 0.8,
+        color = { 0.62, 0.05, 0.07 },
+      }
+    end
+  end
   if not View.owns(View.ITEM.UTENSILS) or not currentRoom or not player or not enemy
       or type(enemy.x) ~= 'number' or type(enemy.y) ~= 'number' then
-    return
+    return children
   end
   local chance = player.stats.health >= player.stats.maxHealth and 0.5 or 0.2
   if math.random() < chance then
@@ -421,6 +499,7 @@ function View.onEnemyKilled(enemy)
       math.max(margin, math.min(world.width - margin, enemy.x)),
       math.max(margin, math.min(world.height - margin, enemy.y)))
   end
+  return children
 end
 
 -- Shop price after the Credit Card's 50% cut (never below $1).
@@ -2379,7 +2458,9 @@ saveRun = function()
     'contactCooldown', 'hopTimer', 'hopDuration', 'hopVX', 'hopVY',
     'knockbackVX', 'knockbackVY',
     -- Mini Banana (Kitchen)
-    'variant', 'rollAngle', 'facingLeft',
+    'variant', 'rollAngle', 'facingLeft', 'horizontal',
+    -- Linked: its two Aimless halves
+    'bodyA', 'bodyB',
   }
   local savedEnemies = {}
   for index, enemy in ipairs(enemies) do
@@ -3625,6 +3706,7 @@ function love.update(dt)
     updateBossDeathParticles(dt)
   end
   View.updateBonusPickups(dt)
+  View.updateBloodBursts(dt)
 
   openRoomDoorsIfClear()
 
@@ -4938,6 +5020,9 @@ function drawWorld()
 
   if currentRoom then
     renderer:drawBloodPools(currentRoom.bloodPools, { x = 0, y = 0 })
+    for _, burst in ipairs(View.bloodBursts) do
+      renderer:drawBloodBurst(burst, { x = 0, y = 0 })
+    end
   end
 
   if currentRoom then
@@ -5584,6 +5669,7 @@ function spawnRoomEnemies(room)
 end
 
 function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
+  View.bloodBursts = {}
   sweatProjectiles = {}
   sweatSplashes = {}
   View.remote:clearSwings()
