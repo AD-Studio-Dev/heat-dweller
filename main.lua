@@ -226,6 +226,7 @@ View.cult = View.Cultist.new()
 View.Attic = require('attic_enemies') -- Malice, her shadow minions and Dread
 View.SecretRooms = require('secret_rooms') -- burnable wall paintings and Secret Rooms
 View.secrets = View.SecretRooms.new()
+View.Bros = require('bros').new() -- Cash Bro / Flame Bro beggars (state is room.bros)
 View.shopBuys = 0 -- items bought in the current floor's Shop while holding the Credit Card
 View.roomsClearedForCream = 0 -- Face Cream: heals half a heart every 4 rooms cleared
 
@@ -399,7 +400,7 @@ function View.updateBloodBursts(dt)
       -- enemy's centre (kept inside the playable floor).
       local wall = world.wall or 64
       local poolX = math.max(wall, math.min(world.width - wall, burst.x))
-      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 20))
+      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 32))
       View.addBloodPool(poolX, poolY, 2, 0.5)
     end
     if burst.elapsed >= burst.duration then
@@ -959,7 +960,7 @@ local function unlockBossRoom()
     roomRewardSpawned = true
   end
 
-  if currentRoom.boss and not View.onFinalFloor() then
+  if currentRoom.boss and not currentRoom.debugBoss and not View.onFinalFloor() then
     View.creditFloorWin()
   end
 end
@@ -1204,7 +1205,7 @@ end
 View.FIT_ROOM_TO_HEIGHT = false
 View.ROOM_VIEW_STATES = {
   playing = true, paused = true, boss_intro = true, item_selector = true,
-  cultist_choice = true, floor_transition = true, room_transition = true,
+  debug_spawner = true, cultist_choice = true, floor_transition = true, room_transition = true,
 }
 
 function View.viewRect()
@@ -2779,7 +2780,8 @@ continueRun = function()
     door.locked = doorsLocked
   end
   gameState = 'playing'
-  if currentRoom.boss and not bossDefeated then
+  if (currentRoom.boss and not bossDefeated)
+      or (currentRoom.debugBoss and not currentRoom.cleared) then
     stopBasementMusic(false)
     stopKitchenMusic(false)
     stopSkyMusic(false)
@@ -2854,6 +2856,9 @@ local function updateSweatCombat(dt, targets)
   View.fx:finishHoming(dt)
   View.fx:resolveSticky(sweatProjectiles, targets)
   View.secrets:resolveShots(currentRoom, world)
+  if currentRoom and currentRoom.bros and #currentRoom.bros > 0 then
+    View.Bros:hitByShots(currentRoom, sweatProjectiles, player:getDamage(), View.broContext())
+  end
 end
 
 -- Clump and Viper only move; unlike the other enemies they never touched
@@ -3405,7 +3410,7 @@ function love.update(dt)
     mainMenu:updatePause(dt)
     return
   end
-  if gameState == 'item_selector' then
+  if gameState == 'item_selector' or gameState == 'debug_spawner' then
     return
   end
   updateBasementMusicFade(dt)
@@ -3484,7 +3489,7 @@ function love.update(dt)
   -- walked straight through the box blocks.) Sweat shots and fire foam are unchanged:
   -- they still get layout.walls only.
   world.solidObstacles = currentRoom and Rooms.solidRects(currentRoom.layout) or {}
-  if currentRoom and currentRoom.shop then
+  if currentRoom and currentRoom.shop and not currentRoom.shopkeeperGone then
     local keeper = View.shopkeeperRect(currentRoom)
     View.pushOutOfSolids(player, { keeper }) -- e.g. an older save made on this spot
     world.solidObstacles[#world.solidObstacles + 1] = keeper
@@ -3502,6 +3507,7 @@ function love.update(dt)
   if isPickingUpItem and not View.PICKUP_ENEMIES_ACTIVE then
     return -- enemies, shots and timers wait; only Matthew moved
   end
+  View.Bros:update(dt, currentRoom, View.broContext())
   if isPickingUpItem then
     -- no attacks while the item is held up
   elseif View.hasRemote() then
@@ -3680,7 +3686,7 @@ function love.update(dt)
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
     or View.sogface or View.big_boned or View.malice
-  if currentRoom and currentRoom.boss then
+  if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
     renderer:updateBossHealth(activeBoss, dt)
   else
     renderer:updateBossHealth(nil, dt)
@@ -3833,6 +3839,39 @@ local function damageRoom(amount, centerX, centerY, radius, fractionOfHealth)
       damageTarget(target, damage)
     end
   end
+end
+
+-- What bros.lua needs from the game.
+function View.broContext()
+  return {
+    player = player,
+    canDonate = not isPickingUpItem and player.stats.health > 0,
+    addPickup = View.addFloorPickup,
+    findSpot = function(x, y)
+      local wall = (world.wall or 0) + 24
+      x = math.max(wall, math.min(world.width - wall, x))
+      y = math.max(wall, math.min(world.height - wall, y))
+      return View.Pickups.findOpenSpot(x, y, Rooms.solidRects(currentRoom.layout))
+    end,
+    spawnItem = function(pool, x, y)
+      if items:spawn(items:getPoolItem(pool).id, x, y) then
+        items.active[#items.active].needsExit = true -- step away, then walk into it
+      end
+    end,
+    puff = function(x, y) View.fx:steamPuff(x, y) end,
+    blood = View.addBloodBurst,
+    pushOut = function(entity) View.pushOutOfSolids(entity, world.solidObstacles) end,
+    onPaid = function(stat)
+      if stat ~= 'dollars' or not View.playDollarSound() then
+        View.playPickupSound()
+      end
+      items.statNotifications[#items.statNotifications + 1] = {
+        x = player.x, y = player.y - 32, statKey = stat,
+        text = stat == 'dollars' and '-$1' or '-1 FLAME',
+        positive = false, timer = 1.35, delay = 0,
+      }
+    end,
+  }
 end
 
 -- Every list of enemy shots in the room. Acid and Stuffing shots are managed here; other
@@ -4122,6 +4161,7 @@ function updateActiveEffects(dt)
     onExplode = function(x, y)
       triggerScreenShake(10)
       View.secrets:burnAt(currentRoom, x, y, View.flames.BLAST_RADIUS * 0.8, world)
+      View.Bros:explode(currentRoom, x, y, View.flames.BLAST_RADIUS * 0.8, View.broContext())
     end,
   })
   View.secrets:update(dt, rooms, currentRoom, doorsLocked, world, function(secretId)
@@ -4204,7 +4244,7 @@ end
 
 function love.quit()
   if currentRoom and (gameState == 'playing' or gameState == 'paused' or gameState == 'boss_intro'
-      or gameState == 'room_transition') then
+      or gameState == 'room_transition' or gameState == 'debug_spawner') then
     local saved, saveError = saveRun()
     if not saved then
       print('Save failed: ' .. tostring(saveError))
@@ -4295,7 +4335,7 @@ local function captureGameplayPauseFrame()
   renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
-  if currentRoom and currentRoom.boss then
+  if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
     renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
       or View.sogface or View.big_boned or View.malice)
   end
@@ -4541,7 +4581,7 @@ View.drawFrame = function()
   renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
-  if currentRoom and currentRoom.boss then
+  if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
     renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
       or View.sogface or View.big_boned or View.malice)
   end
@@ -4558,6 +4598,8 @@ View.drawFrame = function()
     mainMenu:drawPause(input, items)
   elseif gameState == 'item_selector' then
     mainMenu:drawItemSelector(items)
+  elseif gameState == 'debug_spawner' then
+    renderer:drawDebugSpawner(View.debugSpawner)
   end
   love.graphics.setColor(1, 1, 1, 1)
 end
@@ -4619,6 +4661,143 @@ local function logFullscreenColorState(label)
   ))
 end
 
+-- Debug spawner (F6, DEBUG_KEYS only): puts the chosen thing in the current room.
+View.debugSpawner = require('debug_spawner').new(debugBosses)
+
+function View.closeDebugSpawner()
+  resumePausedAudio()
+  gameState = 'playing'
+end
+
+function View.openDebugSpawner()
+  View.debugSpawner:open(items.definitions)
+  pauseGameAudio()
+  gameState = 'debug_spawner'
+end
+
+function View.debugBros(kinds)
+  local ctx = View.broContext()
+  local solids = Rooms.solidRects(currentRoom.layout)
+  if currentRoom.shop and not currentRoom.shopkeeperGone then
+    solids[#solids + 1] = View.shopkeeperRect(currentRoom)
+  end
+  local function clear(x, y)
+    -- Far enough from Matthew that he isn't charged the moment the menu closes.
+    if (x - player.x) ^ 2 + (y - player.y) ^ 2 < 90 ^ 2 then return false end
+    for _, bro in ipairs(currentRoom.bros or {}) do
+      if (x - bro.homeX) ^ 2 + (y - bro.homeY) ^ 2 < 100 ^ 2 then return false end
+    end
+    local margin = world.wall + 60
+    return x >= margin and x <= world.width - margin
+      and y >= margin and y <= world.height - margin
+  end
+  for _, kind in ipairs(kinds) do
+    local spotX, spotY
+    for radius = 130, 520, 65 do
+      for step = 0, 11 do
+        local angle = step / 12 * math.pi * 2
+        local x, y = View.Pickups.findOpenSpot(
+          player.x + math.cos(angle) * radius, player.y + math.sin(angle) * radius, solids)
+        if clear(x, y) then
+          spotX, spotY = x, y
+          break
+        end
+      end
+      if spotX then break end
+    end
+    if not spotX then
+      spotX, spotY = ctx.findSpot(world.width / 2, world.height / 2)
+    end
+    View.Bros.add(currentRoom, kind, math.floor(spotX + 0.5), math.floor(spotY + 0.5))
+  end
+end
+
+function View.debugDrop(kind, count)
+  local ctx = View.broContext()
+  local solids = Rooms.solidRects(currentRoom.layout)
+  -- A row under Matthew (above him near the bottom wall), so nothing is grabbed at once.
+  local rowY = player.y + 90
+  if rowY > world.height - world.wall - 40 then rowY = player.y - 90 end
+  for index = 1, count do
+    local offsetX = ((index - 1) % 5 - 2) * 48
+    local offsetY = math.floor((index - 1) / 5) * 40
+    local x, y = ctx.findSpot(player.x + offsetX, rowY + offsetY)
+    x, y = View.Pickups.findOpenSpot(x, y, solids)
+    View.addFloorPickup(kind, x, y)
+    solids[#solids + 1] = { x = x - 8, y = y - 8, width = 16, height = 16 }
+  end
+end
+
+function View.debugItem(id)
+  local x, y = View.broContext().findSpot(player.x, player.y - 100)
+  if items:spawn(id, x, y) then
+    items.active[#items.active].needsExit = true -- walk into it to collect
+  end
+end
+
+-- Replaces whatever is fighting in this room with one boss, skipping the intro splash.
+-- room.debugBoss keeps the fight out of floor wins, stats and unlocks.
+function View.debugBoss(boss)
+  currentRoom.debugBoss = true
+  currentRoom.cleared = false
+  currentRoom.bossType = boss.type
+  currentRoom.enemies = { { type = boss.type } }
+  doorsLocked = true
+  for _, door in pairs(currentRoom.doors or {}) do
+    door.locked = true
+  end
+  bossDefeated = false
+  roomRewardSpawned = true -- no free boss item from a debug fight
+  ladder = nil
+  View.victoryExit = nil
+  bossDeathParticles = {}
+  acidProjectiles = {}
+  sweatProjectiles = {}
+  sweatSplashes = {}
+  activeFireZones = {}
+  spawnRoomEnemies(currentRoom)
+  -- Start Matthew near the bottom wall so he isn't standing inside the boss.
+  player.x, player.y = world.width / 2, world.height - View.ENTRY_OFFSET
+  player.velocityX, player.velocityY = 0, 0
+  world.solidObstacles = Rooms.solidRects(currentRoom.layout)
+  world.floorHoles = currentRoom.layout.floorHoles or {}
+  View.pushOutOfSolids(player, world.solidObstacles)
+  if clump then
+    clump:placeFromEntry(player.x, player.y, world)
+  end
+  renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or peeler
+    or View.sogface or View.big_boned or View.malice, 0)
+  hardStopMusicSources()
+  restoreBossMusicVolumes()
+  bossFightMusic:play()
+end
+
+function View.debugSpawn(entry)
+  if not (DEBUG_KEYS and currentRoom) then return end
+  View.closeDebugSpawner()
+  if entry.action == 'bro' then
+    View.debugBros(entry.kinds)
+  elseif entry.action == 'drop' then
+    View.debugDrop(entry.kind, entry.count)
+  elseif entry.action == 'grant' then
+    for _ = 1, entry.count do
+      View.Pickups.give(player.stats, entry.kind)
+    end
+  elseif entry.action == 'item' then
+    View.debugItem(entry.id)
+  elseif entry.action == 'boss' then
+    View.debugBoss(entry.boss)
+  end
+end
+
+function View.debugSpawnerAction(action, entry)
+  if action == 'close' then
+    View.closeDebugSpawner()
+  elseif action == 'spawn' then
+    View.debugSpawn(entry)
+  end
+end
+
 function love.resize(width, height)
   updateCameraSize()
   if gameState == 'playing' then
@@ -4632,6 +4811,12 @@ function love.resize(width, height)
 end
 
 function love.keypressed(key)
+  -- Before the fullscreen key: "f" is a letter in the spawner's item search.
+  if gameState == 'debug_spawner' and key ~= 'f11' then
+    View.debugSpawnerAction(View.debugSpawner:keypressed(key))
+    return
+  end
+
   if key == 'f' or key == 'f11' then
     logFullscreenColorState('before fullscreen toggle')
     View.toggleFullscreen()
@@ -4708,6 +4893,11 @@ function love.keypressed(key)
     mainMenu:openPause()
     pauseGameAudio()
     gameState = 'paused'
+    return
+  end
+
+  if DEBUG_KEYS and gameState == 'playing' and key == 'f6' then
+    View.openDebugSpawner()
     return
   end
 
@@ -5201,6 +5391,8 @@ function drawWorld()
         local toShop = doorKind == 'shop' or currentRoom.shop or (destination and destination.shop)
         local toItem = doorKind == 'item' or currentRoom.itemRoom
           or (destination and destination.itemRoom)
+        local toBros = doorKind == 'bro_town' or currentRoom.broTown
+          or (destination and destination.broTown)
         local toBoss = currentRoom.roomType == 'boss' or currentRoom.boss
           or (destination and destination.roomType == 'boss')
         if toDeal then
@@ -5209,6 +5401,8 @@ function drawWorld()
           color, kind = locked and { 0.4, 0.13, 0.17, 1 } or { 0.66, 0.27, 0.31, 1 }, 'shop'
         elseif toItem then
           color, kind = locked and { 0.68, 0.45, 0.08, 1 } or { 1, 0.8, 0.2, 1 }, 'item'
+        elseif toBros then
+          color, kind = { 0.55, 0.36, 0.18, 1 }, 'bro_town'
         elseif toBoss then
           color, kind = locked and { 0.45, 0.12, 0.08, 1 } or { 0.2, 0.75, 0.35, 1 }, 'boss'
         else
@@ -5246,7 +5440,7 @@ function drawWorld()
     love.graphics.setColor(0.95, 0.72, 0.2, 1)
     love.graphics.printf(View.doorHint.text, 0, world.height - 111, world.width, 'center')
   end
-  if isShop or isCultistDeal then
+  if (isShop and not currentRoom.shopkeeperGone) or isCultistDeal then
     love.graphics.setColor(isShop and 0.95 or 0.76, isShop and 0.72 or 0.22, isShop and 0.2 or 0.8, 1)
     love.graphics.rectangle('fill', world.width / 2 - 110, 76, 220, 44)
     love.graphics.setColor(0.06, 0.04, 0.03, 1)
@@ -5407,7 +5601,8 @@ function startBossDeathSequence(boss)
       )
     end
   end
-  if View.runStats then
+  local debugFight = currentRoom and currentRoom.debugBoss
+  if View.runStats and not debugFight then
     View.runStats.bosses = View.runStats.bosses + 1
   end
 
@@ -5434,12 +5629,14 @@ function startBossDeathSequence(boss)
   end
   bossDefeated = true
   isAudioLocked = false
-  if boss.kind == 'malice' then
+  if boss.kind == 'malice' and not debugFight then
     View.unlockOvenMitts() -- saved now, even before the stairs or Victory Chest
   end
-  profile.bossesDefeated = profile.bossesDefeated + 1
-  saveProfile()
-  refreshMenuExtras()
+  if not debugFight then
+    profile.bossesDefeated = profile.bossesDefeated + 1
+    saveProfile()
+    refreshMenuExtras()
+  end
 
   -- Doors, ladder, reward and the deal room open later, from openRoomDoorsIfClear(),
   -- once the death sequence is over AND every other enemy in the room is dead.
@@ -5467,6 +5664,12 @@ function openRoomDoorsIfClear()
       door.locked = false
     end
     View.rollRoomReward()
+  end
+  if currentRoom.debugBoss then
+    currentRoom.debugBoss = nil
+    if not currentRoom.boss then
+      View.restartFloorMusic() -- a real boss room keeps its victory music
+    end
   end
   return true
 end
@@ -5667,6 +5870,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   View.flames:clear()
   View.fx:clearRoom()
   View.secrets:clearEffects()
+  View.Bros:clearEffects()
   View.Sfx.setLoop('fly_buzz', false) -- restarts next frame if the new room has flies
   roomIndex = index
   currentRoom = rooms[roomIndex]
@@ -5959,6 +6163,11 @@ function love.mousepressed(x, y, button)
     return
   end
 
+  if gameState == 'debug_spawner' then
+    View.debugSpawnerAction(View.debugSpawner:click(x, y))
+    return
+  end
+
   if gameState == 'victory' then
     View.leaveVictory(View.victoryScreen:mousepressed(x, y))
     return
@@ -5993,12 +6202,18 @@ function love.mousepressed(x, y, button)
 end
 
 function love.wheelmoved(_, y)
+  if gameState == 'debug_spawner' then
+    View.debugSpawner:wheel(y)
+  end
   if gameState == 'item_selector' then
     mainMenu:moveItemSelector(-y * 3)
   end
 end
 
 function love.textinput(text)
+  if gameState == 'debug_spawner' then
+    View.debugSpawner:textinput(text)
+  end
   if gameState == 'item_selector' then
     mainMenu:itemSelectorTextinput(text, items)
   end
@@ -6644,6 +6859,7 @@ function View.updateMusicDuck(dt)
   end
 
   local quiet = gameState == 'paused' or gameState == 'item_selector'
+    or gameState == 'debug_spawner'
     or isPickingUpItem or waitingForPickupSound
   local target = quiet and duck.volume or 1
   local previous = duck.factor
@@ -7092,10 +7308,14 @@ function drawSpecialRoomContents()
     love.graphics.setColor(1, 1, 1, 1)
   end
 
+  View.Bros:draw(currentRoom, world.camera)
+
   if currentRoom and currentRoom.shop then
-    local keeperX, keeperY = View.shopkeeperSpot(currentRoom)
-    renderer:drawShopkeeper(keeperX - world.camera.x, keeperY - world.camera.y,
-      View.shopkeeperFrame(currentRoom))
+    if not currentRoom.shopkeeperGone then
+      local keeperX, keeperY = View.shopkeeperSpot(currentRoom)
+      renderer:drawShopkeeper(keeperX - world.camera.x, keeperY - world.camera.y,
+        View.shopkeeperFrame(currentRoom))
+    end
     for _, offer in ipairs(shopOffers or {}) do
       drawOffer(offer)
     end

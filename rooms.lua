@@ -1,4 +1,5 @@
 -- Procedural room graphs for the supported run floors.
+local Bros = require('bros')
 local Rooms = {}
 
 Rooms.floorTypes = {
@@ -797,6 +798,64 @@ local function addDread(random, rooms)
   end
 end
 
+-- Bros (beggars, see bros.lua). Bro Town is a small safe room holding both of them.
+Rooms.BRO_TOWN_CHANCE = 1
+Rooms.BRO_TOWN_FLOORS = { living_room = true, kitchen = true, bedroom = true }
+Rooms.SHOP_KEEPER_BRO_CHANCE = 0.05
+Rooms.SHOP_CORNER_BRO_CHANCE = 0.05
+
+local function randomBroKind(random)
+  return random() < 0.5 and 'cash' or 'flame'
+end
+
+local function addShopBros(random, shopRoom)
+  if random() < Rooms.SHOP_KEEPER_BRO_CHANCE then
+    shopRoom.shopkeeperGone = true
+    -- The Shopkeeper's spot (View.shopkeeperSpot in main.lua).
+    Bros.add(shopRoom, randomBroKind(random), Rooms.WIDTH / 2,
+      shopRoom.connections.up and 196 or 156)
+  end
+  if random() < Rooms.SHOP_CORNER_BRO_CHANCE then
+    local kind = randomBroKind(random)
+    local corners = {}
+    for _, spot in ipairs({ { 176, 152 }, { Rooms.WIDTH - 176, 152 },
+        { 176, Rooms.HEIGHT - 152 }, { Rooms.WIDTH - 176, Rooms.HEIGHT - 152 } }) do
+      -- Furniture stays in Shops, so only corners clear of it count.
+      if not touchesRect(spot[1], spot[2], 64, shopRoom.layout.obstacles) then
+        corners[#corners + 1] = spot
+      end
+    end
+    if #corners > 0 then
+      local spot = corners[random(1, #corners)]
+      Bros.add(shopRoom, kind, spot[1], spot[2])
+    end
+  end
+end
+
+-- Turns a spare dead end (not boss, shop or item) into Bro Town.
+local function addBroTown(random, rooms, room)
+  room.broTown = true
+  room.roomType = 'bro_town'
+  room.name = 'Bro Town'
+  room.cleared = true
+  room.enemies = {}
+  room.layout.walls = {}
+  room.layout.obstacles = {}
+  room.layout.floorHoles = {}
+  room.layout.decorations = {}
+  Bros.add(room, 'cash', Rooms.WIDTH / 2 - 130, 300)
+  Bros.add(room, 'flame', Rooms.WIDTH / 2 + 130, 300)
+  for direction, connectedId in pairs(room.connections) do
+    local neighbour = rooms[connectedId]
+    if not neighbour.secret then
+      room.doors[direction].kind = 'bro_town'
+      for back, backId in pairs(neighbour.connections) do
+        if backId == room.id then neighbour.doors[back].kind = 'bro_town' end
+      end
+    end
+  end
+end
+
 -- `excludedBosses` (optional set, e.g. { clump = true }) lists bosses already used earlier
 -- in this run; the boss pool skips them so a boss never repeats within one run.
 function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
@@ -960,6 +1019,12 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   addDecoyPaintings(random, rooms)
   if floorType == 'attic' then
     addDread(random, rooms)
+  end
+  -- Bro rolls come after everything else for the same reason.
+  addShopBros(random, shopRoom)
+  if Rooms.BRO_TOWN_FLOORS[floorType] and deadEnds[4]
+      and random() < Rooms.BRO_TOWN_CHANCE then
+    addBroTown(random, rooms, rooms[deadEnds[4]])
   end
 
   return rooms

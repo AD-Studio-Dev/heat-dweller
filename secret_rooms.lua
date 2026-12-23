@@ -6,8 +6,12 @@
 --   host.secretEntrance = { wall, roomId }
 --   secret.discovered, secret.secretLoot, secret.looted
 -- Only the falling ash is temporary.
+local Bros = require('bros')
+
 local SecretRooms = {}
 SecretRooms.__index = SecretRooms
+
+SecretRooms.BRO_CHANCE = 0.20 -- a Cash Bro or Flame Bro waits inside
 
 SecretRooms.BLANK_TIME = 0.6 -- the suspicious painting sheds ash this long before opening
 
@@ -201,8 +205,8 @@ function SecretRooms.ordinaryRooms(rooms)
 end
 
 -- Fills a Secret Room the first time it is entered. spawnItem(x, y) places a free
--- collectible; addPickup(kind, x, y) places a floor pickup.
-function SecretRooms.stock(room, world, spawnItem, addPickup)
+-- collectible; addPickup(kind, x, y) places a floor pickup. A Bro may move in too.
+function SecretRooms.stock(room, world, spawnItem, addPickup, random)
   local loot = room and room.secret and room.secretLoot
   if not loot or room.looted then
     return false
@@ -219,6 +223,12 @@ function SecretRooms.stock(room, world, spawnItem, addPickup)
     addPickup(kind,
       math.floor(centerX + math.cos(angle) * radius * 1.35 + 0.5),
       math.floor(centerY + math.sin(angle) * radius + 0.5))
+  end
+  random = random or math.random
+  if random() < SecretRooms.BRO_CHANCE then
+    local kind = random() < 0.5 and 'cash' or 'flame'
+    local side = random() < 0.5 and -1 or 1
+    Bros.add(room, kind, centerX + side * 340, centerY) -- outside the ring of loot
   end
   return true
 end

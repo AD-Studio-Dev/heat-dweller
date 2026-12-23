@@ -187,11 +187,12 @@ local DOOR_SHEET_PATHS = {
   cultist = 'resources/gfx/grid/doors_cultist_deal.png',
   item = 'resources/gfx/grid/doors_item_room.png',
   shop = 'resources/gfx/grid/doors_shop.png',
+  bro_town = 'resources/gfx/grid/doors_bro_town.png',
   roof = 'resources/gfx/grid/doors_008_the_roof.png',
   sky = 'resources/gfx/grid/doors_007_the_sky_door.png',
 }
 local DOOR_SHEET_LAYOUT = {
-  normal = 'standard', item = 'standard', shop = 'standard',
+  normal = 'standard', item = 'standard', shop = 'standard', bro_town = 'standard',
   boss = 'glow', cultist = 'glow',
   roof = 'legacy', sky = 'legacy',
 }
@@ -200,6 +201,7 @@ local DOOR_SHEET_FOR_FLOOR = { roof = 'roof', sky = 'sky' }
 -- Which sheet each kind of door uses (kind comes from main.lua's door list).
 local DOOR_SHEET_FOR_KIND = {
   normal = 'normal', boss = 'boss', deal = 'cultist', shop = 'shop', item = 'item',
+  bro_town = 'bro_town',
 }
 local DOOR_FRAME_SIZE, DOOR_SCALE, DOOR_FRAME_SECONDS = 32, 2, 0.1 -- legacy 32 px frames
 local DOOR_APPEAR_FRAME_SECONDS = 0.14 -- a legacy door that appears plays all five frames
@@ -1225,6 +1227,78 @@ function Renderer:drawBossDebugMenu(bosses, selection)
   love.graphics.setColor(0.68, 0.55, 0.39, 0.9)
   love.graphics.printf('UP / DOWN - CHOOSE     ENTER / SPACE - TELEPORT     ESC - CLOSE',
     panelX + 16, panelY + panelHeight - 42, panelWidth - 32, 'center')
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- The F6 debug spawner (menu state lives in debug_spawner.lua). Also records where the
+-- tabs and rows were drawn, for mouse clicks.
+function Renderer:drawDebugSpawner(menu)
+  local width, height = love.graphics.getDimensions()
+  love.graphics.setColor(0.01, 0.008, 0.01, 0.6)
+  love.graphics.rectangle('fill', 0, 0, width, height)
+
+  local panelWidth, panelHeight = 720, 560
+  local panelX = math.floor((width - panelWidth) / 2)
+  local panelY = math.floor((height - panelHeight) / 2)
+  love.graphics.setColor(0.035, 0.022, 0.018, 0.98)
+  love.graphics.rectangle('fill', panelX, panelY, panelWidth, panelHeight, 6, 6)
+  love.graphics.setColor(0.95, 0.31, 0.08, 0.95)
+  love.graphics.setLineWidth(3)
+  love.graphics.rectangle('line', panelX, panelY, panelWidth, panelHeight, 6, 6)
+  love.graphics.setLineWidth(1)
+
+  love.graphics.setFont(self.bigFont)
+  love.graphics.setColor(1, 0.68, 0.28, 1)
+  love.graphics.printf('DEBUG SPAWNER', panelX, panelY + 18, panelWidth, 'center')
+
+  local hit = { tabs = {}, rows = {} }
+  menu.hit = hit
+  love.graphics.setFont(self.smallFont)
+  local tabWidth = math.floor((panelWidth - 40) / #menu.CATEGORIES)
+  for index, name in ipairs(menu.CATEGORIES) do
+    local rect = { x = panelX + 20 + (index - 1) * tabWidth, y = panelY + 66,
+      width = tabWidth - 6, height = 32 }
+    hit.tabs[index] = rect
+    local active = index == menu.category
+    love.graphics.setColor(0.75, 0.2, 0.045, active and 0.55 or 0.15)
+    love.graphics.rectangle('fill', rect.x, rect.y, rect.width, rect.height, 4, 4)
+    love.graphics.setColor(1, active and 0.82 or 0.62, active and 0.45 or 0.45, 1)
+    love.graphics.printf(name, rect.x, rect.y + 8, rect.width, 'center')
+  end
+
+  if menu:isSearchable() then
+    love.graphics.setColor(0.72, 0.62, 0.5, 1)
+    love.graphics.printf('SEARCH: ' .. menu.search .. '_', panelX + 24, panelY + 110,
+      panelWidth - 48, 'left')
+  end
+
+  local entries = menu:entries()
+  if #entries == 0 then
+    love.graphics.setColor(0.72, 0.62, 0.5, 1)
+    love.graphics.printf('NOTHING MATCHES', panelX, panelY + 180, panelWidth, 'center')
+  end
+  for row = 1, menu.VISIBLE_ROWS do
+    local index = menu.scroll + row
+    local entry = entries[index]
+    if not entry then break end
+    local rect = { index = index, x = panelX + 20, y = panelY + 136 + (row - 1) * 36,
+      width = panelWidth - 40, height = 32 }
+    hit.rows[#hit.rows + 1] = rect
+    local selected = index == menu.selection
+    if selected then
+      love.graphics.setColor(0.75, 0.2, 0.045, 0.3)
+      love.graphics.rectangle('fill', rect.x, rect.y, rect.width, rect.height, 4, 4)
+    end
+    love.graphics.setColor(1, selected and 0.82 or 0.66, selected and 0.45 or 0.56, 1)
+    love.graphics.printf(entry.label, rect.x + 12, rect.y + 8, rect.width - 24, 'left')
+    if entry.detail then
+      love.graphics.printf(entry.detail, rect.x + 12, rect.y + 8, rect.width - 24, 'right')
+    end
+  end
+
+  love.graphics.setColor(0.68, 0.55, 0.39, 0.9)
+  love.graphics.printf('LEFT / RIGHT - CATEGORY    UP / DOWN - CHOOSE    ENTER - SPAWN    ESC - CLOSE',
+    panelX + 16, panelY + panelHeight - 34, panelWidth - 32, 'center')
   love.graphics.setColor(1, 1, 1, 1)
 end
 

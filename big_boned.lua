@@ -20,7 +20,7 @@ BigBoned.__index = BigBoned
 local atan2 = math.atan2 or function(y, x) return math.atan(y, x) end -- LuaJIT / 5.3+
 local PI2 = math.pi * 2
 
-BigBoned.MAX_HEALTH = 320
+BigBoned.MAX_HEALTH = 550
 BigBoned.BODY_RADIUS = 62
 BigBoned.BODY_FEET_DY = 72      -- feet are this far below the hitbox centre (phase 1)
 BigBoned.SKULL_RADIUS = 46
