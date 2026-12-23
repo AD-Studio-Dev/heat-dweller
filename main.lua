@@ -150,7 +150,7 @@ local debugBosses = {
   { name = 'The Stuffing', type = 'stuffing', floorIndex = 4 },
   { name = 'Sogface', type = 'sogface', floorIndex = 1 },
   { name = 'Big Boned', type = 'big_boned', floorIndex = 4 },
-  { name = 'Malice', type = 'malice', floorIndex = 5 },
+  { name = 'Dummy', type = 'dummy', floorIndex = 5 },
 }
 local characters = {
   {
@@ -223,7 +223,7 @@ View.Sfx = require('sfx') -- optional sound effects (missing files are skipped)
 View.Outdoors = require('outdoors') -- Roof / Sky: brick floor, wind, open-air walls
 View.Cultist = require('cultist') -- Cultist Deal chance and Cultist Oath
 View.cult = View.Cultist.new()
-View.Attic = require('attic_enemies') -- Malice, her shadow minions and Dread
+View.Attic = require('attic_enemies') -- the Attic boss, Dummy
 View.SecretRooms = require('secret_rooms') -- burnable wall paintings and Secret Rooms
 View.secrets = View.SecretRooms.new()
 View.Bros = require('bros').new() -- Cash Bro / Flame Bro beggars (state is room.bros)
@@ -400,7 +400,7 @@ function View.updateBloodBursts(dt)
       -- enemy's centre (kept inside the playable floor).
       local wall = world.wall or 64
       local poolX = math.max(wall, math.min(world.width - wall, burst.x))
-      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 32))
+      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 20))
       View.addBloodPool(poolX, poolY, 2, 0.5)
     end
     if burst.elapsed >= burst.duration then
@@ -1584,7 +1584,7 @@ local function resetPlayerRunState()
   peeler = nil
   View.sogface = nil
   View.big_boned = nil
-  View.malice = nil
+  View.dummy = nil
   View.runBosses = nil
   acidProjectiles = {}
   activeFireZones = {}
@@ -1728,7 +1728,7 @@ local function recordWin(finished)
   }, View.runUnlocks)
   View.Progression.applyCharacters(profile, View.achievements, characters)
   if world.floorIndex == View.Progression.ATTIC then
-    View.unlockOvenMitts() -- normally already done when Malice died
+    View.unlockOvenMitts() -- normally already done when Dummy died
   end
   View.refreshItemLocks()
   return awarded, saveProfile()
@@ -2283,7 +2283,7 @@ function love.load()
   peeler = nil
   View.sogface = nil
   View.big_boned = nil
-  View.malice = nil
+  View.dummy = nil
   acidProjectiles = {}
   screenShakeTime = 0
   screenShakeStrength = 0
@@ -2531,11 +2531,12 @@ saveRun = function()
       'holeX', 'holeY', 'holeAlpha', 'sinkFrac', 'rollAngle', 'nextSpitTimer',
       'rumbleTimer', 'popHeight', 'radius', 'width', 'height', 'projectiles',
     }),
-    malice = saveEntity(View.malice, {
-      'x', 'y', 'health', 'maxHealth', 'alive', 'state', 'stateTimer', 'attack',
-      'animationTime', 'age', 'started', 'targetX', 'targetY',
+    dummy = saveEntity(View.dummy, {
+      'x', 'y', 'health', 'maxHealth', 'alive', 'state', 'stateTimer', 'animationTime',
+      'age', 'started', 'targetX', 'targetY', 'facingLeft', 'axis', 'direction',
+      'lineCross', 'curve', 'startAlong', 'travelled', 'pass', 'shotTimer',
+      'driftX', 'driftY', 'projectiles',
     }),
-    shadowMinions = View.Attic.packMinions(enemies),
     lilSnakeTrail = lilSnake and copySaveData(lilSnake.trail) or nil,
     acidProjectiles = {},
     shopOffers = {},
@@ -2617,6 +2618,7 @@ continueRun = function()
   currentFloorBannerTimer = 3
   world.roomType = snapshot.world.roomType or world.floorType
   setFloorMusicVolume()
+  View.Attic.migrateSave(snapshot) -- older Attic saves: Malice -> Dummy, no Dread
   rooms = snapshot.rooms
   roomIndex = snapshot.roomIndex
   exploredRooms = restoreRoomFlags(snapshot.exploredRooms)
@@ -2704,7 +2706,7 @@ continueRun = function()
   restoreEntity(peeler, snapshot.peeler)
   restoreEntity(View.sogface, snapshot.sogface)
   restoreEntity(View.big_boned, snapshot.big_boned)
-  restoreEntity(View.malice, snapshot.malice)
+  restoreEntity(View.dummy, snapshot.dummy)
   if geometric then
     geometric:restoreRuntimeState()
     geometric.onScreenShake = function(strength)
@@ -2734,7 +2736,6 @@ continueRun = function()
       end
     end
   end
-  View.Attic.restoreMinions(snapshot.shadowMinions, enemies)
   acidProjectiles = {}
   activeFireZones = snapshot.activeFireZones or {}
   snowmanArmedTimer = snapshot.snowmanArmedTimer or 0
@@ -2833,7 +2834,7 @@ continueRun = function()
     startBasementMusic()
   end
   renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_boned or View.malice, 0)
+    or View.sogface or View.big_boned or View.dummy, 0)
   mainMenu.hasSave = true
   mainMenu.message = nil
   return true
@@ -3557,8 +3558,8 @@ function love.update(dt)
       foamTargets[#foamTargets + 1] = soggy
     end
   end
-  if View.malice and View.malice.alive then
-    foamTargets[#foamTargets + 1] = View.malice
+  if View.dummy and View.dummy.alive then
+    foamTargets[#foamTargets + 1] = View.dummy
   end
   if View.big_boned then
     for _, target in ipairs(View.big_boned:getTargets()) do
@@ -3621,8 +3622,8 @@ function love.update(dt)
   if View.big_boned and (View.big_boned.stunTimer or 0) <= 0 then
     View.big_boned:update(dt * View.fx:timeScale(View.big_boned), player, world)
   end
-  if View.malice and (View.malice.stunTimer or 0) <= 0 then -- adds the minions she summons to `enemies`
-    View.malice:update(dt * View.fx:timeScale(View.malice), player, world, enemies)
+  if View.dummy and (View.dummy.stunTimer or 0) <= 0 then
+    View.dummy:update(dt * View.fx:timeScale(View.dummy), player, world)
   end
   applyBossContactDamage()
   if player.stats.health <= 0 then
@@ -3685,7 +3686,7 @@ function love.update(dt)
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_boned or View.malice
+    or View.sogface or View.big_boned or View.dummy
   if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
     renderer:updateBossHealth(activeBoss, dt)
   else
@@ -3804,7 +3805,7 @@ local function getLivingRoomTargets()
   if View.sogface then -- its Soggy minions can be shot too (same tables every call)
     View.addPartTargets(targets, 'soggy', View.sogface:getSoggyTargets(), View.sogface:getSoggyTargets())
   end
-  if View.malice and View.malice.alive then targets[#targets + 1] = View.malice end
+  if View.dummy and View.dummy.alive then targets[#targets + 1] = View.dummy end
   if View.big_boned and View.big_boned.alive then
     View.addPartTargets(targets, 'bigBoned', View.big_boned:getTargets(),
       View.big_boned:getTargets())
@@ -3899,7 +3900,7 @@ function View.enemyShotLists()
   addFrom(geometric)
   addFrom(View.sogface)
   addFrom(View.big_boned)
-  addFrom(View.malice)
+  addFrom(View.dummy)
   for _, enemy in ipairs(enemies) do
     addFrom(enemy)
   end
@@ -4314,8 +4315,8 @@ local function captureGameplayPauseFrame()
   if View.big_boned then
     renderer:drawBigBoned(View.big_boned, world.camera)
   end
-  if View.malice then
-    View.malice:draw(world.camera)
+  if View.dummy then
+    View.dummy:draw(world.camera)
   end
   View.fx:drawUnder(world.camera, renderer, player,
     items.definitions[View.ITEM.TEDDY_BEAR] and items.definitions[View.ITEM.TEDDY_BEAR].image)
@@ -4337,7 +4338,7 @@ local function captureGameplayPauseFrame()
   drawCultistChoiceOverlay()
   if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
     renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
-      or View.sogface or View.big_boned or View.malice)
+      or View.sogface or View.big_boned or View.dummy)
   end
   if pickupNotification then
     renderer:drawPickupNotification(pickupNotification, pickupNotificationElapsed, pickupNotificationDuration)
@@ -4403,8 +4404,8 @@ function drawGameplayScene(shakeX, shakeY)
   if View.big_boned then
     renderer:drawBigBoned(View.big_boned, world.camera)
   end
-  if View.malice then
-    View.malice:draw(world.camera)
+  if View.dummy then
+    View.dummy:draw(world.camera)
   end
   View.fx:drawUnder(world.camera, renderer, player,
     items.definitions[View.ITEM.TEDDY_BEAR] and items.definitions[View.ITEM.TEDDY_BEAR].image)
@@ -4583,7 +4584,7 @@ View.drawFrame = function()
   drawCultistChoiceOverlay()
   if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
     renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
-      or View.sogface or View.big_boned or View.malice)
+      or View.sogface or View.big_boned or View.dummy)
   end
   if pickupNotification then
     renderer:drawPickupNotification(
@@ -4766,7 +4767,7 @@ function View.debugBoss(boss)
     clump:placeFromEntry(player.x, player.y, world)
   end
   renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_boned or View.malice, 0)
+    or View.sogface or View.big_boned or View.dummy, 0)
   hardStopMusicSources()
   restoreBossMusicVolumes()
   bossFightMusic:play()
@@ -5629,7 +5630,7 @@ function startBossDeathSequence(boss)
   end
   bossDefeated = true
   isAudioLocked = false
-  if boss.kind == 'malice' and not debugFight then
+  if boss.kind == 'dummy' and not debugFight then
     View.unlockOvenMitts() -- saved now, even before the stairs or Victory Chest
   end
   if not debugFight then
@@ -5726,8 +5727,8 @@ function updateBossDeathSequence(dt, boss)
         View.sogface = nil
       elseif View.big_boned == boss then
         View.big_boned = nil
-      elseif View.malice == boss then
-        View.malice = nil
+      elseif View.dummy == boss then
+        View.dummy = nil
       end
     end
     return
@@ -5754,7 +5755,7 @@ function areAllRoomEnemiesDefeated()
 
   -- A boss variable stays set while it is alive and during its death sequence.
   if clump or lilSnake or geometric or stuffing or peeler
-      or View.sogface or View.big_boned or View.malice then
+      or View.sogface or View.big_boned or View.dummy then
     return false
   end
   return true
@@ -5763,7 +5764,7 @@ end
 -- True while a boss is alive or still playing its death sequence.
 function bossBattleOngoing()
   return (clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_boned or View.malice) ~= nil
+    or View.sogface or View.big_boned or View.dummy) ~= nil
 end
 
 local function attachGeometricFeedback(boss)
@@ -5781,7 +5782,7 @@ function spawnRoomEnemies(room)
   peeler = nil
   View.sogface = nil
   View.big_boned = nil
-  View.malice = nil
+  View.dummy = nil
 
   if room.cleared then
     return
@@ -5838,10 +5839,9 @@ function spawnRoomEnemies(room)
       View.big_boned.onScreenShake = function(strength)
         triggerScreenShake(strength)
       end
-    elseif definition.type == 'malice' then
-      View.malice = View.Attic.Malice.new(world)
-    elseif definition.type == 'dread' then
-      enemy = View.Attic.Dread.new(definition)
+    elseif definition.type == 'dummy' or definition.type == 'malice' then
+      View.dummy = View.Attic.Dummy.new(world)
+      definition.type = 'dummy'
     elseif definition.type == 'breathless' then
       enemy = Breathless.new(definition)
     elseif definition.type == 'panicker' then
@@ -6953,7 +6953,7 @@ function resumeGameAudio()
     local bossEncounterActive = currentRoom and currentRoom.boss and not currentRoom.cleared
     local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss
       and (clump or lilSnake or geometric or stuffing or peeler
-        or View.sogface or View.big_boned or View.malice))
+        or View.sogface or View.big_boned or View.dummy))
     if bossBattleActive or gameState == 'boss_intro' then
       if skyMusic then
         skyMusic:stop()
@@ -6984,7 +6984,7 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
   end
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_boned or View.malice
+    or View.sogface or View.big_boned or View.dummy
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
     bossFightMusic:play()
@@ -7086,7 +7086,7 @@ loadFloor = function(floorIndex)
   geometric = nil
   View.sogface = nil
   View.big_boned = nil
-  View.malice = nil
+  View.dummy = nil
   acidProjectiles = {}
   ladder = nil
   View.victoryExit = nil
@@ -7291,7 +7291,7 @@ function drawSpecialRoomContents()
   end
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
-    or View.sogface or View.big_boned or View.malice
+    or View.sogface or View.big_boned or View.dummy
   if activeBoss and activeBoss.deathSequence then
     local progress = 1 - activeBoss.deathSequence.timer / activeBoss.deathSequence.duration
     local radius = 18 + progress * 110

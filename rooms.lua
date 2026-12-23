@@ -773,31 +773,6 @@ local function addDecoyPaintings(random, rooms)
   end
 end
 
--- Dread haunts the Attic on top of a room's usual enemies: each combat room has a chance
--- of one (never two), and every Attic floor has at least one.
-local DREAD_ROOM_CHANCE = 0.25
-
-local function addDread(random, rooms)
-  local candidates, placed = {}, 0
-  local function place(room)
-    local x, y = randomSpawn(random, room.layout)
-    room.enemies[#room.enemies + 1] = { type = 'dread', x = x, y = y }
-    placed = placed + 1
-  end
-  for _, room in ipairs(rooms) do
-    if room.roomType == 'combat' and not room.cleared and #room.enemies > 0 then
-      if random() < DREAD_ROOM_CHANCE then
-        place(room)
-      else
-        candidates[#candidates + 1] = room
-      end
-    end
-  end
-  if placed == 0 and #candidates > 0 then
-    place(candidates[random(1, #candidates)])
-  end
-end
-
 -- Bros (beggars, see bros.lua). Bro Town is a small safe room holding both of them.
 Rooms.BRO_TOWN_CHANCE = 1
 Rooms.BRO_TOWN_FLOORS = { living_room = true, kitchen = true, bedroom = true }
@@ -922,7 +897,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   elseif floorType == 'bedroom' then
     bossTypes = { 'stuffing', 'big_boned' }
   elseif floorType == 'attic' then
-    bossTypes = { 'malice' }
+    bossTypes = { 'dummy' }
   else
     bossTypes = { 'geometric' }
   end
@@ -962,7 +937,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     stuffing = 'The Stuffing',
     sogface = 'Sogface Lair',
     big_boned = 'Big Boned',
-    malice = "Malice's Rafters",
+    dummy = "Dummy's Rafters",
   }
   bossRoom.bossType = bossRoom.bossType == 'crawler' and 'clump' or bossRoom.bossType
   bossRoom.name = bossNames[bossRoom.bossType]
@@ -1017,9 +992,6 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   -- Last, so the rest of the floor rolls exactly as it did before for a given seed.
   addSecretRoom(random, rooms, occupied, bossRoom, floorType)
   addDecoyPaintings(random, rooms)
-  if floorType == 'attic' then
-    addDread(random, rooms)
-  end
   -- Bro rolls come after everything else for the same reason.
   addShopBros(random, shopRoom)
   if Rooms.BRO_TOWN_FLOORS[floorType] and deadEnds[4]

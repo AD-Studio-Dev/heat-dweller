@@ -226,6 +226,8 @@ local DOOR_SQUASH_STEPS = { -- { scaleX, scaleY } per step
   { 0.99, 1.02 },
 }
 local DOOR_SQUASH_SECONDS = #DOOR_SQUASH_STEPS / DOOR_STEP_FPS
+-- Shared so Dummy (attic_enemies.lua) steps and squashes in time with the doors.
+Renderer.DOOR_STEP_FPS, Renderer.DOOR_SQUASH_STEPS = DOOR_STEP_FPS, DOOR_SQUASH_STEPS
 -- 'glow' sheets only. The 48 x 16 slice at y = 32 has 2 empty rows above and below the
 -- trapezoid, so the quad starts at y = 34 (12 rows): the glow's top row sits right on
 -- the doorway threshold. Drawn see-through so the floor still shows.
@@ -836,7 +838,7 @@ function Renderer:drawBossHealthBarSprite(boss)
   local x = math.floor((love.graphics.getWidth() - drawWidth) / 2)
   local y = math.floor(love.graphics.getHeight() - drawHeight - 28)
 
-  local label = boss.kind == 'malice' and 'MALICE'
+  local label = boss.kind == 'dummy' and 'DUMMY'
     or boss.kind == 'big_boned' and 'BIG BONED'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and 'VIPER'
@@ -918,7 +920,7 @@ function Renderer:drawBossHealthBar(boss)
   local x = panelX + nameWidth + 8
   local height = 18
   local y = love.graphics.getHeight() - 56
-  local label = boss.kind == 'malice' and 'MALICE'
+  local label = boss.kind == 'dummy' and 'DUMMY'
     or boss.kind == 'big_boned' and 'BIG BONED'
     or boss.kind == 'sogface' and (boss.sewerChampion and 'SEWER SOGFACE' or 'SOGFACE')
     or boss.kind == 'lilsnake' and 'VIPER'
@@ -968,8 +970,8 @@ function Renderer:drawBossHealthBar(boss)
   local portraitX = panelX + width - iconSize
   local portraitY = y + (height - iconSize) / 2
   love.graphics.setColor(1, 1, 1, 1)
-  if boss.kind == 'malice' then -- her portrait is the idle frame of her sheet
-    local image, quad = require('attic_enemies').malicePortrait()
+  if boss.kind == 'dummy' then -- his head and hat, aspect preserved
+    local image, quad = require('attic_enemies').dummyPortrait()
     if image then
       local _, _, frameWidth, frameHeight = quad:getViewport()
       love.graphics.draw(image, quad, math.floor(portraitX), math.floor(portraitY), 0,
@@ -2129,9 +2131,9 @@ function Renderer:drawBossIntro(bossType, elapsed, bossVariant, duration, charac
 
   -- Resolve the boss art. Name images exist for every boss except Big Boned.
   local portrait, portraitQuad, nameImage, nameText, subtitle
-  if bossType == 'malice' then
-    portrait, portraitQuad = require('attic_enemies').malicePortrait()
-    nameText = 'MALICE'
+  if bossType == 'dummy' then
+    portrait, portraitQuad = require('attic_enemies').dummyPortrait()
+    nameText = 'DUMMY'
   elseif bossType == 'geometric' then
     portrait, nameImage, nameText = self.geometricPortrait, self.geometricNameImage, 'THE GEOMETRIC'
   elseif bossType == 'big_boned' then

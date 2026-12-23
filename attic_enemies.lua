@@ -1,127 +1,132 @@
--- The Attic: its boss Malice, the three shadow minions she summons, and Dread.
+-- The Attic boss, Dummy: an armless purple witch on a flying broom.
 --
--- Minions and Dread are ordinary entries in main.lua's `enemies` list (selfDrawn, with
--- update/draw/takeDamage). Malice is a boss held in View.malice. Her blood shots live in
--- `malice.projectiles`, which Mr. Buh already knows how to block.
+-- Dummy is a boss held in View.dummy. His sweat shots live in `dummy.projectiles`, which
+-- Mr. Buh already knows how to block.
+--
+-- Cycle: fly -> (usually) wind -> burst -> aim -> dash (three wrapping passes) ->
+-- dizzy -> recoil -> fly ...
 ---@diagnostic disable: undefined-global
 local Attic = {}
 local PixelGrid = require('pixelgrid')
 
-local function raw(path)
-  if not love.filesystem.getInfo(path) then
-    print('Missing image: ' .. path)
-    return nil
-  end
-  local ok, image = pcall(love.graphics.newImage, path)
-  if not ok then
-    print('Could not load ' .. path .. ': ' .. tostring(image))
-    return nil
-  end
-  image:setFilter('nearest', 'nearest')
-  return image
-end
-
-local SHEETS = {
-  malice = { path = 'resources/gfx/bosses/malice.png', width = 96, height = 128, frames = 3 },
-  malice_head = { path = 'resources/gfx/bosses/malice_head.png',
-    width = 96, height = 96, frames = 1 },
-  malice_minion_small = { path = 'resources/gfx/monsters/malice_minion_small.png',
-    width = 32, height = 24, frames = 10 },
-  malice_minion_medium = { path = 'resources/gfx/monsters/malice_minion_medium.png',
-    width = 32, height = 32, frames = 6 },
-  malice_minion_tall = { path = 'resources/gfx/monsters/malice_minion_tall.png',
-    width = 32, height = 48, frames = 12 },
-  dread = { path = 'resources/gfx/monsters/dread.png', width = 48, height = 64, frames = 12 },
-}
-local SCALE = 2 -- every sheet here; pixelgrid.lua only allows whole-number scales
+local SCALE = 2 -- dummy.png and the shots; pixelgrid.lua only allows whole-number scales
 local HIT_FLASH_TIME = 0.11
 
--- The visible pixels of each frame, measured from the art, so hitboxes sit where the
--- sprite is. Each box is { centre x, centre y, half width, half height } in sheet pixels
--- from the frame's centre. Frames that can't be measured use the whole frame.
-local function measureFrames(sheet)
-  local boxes = {}
-  for frame = 1, sheet.frames do
-    boxes[frame] = { 0, 0, sheet.width / 2, sheet.height / 2 }
-  end
-  if not sheet.image then
-    return boxes
-  end
-  pcall(function()
-    local data = love.image.newImageData(sheet.path)
-    local dataWidth, dataHeight = data:getDimensions()
-    for frame = 1, sheet.frames do
-      local startX = (frame - 1) * sheet.width
-      local left, right, top, bottom
-      for y = 0, math.min(sheet.height, dataHeight) - 1 do
-        for x = 0, sheet.width - 1 do
-          if startX + x < dataWidth then
-            local _, _, _, alpha = data:getPixel(startX + x, y)
-            if alpha > 0.25 then -- faint glows and shadows don't count
-              left, right = math.min(left or x, x), math.max(right or x, x)
-              top, bottom = math.min(top or y, y), math.max(bottom or y, y)
-            end
-          end
-        end
+local SHEET_PATH = 'resources/gfx/bosses/dummy.png'
+-- { x, y, width, height } of each piece, measured from the sheet.
+local PIECES = {
+  frown = { 5, 7, 70, 66 },    -- flying, dizzy
+  laugh = { 85, 7, 70, 66 },   -- sweat burst
+  side = { 166, 2, 70, 70 },   -- profile, dashing (drawn facing left on the sheet)
+  hat = { 246, 3, 69, 69 },
+  body = { 15, 92, 56, 63 },
+  stick = { 5, 164, 69, 9 },
+  bristles = { 2, 177, 29, 46 },
+}
+-- Where each piece's centre sits, in sheet pixels from Dummy's position, facing right.
+local LAYOUT = {
+  stick = { 0, 34 },
+  bristles = { -42, 34 },
+  body = { -2, 20 },
+  head = { 2, -22 },
+  hat = { 0, -65 },
+  sideHat = { -12, -60 },
+}
+local SQUASH_PIVOT_Y = 52 -- squash and stretch keep his feet still, like a door's threshold
+
+-- Stepping matches the doors. Attic.load() reads the real values from renderer.lua.
+local STEP_FPS = 14
+local DOOR_SQUASH = { { 1.16, 0.80 }, { 0.90, 1.14 }, { 1.03, 0.96 }, { 0.99, 1.02 } }
+-- { scaleX, scaleY } per 14 FPS step.
+local SQUASH = {
+  windup = { { 1.04, 0.96 }, { 1.09, 0.91 }, { 1.14, 0.86 }, { 1.18, 0.82 } }, -- holds
+  launch = { { 0.80, 1.14 }, { 1.30, 0.76 }, { 1.22, 0.84 }, { 1.16, 0.88 } }, -- holds
+  wrap = { { 0.74, 1.22 }, { 1.30, 0.78 }, { 1.20, 0.85 } },
+  stop = nil, -- ending a dash, and the burst: the door's own squash (set in Attic.load)
+  recover = { { 1.12, 0.86 }, { 0.88, 1.14 }, { 1.05, 0.95 }, { 0.98, 1.02 } },
+  hit = { { 1.06, 0.95 }, { 0.97, 1.03 } },
+}
+SQUASH.stop = DOOR_SQUASH
+
+local function loadImage(...)
+  for _, path in ipairs({ ... }) do
+    if love.filesystem.getInfo(path) then
+      local ok, image = pcall(love.graphics.newImage, path)
+      if ok then
+        image:setFilter('nearest', 'nearest')
+        return image, path
       end
-      if left then
-        boxes[frame] = {
-          (left + right + 1) / 2 - sheet.width / 2, (top + bottom + 1) / 2 - sheet.height / 2,
-          (right - left + 1) / 2, (bottom - top + 1) / 2,
-        }
-      end
+      print('Could not load ' .. path .. ': ' .. tostring(image))
     end
-  end)
-  return boxes
+  end
+  print('Missing image: ' .. tostring((...)))
+  return nil
 end
 
+-- The intro and health bar portrait: the frowning head wearing the hat.
+local function buildPortrait()
+  local data = love.image.newImageData(SHEET_PATH)
+  local width, height = 76, 105
+  local out = love.image.newImageData(width, height)
+  local function paste(piece, offset)
+    local x, y, w, h = piece[1], piece[2], piece[3], piece[4]
+    local left = math.floor(width / 2 + offset[1] - w / 2)
+    local top = math.floor(offset[2] + 100 - h / 2)
+    for row = 0, h - 1 do
+      for column = 0, w - 1 do
+        local r, g, b, a = data:getPixel(x + column, y + row)
+        local tx, ty = left + column, top + row
+        if a > 0.5 and tx >= 0 and ty >= 0 and tx < width and ty < height then
+          out:setPixel(tx, ty, r, g, b, a)
+        end
+      end
+    end
+  end
+  paste(PIECES.frown, LAYOUT.head)
+  paste(PIECES.hat, LAYOUT.hat)
+  local image = love.graphics.newImage(out)
+  image:setFilter('nearest', 'nearest')
+  return image, love.graphics.newQuad(0, 0, width, height, width, height)
+end
+
+local art = { quads = {} }
 local loaded = false
-local timerFont
 
 function Attic.load()
   if loaded then
     return
   end
   loaded = true
-  for _, sheet in pairs(SHEETS) do
-    sheet.image = raw(sheet.path)
-    sheet.quads = {}
-    if sheet.image then
-      local imageWidth, imageHeight = sheet.image:getDimensions()
-      for frame = 1, sheet.frames do
-        sheet.quads[frame] = love.graphics.newQuad(
-          (frame - 1) * sheet.width, 0, sheet.width, sheet.height, imageWidth, imageHeight)
-      end
+
+  local Renderer = require('renderer')
+  STEP_FPS = Renderer.DOOR_STEP_FPS or STEP_FPS
+  SQUASH.stop = Renderer.DOOR_SQUASH_STEPS or DOOR_SQUASH
+
+  art.sheet = loadImage(SHEET_PATH)
+  if art.sheet then
+    local sheetWidth, sheetHeight = art.sheet:getDimensions()
+    for name, piece in pairs(PIECES) do
+      art.quads[name] = love.graphics.newQuad(
+        piece[1], piece[2], piece[3], piece[4], sheetWidth, sheetHeight)
     end
-    sheet.boxes = measureFrames(sheet)
+    local ok, image, quad = pcall(buildPortrait)
+    if ok then
+      art.portrait, art.portraitQuad = image, quad
+    else
+      art.portrait, art.portraitQuad = art.sheet, art.quads.frown
+    end
   end
-  local ok, font = pcall(love.graphics.newFont, 'resources/font/smallfont.ttf', 26)
-  timerFont = ok and font or nil
+  art.shot = loadImage('resources/gfx/effects/sweat_attack_enemy.png',
+    'resources/gfx/sweat_attack_enemy.png')
+  art.large = loadImage('resources/gfx/effects/sweat_attack_enemy_large.png',
+    'resources/gfx/sweat_attack_enemy_large.png')
+  art.homing = loadImage('resources/gfx/effects/sweat_attack_homing.png',
+    'resources/gfx/sweat_attack_homing.png')
 end
 
--- Draws `frame` of a sheet centred on (x, y). A missing sheet becomes a dark box.
-local function drawFrame(name, frame, x, y, mirrored)
-  local sheet = SHEETS[name]
-  if sheet.image then
-    love.graphics.draw(sheet.image, sheet.quads[frame], math.floor(x), math.floor(y), 0,
-      mirrored and -SCALE or SCALE, SCALE, sheet.width / 2, sheet.height / 2)
-  else
-    love.graphics.rectangle('fill', math.floor(x - sheet.width / 2),
-      math.floor(y - sheet.height / 2), sheet.width, sheet.height)
-  end
-end
-
--- World-space hitbox of `frame` drawn centred on (x, y): centre x, centre y, half
--- width, half height. sweat_projectile.lua asks for this through getHitbox().
-local function hitbox(name, frame, x, y, mirrored)
-  local box = SHEETS[name].boxes[frame]
-  return x + (mirrored and -box[1] or box[1]) * SCALE, y + box[2] * SCALE,
-    box[3] * SCALE, box[4] * SCALE
-end
-
-function Attic.malicePortrait()
+function Attic.dummyPortrait()
   Attic.load()
-  return SHEETS.malice.image, SHEETS.malice.quads[1]
+  return art.portrait, art.portraitQuad
 end
 
 local function roomBounds(world, marginX, marginTop, marginBottom)
@@ -153,578 +158,196 @@ local function randomBetween(low, high)
   return low + math.random() * (high - low)
 end
 
-local function takeDamage(self, amount)
-  if not self.alive then
-    return false
-  end
-  self.health = math.max(0, self.health - (tonumber(amount) or 0))
-  self.hitFlashTimer = HIT_FLASH_TIME
-  if self.health <= 0 then
-    self.alive = false
-    return true
-  end
-  return false
-end
-
 ----------------------------------------------------------------------
--- Shadow minions
+-- Dummy
 ----------------------------------------------------------------------
 
-local MINION_KINDS = {
-  -- squished and twitchy: short, fast hops in random directions
-  malice_minion_small = { health = 18, speed = 150, radius = 18, width = 44, height = 34,
-    fps = 14, turnLow = 0.25, turnHigh = 0.7, shadow = 20 },
-  -- a slower wanderer
-  malice_minion_medium = { health = 35, speed = 85, radius = 24, width = 50, height = 52,
-    fps = 9, turnLow = 1.0, turnHigh = 2.2, shadow = 28 },
-  -- hunts the player
-  malice_minion_tall = { health = 55, speed = 125, radius = 24, width = 46, height = 78,
-    fps = 12, chases = true, shadow = 42 },
+local DUMMY_HEALTH = 620
+local CONTACT_RADIUS = 46
+local CONTACT_GRACE = 1.0
+local SAFE_START = 260 -- he never starts closer than this to the player
+local HIT_HALF_WIDTH, HIT_HALF_HEIGHT = 64, 92
+
+local FLY_SPEED = 150
+local FIRST_FLY, FLY_LOW, FLY_HIGH = 1.4, 1.4, 2.2
+
+local BURST_CHANCE = 0.75
+local WIND_TIME, BURST_TIME = 0.45, 0.7
+local BURST_LOW, BURST_HIGH = 10, 13
+local BURST_LARGE = 4 -- this many of each burst are large shots
+local BURST_SPREAD = math.rad(38) -- either side of the aim
+
+local AIM_TIME = 0.9
+local AIM_GLIDE_SPEED = 620
+local DASH_PASSES = 3
+local HORIZONTAL_CHANCE = 0.75
+local DASH_SPEED_X, DASH_SPEED_Y = 1150, 900
+local DASH_MARGIN = 170 -- how far past the room he flies before wrapping
+local CURVE_MIN, CURVE_MAX = 20, 70 -- sideways bow of the dash line, px
+
+local DIZZY_TIME, RECOIL_TIME = 1.8, 0.9
+local RECOIL_SPEED = 170
+
+local SHOT_DAMAGE = 10
+local SHOT_KINDS = {
+  sweat = { radius = 10, life = 5 },
+  large = { radius = 18, life = 5 },
+  homing = { radius = 11, life = 3.8 },
 }
-local MINION_TYPES = { 'malice_minion_small', 'malice_minion_medium', 'malice_minion_tall' }
-local MINION_EMERGE_TIME = 0.6 -- rising out of the floor; harmless until done
+local DRIP_INTERVAL = 0.24
+local DRIP_SPEED = 260
+local DRIP_MIN_DISTANCE = 130 -- no drips point blank
+local HOMING_CHANCE, HOMING_LIMIT = 0.2, 2
+local HOMING_SPEED, HOMING_TURN, HOMING_TIME = 210, math.rad(95), 2.2
 
-local Minion = {}
-Minion.__index = Minion
-Attic.Minion = Minion
+local Dummy = {}
+Dummy.__index = Dummy
+Attic.Dummy = Dummy
 
-function Minion.new(minionType, x, y)
-  Attic.load()
-  local spec = assert(MINION_KINDS[minionType], 'Unknown minion: ' .. tostring(minionType))
-  return setmetatable({
-    kind = minionType, selfDrawn = true, summoned = true,
-    x = x, y = y, health = spec.health, maxHealth = spec.health, alive = true,
-    hitFlashTimer = 0,
-    radius = spec.radius, width = spec.width, height = spec.height, speed = spec.speed,
-    emergeTimer = MINION_EMERGE_TIME, animationTime = math.random(), turnTimer = 0,
-    dirX = 0, dirY = 0, facingLeft = false,
-  }, Minion)
-end
-
-Minion.takeDamage = takeDamage
-
-function Minion:update(dt, player, world)
-  if not self.alive then
-    return
-  end
-  if self.health <= 0 then -- something lowered health directly
-    self.alive = false
-    return
-  end
-  local spec = MINION_KINDS[self.kind]
-  self.animationTime = self.animationTime + dt
-  self.hitFlashTimer = math.max(0, (self.hitFlashTimer or 0) - dt)
-  if self.emergeTimer > 0 then
-    self.emergeTimer = math.max(0, self.emergeTimer - dt)
-    return
-  end
-
-  if spec.chases then
-    self.dirX, self.dirY = toward(self.x, self.y, player.x, player.y)
-  else
-    self.turnTimer = self.turnTimer - dt
-    if self.turnTimer <= 0 then
-      local angle = math.random() * math.pi * 2
-      self.dirX, self.dirY = math.cos(angle), math.sin(angle)
-      self.turnTimer = randomBetween(spec.turnLow, spec.turnHigh)
-    end
-  end
-  self.x = self.x + self.dirX * self.speed * dt
-  self.y = self.y + self.dirY * self.speed * dt
-
-  -- Wanderers bounce off the room's edges.
-  local left, right, top, bottom = roomBounds(world, self.radius)
-  if self.x < left or self.x > right then
-    self.x = clamp(self.x, left, right)
-    self.dirX = -self.dirX
-  end
-  if self.y < top or self.y > bottom then
-    self.y = clamp(self.y, top, bottom)
-    self.dirY = -self.dirY
-  end
-  if math.abs(self.dirX) > 0.2 then
-    self.facingLeft = self.dirX < 0
-  end
-
-  if touching(self, player, self.radius) then
-    player:takeDamage(10)
-  end
-end
-
-function Minion:frame()
-  return 1 + math.floor(self.animationTime * MINION_KINDS[self.kind].fps)
-    % SHEETS[self.kind].frames
-end
-
--- How far below its position the sprite is drawn while rising out of the floor.
-function Minion:riseOffset()
-  return self.emergeTimer / MINION_EMERGE_TIME * 20
-end
-
-function Minion:getHitbox()
-  return hitbox(self.kind, self:frame(), self.x, self.y + self:riseOffset(), self.facingLeft)
-end
-
-function Minion:draw(camera)
-  if not self.alive then
-    return
-  end
-  local spec = MINION_KINDS[self.kind]
-  local x, y = self.x - camera.x, self.y - camera.y
-  local rise = self.emergeTimer / MINION_EMERGE_TIME
-  love.graphics.setColor(0, 0, 0, 0.3)
-  love.graphics.ellipse('fill', math.floor(x), math.floor(y + spec.shadow), 20, 6)
-  love.graphics.setColor(1, 1, 1, 1 - rise * 0.8)
-  local Renderer = require('renderer')
-  local previousShader
-  if self.hitFlashTimer > 0 then
-    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
-  end
-  drawFrame(self.kind, self:frame(), x, y + self:riseOffset(), self.facingLeft)
-  if self.hitFlashTimer > 0 then
-    Renderer.endRedFlash(previousShader)
-  end
-  love.graphics.setColor(1, 1, 1, 1)
-end
-
-----------------------------------------------------------------------
--- Dread
-----------------------------------------------------------------------
-
-local DREAD_HEALTH, DREAD_RADIUS = 60, 26
-local DREAD_CHASE_TIME, DREAD_CHASE_SPEED = 5, 95
-local DREAD_COUNTDOWN, DREAD_WANDER_SPEED = 10, 80
-local DREAD_FAINT_ALPHA = 0.15
-local DREAD_SPRINT_MIN, DREAD_SPRINT_FACTOR = 900, 2.4 -- px/s, and times the player's speed
-local DREAD_SPRINT_DAMAGE = 20 -- the punishment hit is a whole heart
-local DREAD_RECOVER_TIME = 1.2
-local DREAD_WALK_FPS = 10
-
-local Dread = {}
-Dread.__index = Dread
-Attic.Dread = Dread
-
--- States: chase -> countdown -> berserk -> recover -> chase ...
-function Dread.new(definition)
+function Dummy.new(world)
   Attic.load()
   return setmetatable({
-    kind = 'dread', selfDrawn = true,
-    x = definition.x, y = definition.y,
-    health = DREAD_HEALTH, maxHealth = DREAD_HEALTH, alive = true,
-    hitFlashTimer = 0,
-    radius = DREAD_RADIUS, width = 56, height = 96, speed = DREAD_CHASE_SPEED,
-    state = 'chase', stateTimer = DREAD_CHASE_TIME, animationTime = 0, turnTimer = 0,
-    dirX = 0, dirY = 1, facingLeft = false, sideways = false,
-  }, Dread)
-end
-
-Dread.takeDamage = takeDamage
-
-function Dread:setState(state, duration)
-  self.state, self.stateTimer, self.turnTimer = state, duration or 0, 0
-end
-
-function Dread:update(dt, player, world)
-  if not self.alive then
-    return
-  end
-  if self.health <= 0 then
-    self.alive = false
-    return
-  end
-  self.hitFlashTimer = math.max(0, (self.hitFlashTimer or 0) - dt)
-  -- The sprint can't be blocked by furniture, so the hit always arrives.
-  self.ignoresObstacles = self.state == 'berserk' or nil
-  local animationRate = 1
-
-  if self.state == 'countdown' then
-    self.stateTimer = math.max(0, self.stateTimer - dt)
-    self.turnTimer = self.turnTimer - dt
-    if self.turnTimer <= 0 then
-      local angle = math.random() * math.pi * 2
-      self.dirX, self.dirY = math.cos(angle), math.sin(angle)
-      self.turnTimer = randomBetween(0.8, 1.8)
-    end
-    self:walk(dt, DREAD_WANDER_SPEED, world)
-    if self.stateTimer <= 0 then
-      self:setState('berserk')
-      self.ignoresObstacles = true
-    end
-  elseif self.state == 'berserk' then
-    animationRate = 3
-    local dirX, dirY, distance = toward(self.x, self.y, player.x, player.y)
-    self.dirX, self.dirY = dirX, dirY
-    local speed = math.max(DREAD_SPRINT_MIN, (player.getSpeed and player:getSpeed() or player.speed or 350)
-      * DREAD_SPRINT_FACTOR)
-    local step = math.min(speed * dt, distance) -- never overshoots
-    self.x, self.y = self.x + dirX * step, self.y + dirY * step
-    self:face()
-    -- takeDamage refuses while the player is invulnerable; he stays on them until it lands.
-    if touching(self, player, DREAD_RADIUS) and player:takeDamage(DREAD_SPRINT_DAMAGE) then
-      self:setState('recover', DREAD_RECOVER_TIME)
-    end
-  elseif self.state == 'recover' then
-    animationRate = 0
-    self.stateTimer = self.stateTimer - dt
-    if self.stateTimer <= 0 then
-      self:setState('chase', DREAD_CHASE_TIME)
-    end
-  else -- chase (also catches any unknown state from an old save)
-    self.state = 'chase'
-    self.stateTimer = (self.stateTimer or DREAD_CHASE_TIME) - dt
-    self.dirX, self.dirY = toward(self.x, self.y, player.x, player.y)
-    self:walk(dt, DREAD_CHASE_SPEED, world)
-    if touching(self, player, DREAD_RADIUS) then
-      player:takeDamage(10)
-    end
-    if self.stateTimer <= 0 then
-      self:setState('countdown', DREAD_COUNTDOWN)
-    end
-  end
-  self.animationTime = self.animationTime + dt * animationRate
-end
-
-function Dread:face()
-  self.sideways = math.abs(self.dirX) > math.abs(self.dirY)
-  if self.sideways then
-    self.facingLeft = self.dirX < 0
-  end
-end
-
-function Dread:walk(dt, speed, world)
-  self.x = self.x + self.dirX * speed * dt
-  self.y = self.y + self.dirY * speed * dt
-  local left, right, top, bottom = roomBounds(world, DREAD_RADIUS)
-  if self.x < left or self.x > right then
-    self.x = clamp(self.x, left, right)
-    self.dirX = -self.dirX
-  end
-  if self.y < top or self.y > bottom then
-    self.y = clamp(self.y, top, bottom)
-    self.dirY = -self.dirY
-  end
-  self:face()
-end
-
--- Frames 1-8: walking toward the camera. Frames 9-12: side walk (mirrored going left).
-function Dread:frame()
-  local step = math.floor(self.animationTime * DREAD_WALK_FPS)
-  if self.sideways then
-    return 9 + step % 4
-  end
-  return 1 + step % 8
-end
-
-function Dread:alpha()
-  return self.state == 'countdown' and DREAD_FAINT_ALPHA or 1
-end
-
-function Dread:getHitbox()
-  return hitbox('dread', self:frame(), self.x, self.y, self.sideways and self.facingLeft)
-end
-
--- "10.0" down to "0.0", or nil when no countdown is showing.
-function Dread:timerText()
-  if self.state ~= 'countdown' then
-    return nil
-  end
-  return string.format('%.1f', math.ceil(self.stateTimer * 10 - 1e-6) / 10)
-end
-
-function Dread:draw(camera)
-  if not self.alive then
-    return
-  end
-  local x, y = math.floor(self.x - camera.x), math.floor(self.y - camera.y)
-  local alpha = self:alpha()
-  love.graphics.setColor(0, 0, 0, 0.3 * alpha)
-  love.graphics.ellipse('fill', x, y + 58, 28, 8)
-  if self.state == 'berserk' then
-    love.graphics.setColor(1, 0.55, 0.55, 1)
-  else
-    love.graphics.setColor(1, 1, 1, alpha)
-  end
-  local Renderer = require('renderer')
-  local previousShader
-  if self.hitFlashTimer > 0 then
-    previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
-  end
-  drawFrame('dread', self:frame(), x, y, self.sideways and self.facingLeft)
-  if self.hitFlashTimer > 0 then
-    Renderer.endRedFlash(previousShader)
-  end
-
-  local text = self:timerText()
-  if text then
-    local previous = love.graphics.getFont and love.graphics.getFont()
-    if timerFont then
-      love.graphics.setFont(timerFont)
-    end
-    local top = y - 64 - 34
-    love.graphics.setColor(0, 0, 0, 0.85)
-    for _, offset in ipairs({ { -2, 0 }, { 2, 0 }, { 0, -2 }, { 0, 2 } }) do
-      love.graphics.printf(text, x - 60 + offset[1], top + offset[2], 120, 'center')
-    end
-    love.graphics.setColor(1, 0.08, 0.06, 1)
-    love.graphics.printf(text, x - 60, top, 120, 'center')
-    if timerFont and previous then
-      love.graphics.setFont(previous)
-    end
-  end
-  love.graphics.setColor(1, 1, 1, 1)
-end
-
-----------------------------------------------------------------------
--- Malice
-----------------------------------------------------------------------
-
-local MALICE_HEALTH = 620
-local MALICE_CONTACT_RADIUS = 60
-local MALICE_DRIFT_SPEED = 80
-local MALICE_DRIFT_LOW, MALICE_DRIFT_HIGH = 1.6, 2.6
-local MALICE_TELEGRAPH_TIME, MALICE_ATTACK_TIME = 0.65, 0.75
-local MALICE_FIRST_DRIFT, MALICE_CONTACT_GRACE = 1.5, 1.0
-local MALICE_SAFE_START = 230 -- she never starts closer than this to the player
-local SHOT_RADIUS, SHOT_DAMAGE, SHOT_LIFETIME = 10, 10, 5
-local SPREAD_COUNT, SPREAD_ANGLE, SPREAD_SPEED = 5, math.rad(15), 300
-local SECOND_VOLLEY_DELAY = 0.3
-local BURST_COUNT, BURST_SPEED = 14, 220
-local SUMMON_CHANCE, MINION_LIMIT = 0.4, 5
-local SUMMON_MIN_DISTANCE = 190 -- from the player
-local MALICE_ARMOR_DECAY = 55
-local MALICE_PHASE_TWO_THRESHOLD = MALICE_HEALTH * 0.5
-local MALICE_PHASE_TRANSITION_TIME = 0.85
-local MALICE_CHARGE_SPEED = 640
-local MALICE_CHARGE_PAUSE = 0.28
-
-local Malice = {}
-Malice.__index = Malice
-Attic.Malice = Malice
-
-function Malice.new(world)
-  Attic.load()
-  return setmetatable({
-    kind = 'malice',
+    kind = 'dummy',
     x = world.width / 2, y = world.height * 0.4,
-    health = MALICE_HEALTH, maxHealth = MALICE_HEALTH, alive = true,
-    radius = MALICE_CONTACT_RADIUS, width = 120, height = 180,
-    ignoresObstacles = true, -- she floats
-    state = 'drift', stateTimer = MALICE_FIRST_DRIFT, attack = 'spread',
-    animationTime = 0, age = 0, targetX = world.width / 2, targetY = world.height * 0.4,
-    phase = 1, phaseTransitionTimer = 0, armorLoad = 0, facingLeft = false,
-    hitFlashTimer = 0,
-    volleyTimer = nil,
-    projectiles = {}, particles = {},
-  }, Malice)
+    health = DUMMY_HEALTH, maxHealth = DUMMY_HEALTH, alive = true,
+    radius = CONTACT_RADIUS, width = HIT_HALF_WIDTH * 2, height = HIT_HALF_HEIGHT * 2,
+    ignoresObstacles = true, -- he flies
+    state = 'fly', stateTimer = FIRST_FLY,
+    animationTime = 0, age = 0, hitFlashTimer = 0, facingLeft = false,
+    targetX = world.width / 2, targetY = world.height * 0.4,
+    axis = 'x', direction = 1, lineCross = world.height / 2, curve = 0,
+    startAlong = 0, travelled = 0, pass = 0, shotTimer = 0,
+    driftX = 0, driftY = 0,
+    squashName = nil, squashTime = 0,
+    projectiles = {},
+  }, Dummy)
 end
 
-function Malice:takeDamage(amount)
-  if not self.alive or (self.phaseTransitionTimer or 0) > 0 then
+function Dummy:squash(name)
+  self.squashName, self.squashTime = name, 0
+end
+
+function Dummy:takeDamage(amount)
+  if not self.alive then
     return false
   end
-  local incoming = math.max(0, tonumber(amount) or 0)
-  local armorScale = 1 / (1 + math.max(0, (self.armorLoad or 0) - 35) / 45)
-  local mitigated = incoming * math.max(0.22, armorScale)
-  if self.phase ~= 2 then
-    mitigated = math.min(mitigated, math.max(0, self.health - MALICE_PHASE_TWO_THRESHOLD))
-  end
-  self.armorLoad = (self.armorLoad or 0) + mitigated
-  self.health = math.max(0, self.health - mitigated)
+  self.health = math.max(0, self.health - math.max(0, tonumber(amount) or 0))
   self.hitFlashTimer = HIT_FLASH_TIME
   if self.health <= 0 then
-    self.alive = false
+    self:die()
     return true
+  end
+  if not self.squashName then
+    self:squash('hit')
   end
   return false
 end
 
--- Frame 1 drifting, 2 charging up, 3 attacking.
-function Malice:frame()
-  if self.state == 'telegraph' then
-    return 2
-  elseif self.state == 'attack' then
-    return 3
+-- Die inside the room, even mid-wrap, so the death sequence and drops can be seen.
+function Dummy:die()
+  self.alive = false
+  self.projectiles = {}
+  if self.roomLeft then
+    self.x = clamp(self.x, self.roomLeft, self.roomRight)
+    self.y = clamp(self.y, self.roomTop, self.roomBottom)
   end
-  return 1
 end
 
-function Malice:bobOffset()
-  return math.sin(self.animationTime * 2.4) * 7
+function Dummy:getHitbox()
+  return self.x, self.y, HIT_HALF_WIDTH, HIT_HALF_HEIGHT
 end
 
-function Malice:getHitbox()
-  if self.phase == 2 then
-    return hitbox('malice_head', 1, self.x, self.y + self:bobOffset(), self.facingLeft)
+----------------------------------------------------------------------
+-- Dash path
+----------------------------------------------------------------------
+
+-- Length of the axis he is dashing along, and the margin-to-margin wrap period.
+local function dashSpan(self, world)
+  local size = self.axis == 'x' and world.width or world.height
+  return -DASH_MARGIN, size + DASH_MARGIN * 2
+end
+
+-- World position at `along` on the warned line. The bow is zero at both wrap points, so
+-- he re-enters exactly on the line he left, and every pass repeats the same curve.
+function Dummy:linePoint(along, world)
+  local low, period = dashSpan(self, world)
+  local cross = self.lineCross + math.sin((along - low) / period * math.pi) * self.curve
+  if self.axis == 'x' then
+    return along, cross
   end
-  return hitbox('malice', self:frame(), self.x, self.y + self:bobOffset(), false)
+  return cross, along
 end
 
-local function livingMinions(enemies)
+function Dummy:beginAim(player, world)
+  local horizontal = math.random() < HORIZONTAL_CHANCE
+  self.axis = horizontal and 'x' or 'y'
+  local left, right, top, bottom = roomBounds(world, 90, 100, 100)
+  local jitter = randomBetween(-70, 70)
+  self.curve = randomBetween(CURVE_MIN, CURVE_MAX) * (math.random() < 0.5 and -1 or 1)
+  -- Start from the end of the room farther from the player and dash towards them.
+  if horizontal then
+    self.lineCross = clamp(player.y + jitter, top, bottom) - self.curve * 0.7
+    self.direction = player.x < world.width / 2 and -1 or 1
+    self.startAlong = self.direction > 0 and left or right
+  else
+    self.lineCross = clamp(player.x + jitter, left, right) - self.curve * 0.7
+    self.direction = player.y < world.height / 2 and -1 or 1
+    self.startAlong = self.direction > 0 and top or bottom
+  end
+  self.travelled, self.pass, self.shotTimer = 0, 0, DRIP_INTERVAL
+  self.facingLeft = horizontal and self.direction < 0 or (not horizontal and player.x < self.x)
+  self.state, self.stateTimer = 'aim', AIM_TIME
+  self:squash('windup')
+end
+
+----------------------------------------------------------------------
+-- Sweat
+----------------------------------------------------------------------
+
+function Dummy:fireShot(x, y, angle, speed, kind)
+  local spec = SHOT_KINDS[kind]
+  self.projectiles[#self.projectiles + 1] = {
+    x = x, y = y,
+    velocityX = math.cos(angle) * speed, velocityY = math.sin(angle) * speed,
+    radius = spec.radius, damage = SHOT_DAMAGE, kind = kind, age = 0, alive = true,
+  }
+end
+
+local function homingCount(shots)
   local count = 0
-  for _, enemy in ipairs(enemies) do
-    if enemy.summoned and enemy.alive then
+  for _, shot in ipairs(shots) do
+    if shot.kind == 'homing' then
       count = count + 1
     end
   end
   return count
 end
 
-function Malice:dismissMinions(enemies)
-  for _, enemy in ipairs(enemies or {}) do
-    if enemy.summoned then
-      enemy.alive = false
-    end
+-- One drop flung at Matthew while dashing (downwards if he is below a sideways dash).
+function Dummy:drip(player, world)
+  local left, right, top, bottom = roomBounds(world, 8)
+  if self.x < left or self.x > right or self.y < top or self.y > bottom then
+    return -- mid-wrap: nothing fires from outside the room
   end
+  local dirX, dirY, distance = toward(self.x, self.y, player.x, player.y)
+  if distance < DRIP_MIN_DISTANCE then
+    return
+  end
+  local homing = math.random() < HOMING_CHANCE and homingCount(self.projectiles) < HOMING_LIMIT
+  self:fireShot(self.x + dirX * 30, self.y + dirY * 30, math.atan2(dirY, dirX),
+    homing and HOMING_SPEED or DRIP_SPEED, homing and 'homing' or 'sweat')
 end
 
-function Malice:enterPhaseTwo(enemies)
-  self.phase = 2
-  self.phaseTransitionTimer = MALICE_PHASE_TRANSITION_TIME
-  self.projectiles = {}
-  self.particles = {}
-  self:dismissMinions(enemies)
-  self.state, self.stateTimer = 'p2_drift', 0.9
-  self.particleTimer, self.afterimageTimer = 0, 0
-  self.chargePauseTimer, self.chargeDashIndex = 0, 0
-  for index = 1, 36 do
-    local angle = math.random() * math.pi * 2
-    local speed = randomBetween(90, 260)
-    local life = randomBetween(0.35, 0.75)
-    self.particles[#self.particles + 1] = {
-      worldX = self.x, worldY = self.y + self:bobOffset(),
-      velocityX = math.cos(angle) * speed, velocityY = math.sin(angle) * speed,
-      life = life, maxLife = life, size = math.random(2, 5) * 2,
-      crimson = math.random() < 0.65,
-    }
-  end
-end
-
-function Malice:fireShot(angle, speed, kind)
-  self.projectiles[#self.projectiles + 1] = {
-    x = self.x, y = self.y + 10,
-    velocityX = math.cos(angle) * speed, velocityY = math.sin(angle) * speed,
-    radius = kind == 'shadow_orb' and 12 or SHOT_RADIUS,
-    damage = SHOT_DAMAGE, kind = kind or 'blood', age = 0, alive = true,
-  }
-end
-
-function Malice:fireFan(player, speed, kind)
-  local aim = math.atan2(player.y - (self.y + 10), player.x - self.x)
-  for index = 1, SPREAD_COUNT do
-    self:fireShot(aim + (index - (SPREAD_COUNT + 1) / 2) * SPREAD_ANGLE,
-      speed or SPREAD_SPEED, kind)
-  end
-end
-
-function Malice:fireShadowRing()
-  for index = 0, 15 do
-    self:fireShot(index / 16 * math.pi * 2, 240, 'shadow_orb')
-  end
-end
-
-function Malice:fireShadowVolley(player)
-  local aim = math.atan2(player.y - (self.y + 10), player.x - self.x)
-  for index = 1, 5 do
-    self:fireShot(aim + (index - 3) * math.rad(12), 330, 'shadow_orb')
-  end
-end
-
-function Malice:beginCharge(player, world, dashIndex)
-  local left, right, top, bottom = roomBounds(world, 96, 96, 96)
-  self.chargeDashIndex = dashIndex
-  self.chargePauseTimer = 0
-  local aimX, aimY = clamp(player.x, left, right), clamp(player.y, top, bottom)
-  local aimDirX, aimDirY = toward(self.x, self.y, aimX, aimY)
-  self.chargeTargetX = clamp(aimX + aimDirX * 96, left, right)
-  self.chargeTargetY = clamp(aimY + aimDirY * 96, top, bottom)
-  self.chargeDirX, self.chargeDirY = toward(
-    self.x, self.y, self.chargeTargetX, self.chargeTargetY)
-  if math.abs(self.chargeDirX) > 0.01 then
-    self.facingLeft = self.chargeDirX < 0
-  end
-  self.state, self.stateTimer = 'p2_charge', 0
-end
-
--- A ring with one shot aimed straight at the player.
-function Malice:fireBurst(player)
-  local aim = math.atan2(player.y - (self.y + 10), player.x - self.x)
-  for index = 0, BURST_COUNT - 1 do
-    self:fireShot(aim + index / BURST_COUNT * math.pi * 2, BURST_SPEED)
-  end
-end
-
--- 2-3 minions rise around her, never on top of the player, up to MINION_LIMIT alive.
-function Malice:summon(player, world, enemies)
-  local count = math.min(math.random(2, 3), MINION_LIMIT - livingMinions(enemies))
-  local left, right, top, bottom = roomBounds(world, 40)
-  for _ = 1, count do
-    local x, y
-    for _ = 1, 20 do
-      local angle = math.random() * math.pi * 2
-      local distance = randomBetween(110, 240)
-      x = clamp(self.x + math.cos(angle) * distance, left, right)
-      y = clamp(self.y + math.sin(angle) * distance, top, bottom)
-      if (x - player.x) ^ 2 + (y - player.y) ^ 2 >= SUMMON_MIN_DISTANCE ^ 2 then
-        break
-      end
-    end
-    if (x - player.x) ^ 2 + (y - player.y) ^ 2 < SUMMON_MIN_DISTANCE ^ 2 then
-      -- unlucky: use the corner farthest from the player
-      x = player.x < (left + right) / 2 and right or left
-      y = player.y < (top + bottom) / 2 and bottom or top
-    end
-    enemies[#enemies + 1] = Minion.new(MINION_TYPES[math.random(#MINION_TYPES)], x, y)
-  end
-end
-
-function Malice:chooseAttack(enemies)
-  -- Summoning needs room for at least two, and never happens twice in a row.
-  if self.attack ~= 'summon' and livingMinions(enemies) <= MINION_LIMIT - 2
-      and math.random() < SUMMON_CHANCE then
-    return 'summon'
-  end
-  return math.random() < 0.5 and 'spread' or 'burst'
-end
-
-function Malice:updateParticles(dt)
-  if self.state == 'telegraph' or self.state == 'p2_telegraph' then
-    self.particleTimer = (self.particleTimer or 0) + dt
-    while self.particleTimer >= 0.015 do
-      self.particleTimer = self.particleTimer - 0.015
-      local angle = math.random() * math.pi * 2
-      local distance = randomBetween(90, 160)
-      local life = randomBetween(0.25, 0.45)
-      self.particles[#self.particles + 1] = {
-        offsetX = math.cos(angle) * distance, offsetY = math.sin(angle) * distance,
-        life = life, maxLife = life, size = math.random(2, 4) * 2,
-        crimson = math.random() < 0.55,
-      }
-    end
-  elseif self.state == 'p2_charge' and (self.chargePauseTimer or 0) <= 0 then
-    self.afterimageTimer = (self.afterimageTimer or 0) + dt
-    while self.afterimageTimer >= 0.035 do
-      self.afterimageTimer = self.afterimageTimer - 0.035
-      local life = randomBetween(0.18, 0.32)
-      self.particles[#self.particles + 1] = {
-        worldX = self.x, worldY = self.y + self:bobOffset(),
-        velocityX = randomBetween(-35, 35), velocityY = randomBetween(-35, 35),
-        life = life, maxLife = life, size = math.random(3, 6) * 2,
-        crimson = math.random() < 0.75,
-      }
-    end
-  end
-  for index = #self.particles, 1, -1 do
-    local particle = self.particles[index]
-    particle.life = particle.life - dt
-    if particle.worldX then
-      particle.worldX = particle.worldX + particle.velocityX * dt
-      particle.worldY = particle.worldY + particle.velocityY * dt
-      particle.velocityX, particle.velocityY =
-        particle.velocityX * math.exp(-1.5 * dt), particle.velocityY * math.exp(-1.5 * dt)
-    end
-    if particle.life <= 0 then
-      table.remove(self.particles, index)
-    end
+-- Monstro-style: a ragged cone of small and large shots at mixed speeds.
+function Dummy:fireBurst(player)
+  local aim = math.atan2(player.y - self.y, player.x - self.x)
+  local count = math.random(BURST_LOW, BURST_HIGH)
+  for index = 1, count do
+    local large = index <= BURST_LARGE
+    self:fireShot(self.x, self.y - 16,
+      aim + randomBetween(-BURST_SPREAD, BURST_SPREAD),
+      large and randomBetween(170, 250) or randomBetween(200, 340),
+      large and 'large' or 'sweat')
   end
 end
 
@@ -738,19 +361,31 @@ local function hitsSolid(shot, solids)
   return false
 end
 
-function Malice:updateShots(dt, player, world)
+function Dummy:updateShots(dt, player, world)
   local left, right, top, bottom = roomBounds(world, 0)
   for index = #self.projectiles, 1, -1 do
     local shot = self.projectiles[index]
-    shot.age = shot.age + dt
+    local spec = SHOT_KINDS[shot.kind] or SHOT_KINDS.sweat
+    shot.age = (shot.age or 0) + dt
+    if shot.kind == 'homing' and shot.age < HOMING_TIME then
+      -- Turns slowly and only for a while, so it can be sidestepped.
+      local heading = math.atan2(shot.velocityY, shot.velocityX)
+      local wanted = math.atan2(player.y - shot.y, player.x - shot.x)
+      local difference = (wanted - heading + math.pi) % (math.pi * 2) - math.pi
+      heading = heading + clamp(difference, -HOMING_TURN * dt, HOMING_TURN * dt)
+      local speed = math.sqrt(shot.velocityX ^ 2 + shot.velocityY ^ 2)
+      shot.velocityX, shot.velocityY = math.cos(heading) * speed, math.sin(heading) * speed
+    end
     shot.x = shot.x + shot.velocityX * dt
     shot.y = shot.y + shot.velocityY * dt
-    if touching(shot, player, shot.radius) then
-      player:takeDamage(shot.damage or SHOT_DAMAGE, 'boss')
-      shot.alive = false
-    elseif shot.age >= SHOT_LIFETIME or shot.x < left or shot.x > right
-        or shot.y < top or shot.y > bottom or hitsSolid(shot, world.solidObstacles) then
-      shot.alive = false
+    if shot.alive ~= false then
+      if touching(shot, player, shot.radius) then
+        player:takeDamage(shot.damage or SHOT_DAMAGE, 'boss')
+        shot.alive = false
+      elseif shot.age >= spec.life or shot.x < left or shot.x > right
+          or shot.y < top or shot.y > bottom or hitsSolid(shot, world.solidObstacles) then
+        shot.alive = false
+      end
     end
     if shot.alive == false then
       table.remove(self.projectiles, index)
@@ -758,25 +393,38 @@ function Malice:updateShots(dt, player, world)
   end
 end
 
--- `enemies` is main.lua's live enemy list; summoned minions are added to it.
-function Malice:update(dt, player, world, enemies)
-  self.armorLoad = math.max(0, (self.armorLoad or 0) - MALICE_ARMOR_DECAY * dt)
-  self.phaseTransitionTimer = math.max(0, (self.phaseTransitionTimer or 0) - dt)
-  if self.health <= 0 then
-    self.alive = false
+----------------------------------------------------------------------
+-- Update
+----------------------------------------------------------------------
+
+-- Glides towards a point; returns true on arrival.
+function Dummy:glide(dt, targetX, targetY, speed)
+  local dirX, dirY, distance = toward(self.x, self.y, targetX, targetY)
+  local step = math.min(distance, speed * dt)
+  self.x, self.y = self.x + dirX * step, self.y + dirY * step
+  return distance - step < 1
+end
+
+function Dummy:beginFly(duration)
+  self.state, self.stateTimer = 'fly', duration or randomBetween(FLY_LOW, FLY_HIGH)
+end
+
+function Dummy:update(dt, player, world)
+  self.world = world
+  self.roomLeft, self.roomRight, self.roomTop, self.roomBottom =
+    roomBounds(world, 90, 110, 110)
+  if self.health <= 0 and self.alive then -- something lowered health directly
+    self:die()
   end
-  if not self.alive then -- her shots and shadows go with her
-    self.projectiles, self.particles = {}, {}
-    self:dismissMinions(enemies)
+  if not self.alive then
+    self.projectiles = {}
     return
   end
 
   if not self.started then
     self.started = true
-    if (player.x - self.x) ^ 2 + (player.y - self.y) ^ 2 < MALICE_SAFE_START ^ 2 then
-      -- The player came in next to her: start across the room instead.
-      local left, right = roomBounds(world, 220)
-      self.x = player.x < world.width / 2 and right or left
+    if (player.x - self.x) ^ 2 + (player.y - self.y) ^ 2 < SAFE_START ^ 2 then
+      self.x = player.x < world.width / 2 and self.roomRight - 120 or self.roomLeft + 120
     end
     self.targetX, self.targetY = self.x, self.y
   end
@@ -784,222 +432,299 @@ function Malice:update(dt, player, world, enemies)
   self.age = self.age + dt
   self.animationTime = self.animationTime + dt
   self.hitFlashTimer = math.max(0, (self.hitFlashTimer or 0) - dt)
+  self.squashTime = (self.squashTime or 0) + dt
   self.stateTimer = (self.stateTimer or 0) - dt
 
-  if self.phase ~= 2 and self.health <= self.maxHealth * 0.5 then
-    self:enterPhaseTwo(enemies)
-  end
-
-  if self.phase == 2 then
-    if self.state == 'p2_drift' then
-      local left, right, top, bottom = roomBounds(world, 96, 96, 96)
-      local dirX, dirY = toward(self.x, self.y, player.x, player.y)
-      self.x = clamp(self.x + dirX * 135 * dt, left, right)
-      self.y = clamp(self.y + dirY * 135 * dt, top, bottom)
-      if math.abs(dirX) > 0.01 then
-        self.facingLeft = dirX < 0
-      end
-      if self.stateTimer <= 0 then
-        self.state, self.stateTimer = 'p2_telegraph', 0.55
-        self.particleTimer = 0
-      end
-    elseif self.state == 'p2_telegraph' then
-      if self.stateTimer <= 0 then
-        self:beginCharge(player, world, 1)
-      end
-    elseif self.state == 'p2_charge' then
-      if (self.chargePauseTimer or 0) > 0 then
-        self.chargePauseTimer = math.max(0, self.chargePauseTimer - dt)
-        if self.chargePauseTimer <= 0 then
-          self:beginCharge(player, world, 2)
-        end
+  if self.state == 'aim' then
+    local x, y = self:linePoint(self.startAlong, world)
+    local arrived = self:glide(dt, x, y, AIM_GLIDE_SPEED)
+    if self.stateTimer <= 0 and arrived then
+      self.state = 'dash'
+      self:squash('launch')
+    end
+  elseif self.state == 'dash' then
+    local low, period = dashSpan(self, world)
+    local speed = self.axis == 'x' and DASH_SPEED_X or DASH_SPEED_Y
+    self.travelled = math.min(period * DASH_PASSES, self.travelled + speed * dt)
+    local raw = self.startAlong + self.direction * self.travelled
+    local along = low + (raw - low) % period
+    self.x, self.y = self:linePoint(along, world)
+    -- Count wraps: each time he reappears on the far side.
+    local first = self.direction > 0 and (low + period - self.startAlong)
+      or (self.startAlong - low)
+    local wraps = math.max(0, math.floor((self.travelled - first) / period) + 1)
+    if wraps > self.pass then
+      self.pass = wraps
+      self:squash('wrap')
+    end
+    self.shotTimer = self.shotTimer - dt
+    if self.shotTimer <= 0 then
+      self.shotTimer = DRIP_INTERVAL
+      self:drip(player, world)
+    end
+    if self.travelled >= period * DASH_PASSES then
+      self.state, self.stateTimer = 'dizzy', DIZZY_TIME
+      self:squash('stop')
+    end
+  elseif self.state == 'dizzy' then
+    if self.stateTimer <= 0 then
+      -- Leave sideways off the dash line, towards the roomier side.
+      local centreX, centreY = world.width / 2, world.height / 2
+      local angle
+      if self.axis == 'x' then
+        angle = (self.y < centreY and 1 or -1) * math.pi / 2
       else
-        local left, right, top, bottom = roomBounds(world, 96, 96, 96)
-        local _, _, distance = toward(self.x, self.y, self.chargeTargetX, self.chargeTargetY)
-        local step = math.min(distance, MALICE_CHARGE_SPEED * dt)
-        local nextX = self.x + self.chargeDirX * step
-        local nextY = self.y + self.chargeDirY * step
-        local clampedX = clamp(nextX, left, right)
-        local clampedY = clamp(nextY, top, bottom)
-        local hitBoundary = clampedX ~= nextX or clampedY ~= nextY
-        self.x, self.y = clampedX, clampedY
-        if math.abs(self.chargeDirX) > 0.01 then
-          self.facingLeft = self.chargeDirX < 0
-        end
-        if distance <= step or hitBoundary then
-          if self.chargeDashIndex == 1 then
-            self.chargePauseTimer = MALICE_CHARGE_PAUSE
-          else
-            self.state, self.stateTimer = 'p2_burst', 0.32
-            self:fireShadowRing()
-          end
-        end
+        angle = self.x < centreX and 0 or math.pi
       end
-    elseif self.state == 'p2_burst' then
-      if self.stateTimer <= 0 then
-        self:fireShadowVolley(player)
-        self.state, self.stateTimer = 'p2_drift', randomBetween(1.1, 1.7)
-      end
-    else
-      self.state, self.stateTimer = 'p2_drift', randomBetween(1.1, 1.7)
+      angle = angle + randomBetween(-0.7, 0.7)
+      self.driftX, self.driftY = math.cos(angle), math.sin(angle)
+      self.state, self.stateTimer = 'recoil', RECOIL_TIME
+      self:squash('recover')
     end
-  elseif self.state == 'drift' then
-    local left, right, top, bottom = roomBounds(world, 110, 120, 150)
-    local dirX, dirY, distance = toward(self.x, self.y, self.targetX, self.targetY)
-    if distance < 12 then
-      self.targetX = randomBetween(left, right)
-      self.targetY = randomBetween(top, bottom)
-    else
-      local step = math.min(distance, MALICE_DRIFT_SPEED * dt)
-      self.x, self.y = self.x + dirX * step, self.y + dirY * step
+  elseif self.state == 'recoil' then
+    self.x = clamp(self.x + self.driftX * RECOIL_SPEED * dt, self.roomLeft, self.roomRight)
+    self.y = clamp(self.y + self.driftY * RECOIL_SPEED * dt, self.roomTop, self.roomBottom)
+    if math.abs(self.driftX) > 0.2 then
+      self.facingLeft = self.driftX < 0
     end
     if self.stateTimer <= 0 then
-      self.attack = self:chooseAttack(enemies)
-      self.state, self.stateTimer = 'telegraph', MALICE_TELEGRAPH_TIME
+      self.targetX, self.targetY = self.x, self.y
+      self:beginFly()
     end
-  elseif self.state == 'telegraph' then
+  elseif self.state == 'wind' then
+    self.facingLeft = player.x < self.x
     if self.stateTimer <= 0 then
-      self.state, self.stateTimer = 'attack', MALICE_ATTACK_TIME
-      if self.attack == 'summon' then
-        self:summon(player, world, enemies)
-      elseif self.attack == 'burst' then
-        self:fireBurst(player)
+      self:fireBurst(player)
+      self.state, self.stateTimer = 'burst', BURST_TIME
+      self:squash('stop')
+    end
+  elseif self.state == 'burst' then
+    if self.stateTimer <= 0 then
+      self:beginAim(player, world)
+    end
+  else -- fly (also catches any unknown state from an old save)
+    self.state = 'fly'
+    if self:glide(dt, self.targetX, self.targetY, FLY_SPEED) then
+      self.targetX = randomBetween(self.roomLeft, self.roomRight)
+      self.targetY = randomBetween(self.roomTop, self.roomBottom)
+    end
+    if math.abs(self.targetX - self.x) > 8 then
+      self.facingLeft = self.targetX < self.x
+    end
+    if self.stateTimer <= 0 then
+      if math.random() < BURST_CHANCE then
+        self.state, self.stateTimer = 'wind', WIND_TIME
+        self:squash('windup')
       else
-        self:fireFan(player)
-        self.volleyTimer = SECOND_VOLLEY_DELAY
+        self:beginAim(player, world)
       end
-    end
-  else
-    if self.volleyTimer then
-      self.volleyTimer = self.volleyTimer - dt
-      if self.volleyTimer <= 0 then
-        self.volleyTimer = nil
-        self:fireFan(player)
-      end
-    end
-    if self.stateTimer <= 0 then
-      self.volleyTimer = nil
-      self.state = 'drift'
-      self.stateTimer = randomBetween(MALICE_DRIFT_LOW, MALICE_DRIFT_HIGH)
     end
   end
 
-  self:updateParticles(dt)
   self:updateShots(dt, player, world)
-  if self.age > MALICE_CONTACT_GRACE and touching(self, player, MALICE_CONTACT_RADIUS) then
+  if self.age > CONTACT_GRACE and touching(self, player, CONTACT_RADIUS) then
     player:takeDamage(nil, 'boss')
   end
 end
 
-function Malice:draw(camera)
-  local x, y = self.x - camera.x, self.y - camera.y
-  local bob = self:bobOffset()
-  local alpha, shake = 1, 0
-  if self.deathSequence then
-    local remaining = self.deathSequence.timer / self.deathSequence.duration
-    alpha, shake = remaining, math.random(-4, 4)
+----------------------------------------------------------------------
+-- Drawing
+----------------------------------------------------------------------
+
+-- Snaps to whole source pixels, as the sliding door halves do.
+local function snapArt(value)
+  return math.floor(value / SCALE + 0.5) * SCALE
+end
+
+local function stepOf(time)
+  return math.floor(time * STEP_FPS)
+end
+
+function Dummy:squashScale()
+  local steps = self.squashName and SQUASH[self.squashName]
+  if steps then
+    local index = stepOf(self.squashTime or 0) + 1
+    local holds = self.squashName == 'windup' and (self.state == 'aim' or self.state == 'wind')
+      or self.squashName == 'launch' and self.state == 'dash'
+    if steps[index] then
+      return steps[index][1], steps[index][2]
+    elseif holds then
+      return steps[#steps][1], steps[#steps][2]
+    end
+  end
+  -- Idle flight: a gentle stepped breathe.
+  local breathe = math.sin(stepOf(self.animationTime) / STEP_FPS * 6) * 0.035
+  return 1 + breathe, 1 - breathe
+end
+
+function Dummy:bobOffset()
+  if self.state == 'dash' then
+    return 0 -- stays on the warned line
+  end
+  return math.floor(math.sin(stepOf(self.animationTime) / STEP_FPS * 4) * 4 + 0.5) * SCALE
+end
+
+local function drawWarningLine(self, camera)
+  local world = self.world
+  if self.state ~= 'aim' or not world then
+    return
+  end
+  local low, period = dashSpan(self, world)
+  local points = {}
+  for index = 0, 48 do
+    local x, y = self:linePoint(low + period * index / 48, world)
+    points[#points + 1] = x - camera.x
+    points[#points + 1] = y - camera.y
+  end
+  local lit = stepOf(self.animationTime) % 4 < 2
+  local previousWidth = love.graphics.getLineWidth()
+  love.graphics.setLineWidth(36)
+  love.graphics.setColor(1, 0.05, 0.05, lit and 0.2 or 0.12)
+  love.graphics.line(points)
+  love.graphics.setLineWidth(6)
+  love.graphics.setColor(1, 0.1, 0.08, lit and 0.95 or 0.6)
+  love.graphics.line(points)
+  love.graphics.setLineWidth(previousWidth)
+end
+
+function Dummy:drawShots(camera)
+  for _, shot in ipairs(self.projectiles) do
+    local x = snapArt(shot.x - camera.x)
+    local y = snapArt(shot.y - camera.y)
+    local image = shot.kind == 'homing' and art.homing
+      or shot.kind == 'large' and art.large or art.shot
+    love.graphics.setColor(1, 1, 1, 1)
+    if image then
+      love.graphics.draw(image, x, y, 0, SCALE, SCALE,
+        image:getWidth() / 2, image:getHeight() / 2)
+    else
+      love.graphics.setColor(shot.kind == 'homing' and 0.7 or 0.55, 0.8, 1, 1)
+      love.graphics.circle('fill', x, y, shot.radius)
+    end
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Every piece is placed in sheet pixels inside one transform, so the squash deforms him
+-- as a whole. The raw calls keep PixelGrid from rounding the fractional scale away.
+function Dummy:drawBody(x, y, scaleX, scaleY)
+  local raw = PixelGrid.raw
+  local draw = raw and raw.draw or love.graphics.draw
+  local scale = raw and raw.scale or love.graphics.scale
+  local mirror = self.facingLeft and -1 or 1
+  local head = 'frown'
+  if self.state == 'dash' or self.state == 'aim' then
+    head = 'side'
+  elseif self.state == 'wind' or self.state == 'burst' then
+    head = 'laugh'
   end
 
-  love.graphics.setColor(0, 0, 0, 0.28 * alpha)
-  love.graphics.ellipse('fill', math.floor(x), math.floor(y + (self.phase == 2 and 84 or 122)),
-    self.phase == 2 and 48 or 62 - bob, 14)
+  love.graphics.push()
+  love.graphics.translate(x, y + SQUASH_PIVOT_Y * SCALE)
+  scale(scaleX, scaleY)
+  local function piece(name, place)
+    local size = PIECES[name]
+    local offsetX = place[1] * SCALE * mirror
+    local offsetY = (place[2] - SQUASH_PIVOT_Y) * SCALE
+    -- The profile head is drawn facing left on the sheet, unlike the rest.
+    local flip = name == 'side' and -mirror or mirror
+    if art.sheet then
+      draw(art.sheet, art.quads[name], offsetX, offsetY, 0, flip * SCALE, SCALE,
+        size[3] / 2, size[4] / 2)
+    else
+      love.graphics.rectangle('fill', offsetX - size[3], offsetY - size[4],
+        size[3] * SCALE, size[4] * SCALE)
+    end
+  end
+  piece('stick', LAYOUT.stick)
+  piece('bristles', LAYOUT.bristles)
+  piece('body', LAYOUT.body)
+  if head == 'side' then -- the hat sits back, so the profile's purple eye still shows
+    piece('hat', LAYOUT.sideHat)
+    piece(head, LAYOUT.head)
+  else
+    piece(head, LAYOUT.head)
+    piece('hat', LAYOUT.hat)
+  end
+  love.graphics.pop()
+end
 
+function Dummy:draw(camera)
+  local x, y = self.x - camera.x, self.y - camera.y
+  local alpha, shake = 1, 0
+  local scaleX, scaleY = self:squashScale()
+  if self.deathSequence then
+    local remaining = self.deathSequence.timer / self.deathSequence.duration
+    local step = stepOf(self.deathSequence.duration - self.deathSequence.timer)
+    alpha, shake = remaining, (step % 2 == 0 and -4 or 4)
+    local pose = SQUASH.stop[step % #SQUASH.stop + 1]
+    scaleX, scaleY = pose[1], pose[2]
+  elseif self.state == 'dizzy' then
+    shake = (math.floor(stepOf(self.animationTime) / 2) % 4 - 1.5) * 4
+  end
+
+  drawWarningLine(self, camera)
+  love.graphics.setColor(0, 0, 0, 0.28 * alpha)
+  love.graphics.ellipse('fill', snapArt(x), snapArt(y + 128), 60, 14)
+
+  local drawX, drawY = snapArt(x + shake), snapArt(y + self:bobOffset())
   love.graphics.setColor(1, 1, 1, alpha)
   local Renderer = require('renderer')
   local previousShader
   if self.hitFlashTimer > 0 then
     previousShader = Renderer.beginRedFlash(math.min(1, self.hitFlashTimer / HIT_FLASH_TIME))
   end
-  if self.phase == 2 then
-    local sheet = SHEETS.malice_head
-    local pulse = math.sin(self.animationTime * 5.2)
-    local scaleX, scaleY = 1 + pulse * 0.025, 1 - pulse * 0.025
-    if self.state == 'p2_telegraph' then
-      local telegraph = 1 - clamp(self.stateTimer / 0.55, 0, 1)
-      scaleX, scaleY = scaleX * (1 + 0.045 * telegraph), scaleY * (1 - 0.09 * telegraph)
-    elseif self.state == 'p2_charge' and (self.chargePauseTimer or 0) <= 0 then
-      scaleX, scaleY = scaleX * 1.1, scaleY * 0.94
-    end
-    if sheet.image then
-      local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
-      draw(sheet.image, sheet.quads[1], math.floor(x + shake), math.floor(y + bob), 0,
-        (self.facingLeft and -1 or 1) * SCALE * scaleX, SCALE * scaleY,
-        sheet.width / 2, sheet.height / 2)
-    else
-      love.graphics.rectangle('fill', math.floor(x + shake - sheet.width * scaleX),
-        math.floor(y + bob - sheet.height * scaleY),
-        sheet.width * 2 * scaleX, sheet.height * 2 * scaleY)
-    end
-  else
-    drawFrame('malice', self:frame(), x + shake, y + bob)
-  end
+  self:drawBody(drawX, drawY, scaleX, scaleY)
   if self.hitFlashTimer > 0 then
     Renderer.endRedFlash(previousShader)
   end
 
-  for _, particle in ipairs(self.particles) do
-    local remaining = particle.life / particle.maxLife
-    if particle.crimson then
-      love.graphics.setColor(0.72, 0.03, 0.1, 1 - remaining * 0.4)
-    else
-      love.graphics.setColor(0.09, 0.02, 0.06, 1 - remaining * 0.4)
+  if self.state == 'dizzy' and self.alive then -- stars circling the hat
+    local turn = stepOf(self.animationTime) / STEP_FPS * 5
+    for index = 0, 2 do
+      local angle = turn + index * math.pi * 2 / 3
+      local starX = snapArt(drawX + math.cos(angle) * 58)
+      local starY = snapArt(drawY - 190 + math.sin(angle) * 14)
+      love.graphics.setColor(1, 0.86, 0.3, 1)
+      love.graphics.rectangle('fill', starX - 6, starY - 2, 12, 4)
+      love.graphics.rectangle('fill', starX - 2, starY - 6, 4, 12)
     end
-    local particleX, particleY
-    if particle.worldX then
-      particleX, particleY = particle.worldX - camera.x, particle.worldY - camera.y
-    else
-      particleX = x + particle.offsetX * remaining
-      particleY = y + bob + particle.offsetY * remaining
-    end
-    love.graphics.rectangle('fill',
-      math.floor(particleX - particle.size / 2),
-      math.floor(particleY - particle.size / 2), particle.size, particle.size)
   end
 
-  for _, shot in ipairs(self.projectiles) do
-    local shotX, shotY = shot.x - camera.x, shot.y - camera.y
-    local shadowOrb = shot.kind == 'shadow_orb'
-    love.graphics.setColor(shadowOrb and 0.12 or 0.35, 0, shadowOrb and 0.08 or 0.04, 0.55)
-    love.graphics.circle('fill', math.floor(shotX - shot.velocityX * 0.035),
-      math.floor(shotY - shot.velocityY * 0.035), shot.radius - 3)
-    love.graphics.setColor(shadowOrb and 0.1 or 0.22, 0, shadowOrb and 0.06 or 0.03, 1)
-    love.graphics.circle('fill', math.floor(shotX), math.floor(shotY), shot.radius + 2)
-    love.graphics.setColor(shadowOrb and 0.55 or 0.76, 0.03, shadowOrb and 0.42 or 0.09, 1)
-    love.graphics.circle('fill', math.floor(shotX), math.floor(shotY), shot.radius)
-    love.graphics.setColor(1, 0.42, 0.4, 1)
-    love.graphics.circle('fill', math.floor(shotX - 3), math.floor(shotY - 3), 3)
-  end
+  self:drawShots(camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
 ----------------------------------------------------------------------
--- Saving a fight in progress
+-- Saves from before Dummy
 ----------------------------------------------------------------------
 
-local MINION_SAVE_FIELDS = { 'kind', 'x', 'y', 'health' }
-
--- Summoned minions aren't in the room's own enemy list, so they are saved separately.
-function Attic.packMinions(enemies)
-  local packed = {}
-  for _, enemy in ipairs(enemies) do
-    if enemy.summoned and enemy.alive then
-      local entry = {}
-      for _, field in ipairs(MINION_SAVE_FIELDS) do
-        entry[field] = enemy[field]
+-- Turns a saved run's Malice room into Dummy's and drops Dread. Malice's shadow minions
+-- were saved separately and are simply not restored.
+function Attic.migrateSave(snapshot)
+  for _, room in pairs(snapshot.rooms or {}) do
+    if room.bossType == 'malice' then
+      room.bossType = 'dummy'
+      room.name = "Dummy's Rafters"
+    end
+    local list = room.enemies or {}
+    for index = #list, 1, -1 do
+      if list[index].type == 'dread' then
+        table.remove(list, index)
+      elseif list[index].type == 'malice' then
+        list[index].type = 'dummy'
       end
-      packed[#packed + 1] = entry
     end
   end
-  return packed
-end
-
-function Attic.restoreMinions(packed, enemies)
-  for _, entry in ipairs(packed or {}) do
-    if MINION_KINDS[entry.kind] then
-      local minion = Minion.new(entry.kind, entry.x, entry.y)
-      minion.health = entry.health or minion.health
-      enemies[#enemies + 1] = minion
+  local saved = snapshot.enemies or {}
+  for index = #saved, 1, -1 do
+    if saved[index].kind == 'dread' then
+      table.remove(saved, index)
     end
+  end
+  if snapshot.malice and not snapshot.dummy then
+    local old = snapshot.malice -- only the fight's progress carries over
+    snapshot.dummy = { health = old.health, maxHealth = old.maxHealth, alive = old.alive }
   end
 end
 
