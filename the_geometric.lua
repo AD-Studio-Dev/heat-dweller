@@ -149,7 +149,7 @@ end
 
 function TheGeometric:updateHeadPositions()
   local count = #self.heads
-  local orbitRadius = count == 1 and 176 or count == 2 and 190 or 208
+  local orbitRadius = count == 1 and 125 or count == 2 and 135 or 145
   for _, head in ipairs(self.heads) do
     local angle = self.headOrbitAngle + head.orbitOffset
     head.x = self.x + math.cos(angle) * orbitRadius

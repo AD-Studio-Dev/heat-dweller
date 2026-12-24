@@ -99,12 +99,10 @@ function Progression.has(profile, id)
   return false
 end
 
--- The floor whose boss ends a run.
-function Progression.finalFloor(profile)
-  if profile.skyUnlocked then
-    return Progression.SKY
-  end
-  return profile.roofUnlocked and Progression.ROOF or Progression.ATTIC
+-- The floor whose boss ends a run. The Roof and the Sky are dormant, so this is always
+-- the Attic, whatever an older profile has unlocked.
+function Progression.finalFloor()
+  return Progression.ATTIC
 end
 
 function Progression.newUnlocks()
@@ -137,15 +135,6 @@ function Progression.recordWin(profile, run, unlocks)
   award(14, attic >= 10)
   award(8, run.floorIndex == Progression.ATTIC and run.characterName == 'Stella')
   award(13, run.finished and (run.itemCount or 0) >= 10)
-
-  if attic >= Progression.ROOF_UNLOCK_WINS and not profile.roofUnlocked then
-    profile.roofUnlocked = true
-    unlocks.floors[#unlocks.floors + 1] = 'The Roof'
-  end
-  if (profile.roofWins or 0) >= Progression.SKY_UNLOCK_WINS and not profile.skyUnlocked then
-    profile.skyUnlocked = true
-    unlocks.floors[#unlocks.floors + 1] = 'The Sky'
-  end
   return awarded
 end
 

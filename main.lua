@@ -162,7 +162,7 @@ local characters = {
     imagePath = 'resources/gfx/ui/mainmenu/characterselect_matthew.png',
     spriteSheetPath = 'resources/gfx/characters/characters_001_matthew.png',
     -- Shown on Character Select (hearts, not HP). Gameplay values live on the player.
-    stats = { hearts = 3, speed = 350, damage = 3, range = 540, attackSpeed = '2.75', luck = 0 },
+    stats = { hearts = 3, speed = 350, damage = 3, range = 380, attackSpeed = '2.75', luck = 0 },
   },
   {
     name = 'Stella',
@@ -174,7 +174,7 @@ local characters = {
     spriteSheetPath = 'resources/gfx/characters/characters_002_stella.png',
     -- Glass cannon: 2 red hearts (20 HP each), +1.5 damage, faster, +1 luck.
     startMaxHealth = 40, speed = 390, damageBonus = 1.5, luckBonus = 1,
-    stats = { hearts = 2, speed = 390, damage = 4.5, range = 540, attackSpeed = '2.75', luck = 1 },
+    stats = { hearts = 2, speed = 390, damage = 4.5, range = 380, attackSpeed = '2.75', luck = 1 },
   },
 }
 
@@ -190,11 +190,10 @@ local function floorTypeForIndex(index)
 end
 
 -- Room geometry and screen fitting. The whole game renders to ONE fixed 16:9
--- canvas (1344 x 756) that is scaled to the window by a WHOLE-NUMBER factor,
--- centered, with dark "outer space" around it. The playable room (1344 x 704, a
--- 21 x 11 grid of 64 px tiles) sits in the middle of the canvas; the 26 px left
--- over at the top and bottom belongs to the stone wall frame, so the framed room
--- fills the canvas exactly. Kept in ONE table because a Lua chunk can hold at
+-- canvas (1024 x 576) that is scaled to fill the window (see View.fit), centered,
+-- with dark "outer space" around any leftover. The room (960 x 576, a 15 x 9 grid
+-- of 64 px tiles) spans the full canvas height; the 32 px left over at each side
+-- belongs to the stone wall frame. Kept in ONE table because a Lua chunk can hold at
 -- most 200 top-level locals.
 local View = {
   TILE_SIZE = 64,
@@ -204,8 +203,8 @@ local View = {
   DOOR_EDGE = 104,     -- how close to a wall the player must be to use its door
   ENTRY_OFFSET = 120,  -- where the player appears after coming through a door
 }
-View.ROOM_WIDTH, View.ROOM_HEIGHT = 21 * View.TILE_SIZE, 11 * View.TILE_SIZE
-View.CANVAS_WIDTH, View.CANVAS_HEIGHT = 1344, 756 -- exactly 16:9
+View.ROOM_WIDTH, View.ROOM_HEIGHT = 15 * View.TILE_SIZE, 9 * View.TILE_SIZE
+View.CANVAS_WIDTH, View.CANVAS_HEIGHT = 1024, 576 -- exactly 16:9
 -- Where the room's (0, 0) lands inside the canvas.
 View.ROOM_OFFSET_X = (View.CANVAS_WIDTH - View.ROOM_WIDTH) / 2
 View.ROOM_OFFSET_Y = (View.CANVAS_HEIGHT - View.ROOM_HEIGHT) / 2
@@ -292,7 +291,7 @@ function View.fireShotgun(spawn, dirX, dirY, sticky)
     if shot then
       local speed = 0.9 + math.random() * 0.2
       shot.vx, shot.vy = shot.vx * speed, shot.vy * speed
-      shot.maxRange = 540 * (0.75 + math.random() * 0.15)
+      shot.maxRange = 380 * (0.75 + math.random() * 0.15)
       shot.damageMultiplier = (shot.damageMultiplier or 1) * pelletDamage
       View.assignSweatTier(shot) -- after the pellet multiplier, so pellets read smaller
     end
@@ -400,7 +399,7 @@ function View.updateBloodBursts(dt)
       -- enemy's centre (kept inside the playable floor).
       local wall = world.wall or 64
       local poolX = math.max(wall, math.min(world.width - wall, burst.x))
-      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 24))
+      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 20))
       View.addBloodPool(poolX, poolY, 2, 0.5)
     end
     if burst.elapsed >= burst.duration then
@@ -1191,29 +1190,11 @@ end
 
 -- Canvas -> window fit, in PHYSICAL PIXELS.
 --
--- The 1344x756 canvas is drawn at a whole-number scale,
---   floor(min(pixelWidth / 1344, pixelHeight / 756)),
--- and centred with floored whole-pixel margins, so every texel maps to an exact
--- block of screen pixels (1080p -> 1x, 1440p -> 1x, 4K -> 2x). Whatever is left
--- over is the dark starfield. Only a window smaller than the canvas (floor would
--- give 0) falls back to a fractional fit so the room stays visible.
---
--- Set View.FIT_ROOM_TO_HEIGHT = true to instead crop the empty 26 px bands and
--- fit the room's wall frame to the window height during gameplay. That makes the
--- walls touch the top and bottom, but the scale is then fractional on most
--- monitors, so it trades away the strict pixel grid.
-View.FIT_ROOM_TO_HEIGHT = false
-View.ROOM_VIEW_STATES = {
-  playing = true, paused = true, boss_intro = true, item_selector = true,
-  debug_spawner = true, cultist_choice = true, floor_transition = true, room_transition = true,
-}
-
-function View.viewRect()
-  if View.FIT_ROOM_TO_HEIGHT and View.ROOM_VIEW_STATES[gameState] then
-    return View.ROOM_OFFSET_X, View.ROOM_OFFSET_Y, View.ROOM_WIDTH, View.ROOM_HEIGHT
-  end
-  return 0, 0, View.CANVAS_WIDTH, View.CANVAS_HEIGHT
-end
+-- The 1024x576 canvas is scaled by min(pixelWidth / 1024, pixelHeight / 576), so on a
+-- 16:9 or wider window the top and bottom walls touch the window edges, and centred
+-- with floored whole-pixel margins. The scale can be fractional (1366x768 -> 1.33x);
+-- filtering stays 'nearest', so some art pixels then cover one more screen pixel than
+-- their neighbours. 1024x576 multiples (and 1152p, 1728p ...) are exact.
 
 -- Real drawable size in physical pixels (love.graphics.getDimensions would be
 -- logical points on a high-DPI display) and the points-to-pixels factor.
@@ -1228,16 +1209,9 @@ end
 -- Returns scale, offsetX, offsetY in physical pixels.
 function View.fit()
   local width, height = View.pixelSize()
-  local viewX, viewY, viewWidth, viewHeight = View.viewRect()
-  local fitted = math.min(width / viewWidth, height / viewHeight)
-  local scale = fitted
-  if not View.FIT_ROOM_TO_HEIGHT and fitted >= 1 then
-    scale = math.floor(fitted)
-  elseif View.FIT_ROOM_TO_HEIGHT then
-    scale = fitted
-  end
-  local offsetX = math.floor((width - viewWidth * scale) / 2 - viewX * scale)
-  local offsetY = math.floor((height - viewHeight * scale) / 2 - viewY * scale)
+  local scale = math.min(width / View.CANVAS_WIDTH, height / View.CANVAS_HEIGHT)
+  local offsetX = math.floor((width - View.CANVAS_WIDTH * scale) / 2)
+  local offsetY = math.floor((height - View.CANVAS_HEIGHT * scale) / 2)
   return scale, offsetX, offsetY
 end
 
@@ -2471,6 +2445,7 @@ saveRun = function()
   local snapshot = {
     version = 1,
     seed = runSeed,
+    roomWidth = world.width, -- saves from other room sizes can't be resumed
     world = {
       floorIndex = world.floorIndex,
       floorType = world.floorType,
@@ -2597,6 +2572,10 @@ continueRun = function()
       or type(snapshot.player.x) ~= 'number' or type(snapshot.player.y) ~= 'number'
       or type(snapshot.seed) ~= 'number' then
     return false, 'The saved run is invalid or uses an unsupported version.'
+  end
+
+  if snapshot.roomWidth ~= View.ROOM_WIDTH then
+    return false, 'This run was saved with the old, larger rooms. Please start a new run.'
   end
 
   runSeed = snapshot.seed

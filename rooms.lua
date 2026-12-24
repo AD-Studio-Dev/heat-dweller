@@ -8,9 +8,7 @@ Rooms.floorTypes = {
   'kitchen',
   'bedroom',
   'attic',
-  'roof',
-  'sky',
-}
+} -- the Attic is the final floor; Roof / Sky code below is dormant
 
 local floorNames = {
   basement = 'Basement',
@@ -150,12 +148,12 @@ local function makeRandom(seed)
   end
 end
 
--- Every room is a 21 x 11 tile grid (1344 x 704 px, 64 px tiles).
+-- Every room is a 15 x 9 tile grid (960 x 576 px, 64 px tiles).
 -- The outer ring of tiles is the stone wall frame (see renderer.lua).
--- Walls/obstacles stay inside the playable interior (tile columns 1-19, rows 1-9),
--- off the center lane the player spawns in, and clear of all four doorways.
+-- Walls/obstacles stay inside the playable interior (tile columns 1-13, rows 1-7),
+-- off the center tile the player spawns on, and clear of all four doorways.
 local TILE = 64
-Rooms.TILE, Rooms.WIDTH, Rooms.HEIGHT = TILE, 21 * TILE, 11 * TILE
+Rooms.TILE, Rooms.WIDTH, Rooms.HEIGHT = TILE, 15 * TILE, 9 * TILE
 
 -- Box blocks are whole-tile rectangles: the collision box is exactly the area the
 -- boxes are drawn over (main.lua draws one box per tile cell of this rectangle).
@@ -171,10 +169,10 @@ end
 -- Density limits. None of this draws a random number, so seeded floors keep the same
 -- room graph, enemy placement and layout rolls; only over-full layouts get trimmed.
 local MAX_BEDS_PER_ROOM = 1
--- Most box tiles (1 tile = 64 x 64 px) one room may contain, by floor. A room is 19 x 9
--- walkable tiles, so boxes alone take at most about 5% of it (2% to 5%).
-local MAX_BOX_TILES = { default = 8, living_room = 6, kitchen = 6, bedroom = 4 }
-local BOSS_ROOM_MAX_BOX_TILES = 4 -- boss rooms: room to dodge and fight
+-- Most box tiles (1 tile = 64 x 64 px) one room may contain, by floor. A room is 13 x 7
+-- walkable tiles, so boxes alone take at most about 5% of it.
+local MAX_BOX_TILES = { default = 5, living_room = 4, kitchen = 4, bedroom = 3 }
+local BOSS_ROOM_MAX_BOX_TILES = 2 -- boss rooms: room to dodge and fight
 
 local function boxTiles(rect)
   return (rect.width / TILE) * (rect.height / TILE)
@@ -213,13 +211,13 @@ local function makeLayout(random, floorType)
   local pattern = random(1, 4)
   local walls
   if pattern == 1 then -- two 1x3 pillars
-    walls = { tileRect(random(3, 7), random(1, 3), 1, 3), tileRect(random(13, 17), random(5, 7), 1, 3) }
-  elseif pattern == 2 then -- two 5x1 bars, above and below the center lane
-    walls = { tileRect(random(3, 13), 3, 5, 1), tileRect(random(3, 13), 7, 5, 1) }
-  elseif pattern == 3 then -- one 2x4 block on the right
-    walls = { tileRect(random(14, 16), random(2, 4), 2, 4) }
+    walls = { tileRect(random(3, 5), random(1, 2), 1, 3), tileRect(random(9, 11), random(4, 5), 1, 3) }
+  elseif pattern == 2 then -- two 3x1 bars, top left and bottom right of the center
+    walls = { tileRect(random(2, 4), 2, 3, 1), tileRect(random(8, 10), 6, 3, 1) }
+  elseif pattern == 3 then -- one 2x3 block on the right
+    walls = { tileRect(random(9, 10), random(2, 3), 2, 3) }
   else -- two 2x2 blocks
-    walls = { tileRect(random(3, 7), random(2, 4), 2, 2), tileRect(random(13, 16), random(5, 7), 2, 2) }
+    walls = { tileRect(random(3, 4), random(2, 3), 2, 2), tileRect(random(9, 10), random(4, 5), 2, 2) }
   end
 
   local layout = {
@@ -246,17 +244,17 @@ local function makeLayout(random, floorType)
   end
 
   if floorType == 'living_room' then
-    obstacle(160, 160, 240, 96, 'couch')
-    obstacle(960, 448, 128, 96, 'table')
+    obstacle(128, 128, 240, 96, 'couch')
+    obstacle(704, 352, 128, 96, 'table')
   elseif floorType == 'kitchen' then
-    obstacle(160, 160, 256, 80, 'counter')
-    obstacle(896, 512, 256, 80, 'cabinet')
+    obstacle(128, 128, 256, 80, 'counter')
+    obstacle(576, 368, 256, 80, 'cabinet')
   elseif floorType == 'bedroom' then
-    obstacle(160, 160, 256, 128, 'bed')
-    obstacle(960, 512, 128, 80, 'dresser')
+    obstacle(128, 128, 256, 128, 'bed')
+    obstacle(704, 368, 128, 80, 'dresser')
   elseif floorType == 'attic' then
-    obstacle(160, 128, 96, 128, 'crate')
-    obstacle(960, 448, 96, 160, 'crate')
+    obstacle(128, 128, 96, 128, 'crate')
+    obstacle(704, 320, 96, 160, 'crate')
     layout.decorations[#layout.decorations + 1] = { type = 'cobweb', x = 70, y = 70 }
     layout.decorations[#layout.decorations + 1] = { type = 'cobweb', x = Rooms.WIDTH - 70, y = 70 }
     layout.decorations[#layout.decorations + 1] = { type = 'rafter', y = 110 }
@@ -265,9 +263,9 @@ local function makeLayout(random, floorType)
     layout.decorations[#layout.decorations + 1] = { type = 'roof_edge' }
   elseif floorType == 'sky' then
     obstacle(96, 100, 160, 34, 'cloud_platform')
-    obstacle(1040, 560, 180, 34, 'cloud_platform')
-    layout.decorations[#layout.decorations + 1] = { type = 'cloud', x = 150, y = 520, scale = 1.4 }
-    layout.decorations[#layout.decorations + 1] = { type = 'cloud', x = 1100, y = 200, scale = 1.8 }
+    obstacle(656, 420, 180, 34, 'cloud_platform')
+    layout.decorations[#layout.decorations + 1] = { type = 'cloud', x = 150, y = 420, scale = 1.4 }
+    layout.decorations[#layout.decorations + 1] = { type = 'cloud', x = 760, y = 200, scale = 1.8 }
   end
 
   if floorType == 'attic' then -- smaller blocks, still snapped to whole tiles
@@ -317,9 +315,9 @@ end
 -- (shots couldn't reach them and the room would never clear).
 local function makeSkyEnemies(random, layout)
   local slots = {
-    { 480, 224 }, { 672, 224 }, { 864, 224 },
-    { 480, 480 }, { 672, 480 }, { 864, 480 },
-    { 576, 352 }, { 768, 352 },
+    { 288, 192 }, { 480, 192 }, { 672, 192 },
+    { 288, 384 }, { 480, 384 }, { 672, 384 },
+    { 384, 288 }, { 576, 288 },
   }
   local free = {}
   for _, slot in ipairs(slots) do
@@ -351,13 +349,13 @@ local function makeSkyEnemies(random, layout)
 end
 
 -- Ground enemies spawn on tile centers in the middle of the room (tile columns
--- 3-17, rows 3-7 = x 224-1120, y 224-480): inside the 960x640 room, away from the
+-- 3-11, rows 3-5 = x 224-736, y 224-352): inside the 960x576 room, away from the
 -- doorways the player arrives through, and not on any wall or obstacle.
 local function randomSpawn(random, layout)
   local x, y
-  for _ = 1, 12 do
-    x = random(3, 17) * TILE + TILE / 2
-    y = random(3, 7) * TILE + TILE / 2
+  for _ = 1, 40 do
+    x = random(3, 11) * TILE + TILE / 2
+    y = random(3, 5) * TILE + TILE / 2
     if not touchesRect(x, y, 48, layout.walls) and not touchesRect(x, y, 48, layout.obstacles) then
       break
     end

@@ -3,7 +3,7 @@ local Knockback = require('knockback')
 
 local projectileSpeed = 480
 local projectileRadius = 7 -- Tier 3 (the default size)
-local maxRange = 540
+local maxRange = 380
 -- 5 splash frames over 0.2 s = 25 FPS.
 local splashDuration = 0.2
 local DEFAULT_TIER, TIER_COUNT = 3, 5

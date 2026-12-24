@@ -228,7 +228,7 @@ function SecretRooms.stock(room, world, spawnItem, addPickup, random)
   if random() < SecretRooms.BRO_CHANCE then
     local kind = random() < 0.5 and 'cash' or 'flame'
     local side = random() < 0.5 and -1 or 1
-    Bros.add(room, kind, centerX + side * 340, centerY) -- outside the ring of loot
+    Bros.add(room, kind, centerX + side * 240, centerY) -- outside the ring of loot
   end
   return true
 end

@@ -29,8 +29,8 @@ local LAYOUT = {
   bristles = { -42, 34 },
   body = { -2, 20 },
   head = { 2, -22 },
-  hat = { 0, -65 },
-  sideHat = { -12, -60 },
+  hat = { -2, -56 },
+  sideHat = { -14, -46 },
 }
 local SQUASH_PIVOT_Y = 52 -- squash and stretch keep his feet still, like a door's threshold
 
@@ -70,7 +70,8 @@ local function buildPortrait()
   local out = love.image.newImageData(width, height)
   local function paste(piece, offset)
     local x, y, w, h = piece[1], piece[2], piece[3], piece[4]
-    local left = math.floor(width / 2 + offset[1] - w / 2)
+    -- The portrait faces left (as the art does), so the x offsets are mirrored.
+    local left = math.floor(width / 2 - offset[1] - w / 2)
     local top = math.floor(offset[2] + 100 - h / 2)
     for row = 0, h - 1 do
       for column = 0, w - 1 do
@@ -295,7 +296,6 @@ function Dummy:beginAim(player, world)
     self.startAlong = self.direction > 0 and top or bottom
   end
   self.travelled, self.pass, self.shotTimer = 0, 0, DRIP_INTERVAL
-  self.facingLeft = horizontal and self.direction < 0 or (not horizontal and player.x < self.x)
   self.state, self.stateTimer = 'aim', AIM_TIME
   self:squash('windup')
 end
@@ -409,6 +409,16 @@ function Dummy:beginFly(duration)
   self.state, self.stateTimer = 'fly', duration or randomBetween(FLY_LOW, FLY_HIGH)
 end
 
+-- He watches Matthew, except while lining up and flying a sideways dash, when he looks
+-- where he is going.
+function Dummy:updateFacing(player)
+  if (self.state == 'aim' or self.state == 'dash') and self.axis == 'x' then
+    self.facingLeft = self.direction < 0
+  else
+    self.facingLeft = player.x < self.x
+  end
+end
+
 function Dummy:update(dt, player, world)
   self.world = world
   self.roomLeft, self.roomRight, self.roomTop, self.roomBottom =
@@ -484,15 +494,11 @@ function Dummy:update(dt, player, world)
   elseif self.state == 'recoil' then
     self.x = clamp(self.x + self.driftX * RECOIL_SPEED * dt, self.roomLeft, self.roomRight)
     self.y = clamp(self.y + self.driftY * RECOIL_SPEED * dt, self.roomTop, self.roomBottom)
-    if math.abs(self.driftX) > 0.2 then
-      self.facingLeft = self.driftX < 0
-    end
     if self.stateTimer <= 0 then
       self.targetX, self.targetY = self.x, self.y
       self:beginFly()
     end
   elseif self.state == 'wind' then
-    self.facingLeft = player.x < self.x
     if self.stateTimer <= 0 then
       self:fireBurst(player)
       self.state, self.stateTimer = 'burst', BURST_TIME
@@ -508,9 +514,6 @@ function Dummy:update(dt, player, world)
       self.targetX = randomBetween(self.roomLeft, self.roomRight)
       self.targetY = randomBetween(self.roomTop, self.roomBottom)
     end
-    if math.abs(self.targetX - self.x) > 8 then
-      self.facingLeft = self.targetX < self.x
-    end
     if self.stateTimer <= 0 then
       if math.random() < BURST_CHANCE then
         self.state, self.stateTimer = 'wind', WIND_TIME
@@ -521,6 +524,7 @@ function Dummy:update(dt, player, world)
     end
   end
 
+  self:updateFacing(player)
   self:updateShots(dt, player, world)
   if self.age > CONTACT_GRACE and touching(self, player, CONTACT_RADIUS) then
     player:takeDamage(nil, 'boss')
@@ -626,8 +630,9 @@ function Dummy:drawBody(x, y, scaleX, scaleY)
     local size = PIECES[name]
     local offsetX = place[1] * SCALE * mirror
     local offsetY = (place[2] - SQUASH_PIVOT_Y) * SCALE
-    -- The profile head is drawn facing left on the sheet, unlike the rest.
-    local flip = name == 'side' and -mirror or mirror
+    -- LAYOUT is written for Dummy facing right. The heads, hat and body are drawn
+    -- facing left on the sheet, so they flip against the broom, which faces right.
+    local flip = (name == 'stick' or name == 'bristles') and mirror or -mirror
     if art.sheet then
       draw(art.sheet, art.quads[name], offsetX, offsetY, 0, flip * SCALE, SCALE,
         size[3] / 2, size[4] / 2)

@@ -81,7 +81,7 @@ end
 
 local function buttonRect(index)
   local width = love.graphics.getWidth()
-  return math.floor(width / 2) + (index == 1 and -300 or 40), 656, 260, 56
+  return math.floor(width / 2) + (index == 1 and -300 or 40), 508, 260, 52
 end
 
 local function buttonAt(x, y)
@@ -156,7 +156,7 @@ local function panel(x, y, width, height, title, font)
   love.graphics.setLineWidth(1)
   love.graphics.setFont(font)
   love.graphics.setColor(CRIMSON)
-  love.graphics.printf(title, x, y + 14, width, 'center')
+  love.graphics.printf(title, x, y + 10, width, 'center')
 end
 
 -- `fonts` = { title, big, small }; `background` is the menu's paper image (optional).
@@ -176,37 +176,37 @@ function Victory:draw(fonts, background)
 
   love.graphics.setFont(fonts.title)
   love.graphics.setColor(CRIMSON)
-  love.graphics.printf('YOU ESCAPED!', 0, 34, width, 'center')
+  love.graphics.printf('YOU ESCAPED!', 0, 12, width, 'center')
   love.graphics.setFont(fonts.big)
   love.graphics.setColor(INK)
-  love.graphics.printf('RUN COMPLETE - ' .. summary.floorName, 0, 116, width, 'center')
+  love.graphics.printf('RUN COMPLETE - ' .. summary.floorName, 0, 84, width, 'center')
 
   local small = fonts.small
   local line = small:getHeight()
-  local top, panelHeight = 168, 456
-  local left = math.floor((width - 1248) / 2)
+  local top, panelHeight = 120, 368
+  local left = math.floor((width - 1008) / 2) -- panels 264 + 440 + 272, 16 px gaps
 
   -- Final stats
-  panel(left, top, 336, panelHeight, 'FINAL STATS', fonts.big)
+  panel(left, top, 264, panelHeight, 'FINAL STATS', fonts.big)
   love.graphics.setFont(small)
   for index, stat in ipairs(summary.stats) do
-    local y = top + 68 + (index - 1) * 34
+    local y = top + 52 + (index - 1) * 30
     love.graphics.setColor(SOFT_INK)
-    love.graphics.print(stat[1], left + 24, y)
+    love.graphics.print(stat[1], left + 16, y)
     love.graphics.setColor(INK)
-    love.graphics.printf(stat[2], left + 24, y, 288, 'right')
+    love.graphics.printf(stat[2], left + 16, y, 232, 'right')
   end
 
   -- Collected items, two columns
-  local itemsX = left + 360
-  panel(itemsX, top, 480, panelHeight, 'ITEMS COLLECTED', fonts.big)
+  local itemsX = left + 280
+  panel(itemsX, top, 440, panelHeight, 'ITEMS COLLECTED', fonts.big)
   love.graphics.setFont(small)
-  local rows, rowHeight = 9, 40
+  local rows, rowHeight = 8, 38
   local shown = #summary.items > rows * 2 and rows * 2 - 1 or #summary.items
   for index = 1, shown do
     local entry = summary.items[index]
-    local x = itemsX + 20 + ((index - 1) % 2) * 226
-    local y = top + 64 + math.floor((index - 1) / 2) * rowHeight
+    local x = itemsX + 12 + ((index - 1) % 2) * 214
+    local y = top + 52 + math.floor((index - 1) / 2) * rowHeight
     love.graphics.setColor(CARD_SHADE)
     love.graphics.rectangle('fill', x, y, 36, 36, 4, 4)
     if entry.image then
@@ -217,44 +217,44 @@ function Victory:draw(fonts, background)
     end
     love.graphics.setColor(INK)
     local label = entry.name .. (entry.count > 1 and ' x' .. entry.count or '')
-    local _, wrapped = small:getWrap(label, 176)
+    local _, wrapped = small:getWrap(label, 160)
     local lines = math.min(2, math.max(1, #wrapped))
-    love.graphics.printf(label, x + 44, y + math.floor((36 - lines * line) / 2), 176, 'left')
+    love.graphics.printf(label, x + 44, y + math.floor((36 - lines * line) / 2), 160, 'left')
   end
   if shown < #summary.items then
     love.graphics.setColor(SOFT_INK)
     love.graphics.print('+' .. (#summary.items - shown) .. ' more',
-      itemsX + 20 + 226, top + 64 + (rows - 1) * rowHeight + 8)
+      itemsX + 12 + 214, top + 52 + (rows - 1) * rowHeight + 8)
   elseif #summary.items == 0 then
     love.graphics.setColor(SOFT_INK)
-    love.graphics.printf('No items this run.', itemsX, top + 90, 480, 'center')
+    love.graphics.printf('No items this run.', itemsX, top + 80, 440, 'center')
   end
 
   -- New unlocks
-  local unlockX = itemsX + 504
-  panel(unlockX, top, 384, panelHeight, 'NEW UNLOCKS', fonts.big)
+  local unlockX = itemsX + 456
+  panel(unlockX, top, 272, panelHeight, 'NEW UNLOCKS', fonts.big)
   love.graphics.setFont(small)
-  local y, limit = top + 64, top + panelHeight - 40
+  local y, limit = top + 52, top + panelHeight - 32
   for index, unlock in ipairs(summary.unlocks) do
-    local _, wrapped = small:getWrap(unlock.text, 340)
+    local _, wrapped = small:getWrap(unlock.text, 240)
     local blockHeight = math.max(1, #wrapped) * line + 10
     if y + blockHeight > limit then
       love.graphics.setColor(SOFT_INK)
-      love.graphics.print('+' .. (#summary.unlocks - index + 1) .. ' more', unlockX + 22, y)
+      love.graphics.print('+' .. (#summary.unlocks - index + 1) .. ' more', unlockX + 16, y)
       break
     end
     love.graphics.setColor(unlock.kind == 'achievement' and SOFT_INK or CRIMSON)
-    love.graphics.printf(unlock.text, unlockX + 22, y, 340, 'left')
+    love.graphics.printf(unlock.text, unlockX + 16, y, 240, 'left')
     y = y + blockHeight
   end
   if #summary.unlocks == 0 then
     love.graphics.setColor(SOFT_INK)
-    love.graphics.printf('Nothing new this time.', unlockX, top + 90, 384, 'center')
+    love.graphics.printf('Nothing new this time.', unlockX, top + 80, 272, 'center')
   end
 
   if summary.warning then
     love.graphics.setColor(CRIMSON)
-    love.graphics.printf(summary.warning, 24, 632, width - 48, 'center')
+    love.graphics.printf(summary.warning, 24, 490, width - 48, 'center')
   end
 
   for index, button in ipairs(BUTTONS) do
@@ -272,7 +272,7 @@ function Victory:draw(fonts, background)
       buttonWidth, 'center')
     if selected then
       love.graphics.setColor(INK)
-      love.graphics.polygon('fill', x - 12, buttonY + 28, x - 30, buttonY + 18, x - 30, buttonY + 38)
+      love.graphics.polygon('fill', x - 12, buttonY + 26, x - 30, buttonY + 16, x - 30, buttonY + 36)
     end
   end
   love.graphics.setColor(1, 1, 1, 1)

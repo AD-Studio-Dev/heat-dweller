@@ -139,7 +139,7 @@ local HUD_ALPHA = 0.88
 -- Sweat Rate (and the rest) show exact decimals (Player.formatDamage, e.g. 2.75);
 -- roundStat is only used for the Cultist Deal %.
 local STAT_ALPHA = 0.7
-local STAT_COLUMN_DROP = 32
+local STAT_COLUMN_DROP = 52 -- the stat column starts this far below mid-screen, under the left door
 
 local function roundStat(value)
   return math.floor((tonumber(value) or 0) + 0.5)
@@ -151,7 +151,7 @@ local PICKUP_CELL = 16
 local PICKUP_FRAME_X = { screwdriver = 0, flame = 16 }
 local PICKUP_ICON_SIZE = 32 -- every pickup icon is drawn in a 32 x 32 box
 -- Left-hand counters, top to bottom. y = 184 sits between the hearts and mid-screen.
-local COUNTER_TOP, COUNTER_ROW_HEIGHT = 184, 40
+local COUNTER_TOP, COUNTER_ROW_HEIGHT = 92, 32 -- ends above the left door
 local COUNTERS = {
   { kind = 'dollar', statKey = 'dollars' },
   { kind = 'flame', statKey = 'flames' },
@@ -238,7 +238,7 @@ local DOOR_SPILL_ALPHA = 0.55
 -- true, a door whose art would run off the canvas edge is moved inward by just the
 -- overflow (never outward), so nothing is cut off. Set false to keep the threshold
 -- exactly on the floor edge and accept the clipping.
-local DOOR_KEEP_IN_CANVAS = false -- thresholds always sit flush on frame.inner*; tall art may pass the outer wall
+local DOOR_KEEP_IN_CANVAS = true -- tall art moves its threshold inward instead of leaving the screen
 
 -- Optional art: a missing file just means the normal look, never a crash.
 -- Minimap sheet: 64x32, 16x16 cells, drawn edge to edge at 2x.
@@ -1092,7 +1092,7 @@ function Renderer:drawCharacterCarousel(characters, carouselPosition, bounds)
       { value = value('hearts', 3), image = self.heartsImage, quad = self.heartQuads.full },
       { value = isLocked and '?' or formatSpeed(info.speed or 350), image = self.statImages.speed },
       { value = isLocked and '?' or Player.formatDamage(info.damage or 3), image = self.statImages.damage },
-      { value = value('range', 540), image = self.statImages.range },
+      { value = value('range', 380), image = self.statImages.range },
       { value = value('attackSpeed', '2.75'), image = self.statImages.attackSpeed },
       { value = value('luck', 0), image = self.statImages.luck, label = (not self.statImages.luck) and 'LUCK' or nil },
     }
@@ -1402,7 +1402,7 @@ end
 function Renderer:drawStationaryAngel(angel, camera)
   local screenX = angel.beamX - camera.x
   local beamWidth = angel.beamWidth
-  local floorY = (angel.beamBottom or 704) - camera.y -- 704 = room height
+  local floorY = (angel.beamBottom or 576) - camera.y -- 576 = room height
   local topY = -256 -- origin sits well above the top edge of the screen
 
   if angel:isTelegraphing() then
@@ -2997,7 +2997,7 @@ function Renderer:drawHud(player, items)
     }
   end
 
-  -- Stats: a column hugging the left wall, vertically centred. Icon against the
+  -- Stats: a column hugging the left wall, below the left door. Icon against the
   -- wall edge, value right of it, so the block stays inside the 64 px wall band.
   local stats = {
     { key = 'damage', value = function() return Player.formatDamage(player:getDamage()) end, image = self.statImages.damage },
@@ -3022,9 +3022,9 @@ function Renderer:drawHud(player, items)
       visibleStats[#visibleStats + 1] = stat
     end
   end
-  local statRowHeight = STAT_ICON_SIZE + 4
+  local statRowHeight = STAT_ICON_SIZE
   local statX = 4
-  local statY = snap((screenHeight - #visibleStats * statRowHeight) / 2) + STAT_COLUMN_DROP
+  local statY = snap(screenHeight / 2) + STAT_COLUMN_DROP
   love.graphics.setFont(self.statFont)
   for _, stat in ipairs(visibleStats) do
     love.graphics.setColor(1, 1, 1, STAT_ALPHA)
@@ -3051,7 +3051,7 @@ function Renderer:drawHud(player, items)
   local iconSize = 28
   local iconSpacing = 34
   local columns = 7
-  local inventoryX = HUD_MARGIN + 4
+  local inventoryX = 112 -- right of the stat column, left of the bottom door
   local inventoryY = screenHeight - HUD_MARGIN - iconSize
   for index, item in ipairs(inventory) do
     if item.image then

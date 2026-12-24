@@ -177,7 +177,7 @@ function TheStuffing:update(dt, player, walls)
     local dx = self.x - player.x
     local dy = self.y - player.y
     local distance = math.sqrt(dx * dx + dy * dy)
-    local activeDistance = self.radius + 170
+    local activeDistance = self.radius + 110
 
     if distance > 0 and distance < activeDistance then
       local directionX = dx / distance
