@@ -93,7 +93,7 @@ function Player.new(config)
     height = config.height or 64,
     speed = config.speed or 240,
     baseSpeed = config.speed or 240,
-    acceleration = config.acceleration or 13, -- Controls slippery drift (lower = more slide)
+    acceleration = config.acceleration or 16, -- Controls slippery drift (lower = more slide)
     frameSpeed = config.frameSpeed or 0.08,
     blinkDuration = config.blinkDuration or 0.12,
     blinkInterval = config.blinkInterval or 2.5,

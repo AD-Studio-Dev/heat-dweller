@@ -400,7 +400,7 @@ function View.updateBloodBursts(dt)
       -- enemy's centre (kept inside the playable floor).
       local wall = world.wall or 64
       local poolX = math.max(wall, math.min(world.width - wall, burst.x))
-      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 20))
+      local poolY = math.max(wall, math.min(world.height - wall - 8, burst.y + 24))
       View.addBloodPool(poolX, poolY, 2, 0.5)
     end
     if burst.elapsed >= burst.duration then
