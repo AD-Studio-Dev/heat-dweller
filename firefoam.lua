@@ -21,10 +21,10 @@ FireFoam.DAMAGE_PER_TICK = 1.0 -- multiple of player:getDamage()
 -- Pressure taper: full width for the first 0.48 s, then down to nothing by 0.63 s.
 FireFoam.TAPER_START = 0.48
 -- Charging takes CHARGE_SHOTS shot cooldowns, never less than MIN_CHARGE seconds.
-FireFoam.MIN_CHARGE, FireFoam.CHARGE_SHOTS = 0.75, 3.0
+FireFoam.MIN_CHARGE, FireFoam.CHARGE_SHOTS = 1.15, 4.2
 FireFoam.RECOIL_FPS, FireFoam.RECOIL_STEPS = 14, 4
 -- Strafing bends the stream: px of bend at the far end per px/s of sideways speed.
-FireFoam.CURVE_PER_SPEED, FireFoam.CURVE_MAX, FireFoam.CURVE_SMOOTHING = 0.45, 170, 10
+FireFoam.CURVE_PER_SPEED, FireFoam.CURVE_MAX, FireFoam.CURVE_SMOOTHING = 0.045, 18, 14
 FireFoam.SPREAD = { -15, 0, 15 } -- Playdough Shotgun, degrees
 FireFoam.SPREAD_DAMAGE = 0.5     -- each of the three beams
 -- Spicy Chip / Burnt Chilli: burn ticks, seconds apart, share of Matthew's damage each.
