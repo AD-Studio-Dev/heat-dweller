@@ -8,10 +8,10 @@ function love.conf(t)
   -- toggle between this window and a borderless desktop window.
   t.window.fullscreen = false
   t.window.display = 1
-  t.window.width = 1344   -- restored (un-maximized) size = the internal 16:9 canvas at 1x
-  t.window.height = 756
-  t.window.minwidth = 672
-  t.window.minheight = 378
+  t.window.width = 1120   -- restored (un-maximized) size = the internal 16:9 canvas at 1x
+  t.window.height = 630
+  t.window.minwidth = 560
+  t.window.minheight = 315
   t.window.borderless = false
   t.window.resizable = true
   t.window.maximized = true -- honoured by builds that support it; ignored by older ones
