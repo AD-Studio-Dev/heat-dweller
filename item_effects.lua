@@ -347,7 +347,8 @@ function ItemEffects:startMirror(player)
     x = player.x + MIRROR_OFFSET_X,
     y = player.y,
     proxy = setmetatable({ ghostAlpha = 0.5, ghostTint = { 0.7, 0.85, 1 },
-      damageInvulnerabilityTimer = 0, foamBurstDirection = false }, { __index = player }),
+      damageInvulnerabilityTimer = 0, foamBurstDirection = false, foamCharge = false,
+      foamRecoilStep = false }, { __index = player }),
   }
   return true
 end

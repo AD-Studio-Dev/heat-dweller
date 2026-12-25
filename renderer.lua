@@ -233,12 +233,9 @@ Renderer.DOOR_STEP_FPS, Renderer.DOOR_SQUASH_STEPS = DOOR_STEP_FPS, DOOR_SQUASH_
 -- the doorway threshold. Drawn see-through so the floor still shows.
 local DOOR_SPILL = { x = 144, y = 34, width = 48, height = 12 }
 local DOOR_SPILL_ALPHA = 0.55
--- The tall accessories (star, SHOP sign, horns) reach up to 82 px past the threshold, but
--- the wall ring is 64 px and the canvas has no spare margin on the left and right. When
--- true, a door whose art would run off the canvas edge is moved inward by just the
--- overflow (never outward), so nothing is cut off. Set false to keep the threshold
--- exactly on the floor edge and accept the clipping.
-local DOOR_KEEP_IN_CANVAS = true -- tall art moves its threshold inward instead of leaving the screen
+-- The tall accessories (star, SHOP sign, horns) reach up to 82 px past the threshold.
+-- The stone wall is 91 px tall above and below the floor and 144 px at the sides, so
+-- every door keeps its threshold exactly on the floor edge without being clipped.
 
 -- Optional art: a missing file just means the normal look, never a crash.
 -- Minimap sheet: 64x32, 16x16 cells, drawn edge to edge at 2x.
@@ -278,8 +275,14 @@ local GLOW_PERIOD = 2.4 -- seconds per Burnt Compass pulse
 -- (the stream runs top to bottom); column 5 holds the 32x32 contact splash above the
 -- 32x16 start cap (rounded top, flat bottom). Drawn at 2x like sweat.
 local FOAM_PATH = 'resources/gfx/effects/fire_foam.png'
+-- Shop price font: 80 x 48, 16 px cells. Row 1 = 0-4, row 2 = 5-9, row 3 col 1 = $.
+local SHOP_FONT_PATH = 'resources/font/shop_font.png'
+local SHOP_GLYPH, SHOP_FONT_SCALE = 16, 2
 local FOAM_CELL, FOAM_BODY_HEIGHT, FOAM_CAP_HEIGHT = 32, 64, 16
 local FOAM_BODY_FRAMES, FOAM_FRAME_TIME, FOAM_SCALE = 4, 0.06, 2
+-- { scaleX, scaleY } of Matthew for each 14 fps step after firing: squashed wide,
+-- stretched tall, rebound, settle.
+local FOAM_RECOIL = { { 1.22, 0.78 }, { 0.84, 1.2 }, { 1.08, 0.93 }, { 0.97, 1.03 } }
 -- rotate() turns the sheet's "down" (+y) to face each way.
 local FOAM_DIRECTIONS = {
   right = { x = 1, y = 0, angle = -math.pi / 2 },
@@ -349,9 +352,10 @@ local PLAYER_FLASH_COLORS = {
 }
 local PLAYER_FLASH_SHADER_SOURCE = [[
   extern vec3 flashColor;
+  extern number flashAmount;
   vec4 effect(vec4 color, Image tex, vec2 uv, vec2 screen) {
     vec4 pixel = Texel(tex, uv);
-    return vec4(mix(pixel.rgb, flashColor, 0.75), pixel.a) * color;
+    return vec4(mix(pixel.rgb, flashColor, flashAmount), pixel.a) * color;
   }
 ]]
 local STELLA_HAIR_BY_HEAD = {
@@ -508,6 +512,8 @@ function Renderer.new(atlas)
         (column - 1) * cellWidth, cellHeight, cellWidth, cellHeight, atlasWidth, atlasHeight)
     end
   end
+  renderer.shopFont = Renderer.loadShopFont()
+
   -- Fire Extinguisher foam sheet (loadOptionalImage sets 'nearest' filtering).
   renderer.foamImage = loadOptionalImage(FOAM_PATH)
   if renderer.foamImage then
@@ -778,25 +784,6 @@ function Renderer.new(atlas)
           sheet.under = cellQuad(DOOR_CELL * 2, DOOR_CELL) -- open doorway glow, full width
           sheet.halfX = DOOR_CELL -- left half of the closed slabs
         end
-        -- How far the art reaches past the threshold (the topmost opaque row of the
-        -- closed door), in screen pixels. Used to keep tall accessories on the canvas.
-        local measured, data = pcall(love.image.newImageData, path)
-        local artTop = 11
-        if measured and data then
-          artTop = nil
-          for row = 0, DOOR_CELL - 1 do
-            for column = 0, DOOR_CELL - 1 do
-              local _, _, _, alpha = data:getPixel(column, row)
-              if alpha > 0 then
-                artTop = row
-                break
-              end
-            end
-            if artTop then break end
-          end
-          artTop = artTop or 11
-        end
-        sheet.reach = math.max(0, DOOR_THRESHOLD_ROW - artTop) * DOOR_SCALE
         renderer.doorSheets[sheetName] = sheet
       end
     end
@@ -805,6 +792,72 @@ function Renderer.new(atlas)
   renderer.doorStateRoom = nil
 
   return renderer
+end
+
+-- Each glyph is cropped to its opaque columns, so prices are spaced by the art.
+function Renderer.loadShopFont()
+  local image = loadOptionalImage(SHOP_FONT_PATH)
+  if not image then
+    return nil
+  end
+  local measured, data = pcall(love.image.newImageData, SHOP_FONT_PATH)
+  local width, height = image:getDimensions()
+  local font = { image = image, glyphs = {} }
+  for index, character in ipairs({ '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '$' }) do
+    local cellX = ((index - 1) % 5) * SHOP_GLYPH
+    local cellY = math.floor((index - 1) / 5) * SHOP_GLYPH
+    local left, right = 0, SHOP_GLYPH - 1
+    if measured and data then
+      local first, last
+      for x = 0, SHOP_GLYPH - 1 do
+        for y = 0, SHOP_GLYPH - 1 do
+          local _, _, _, alpha = data:getPixel(cellX + x, cellY + y)
+          if alpha > 0 then
+            first, last = first or x, x
+            break
+          end
+        end
+      end
+      left, right = first or left, last or right
+    end
+    font.glyphs[character] = {
+      quad = love.graphics.newQuad(cellX + left, cellY, right - left + 1, SHOP_GLYPH, width, height),
+      width = right - left + 1,
+    }
+  end
+  return font
+end
+
+-- "$15" centred on centerX with its cell's top at `top`, with a 1 px drop shadow.
+-- `discounted` (Credit Card) tints it green.
+function Renderer:drawShopPrice(price, centerX, top, discounted)
+  local text = '$' .. tostring(price)
+  local red, green, blue = 1, 1, 1
+  if discounted then
+    red, green, blue = 0.45, 1, 0.45
+  end
+  local font = self.shopFont
+  if not font then
+    love.graphics.setFont(self.smallFont)
+    love.graphics.setColor(red, green, blue, 1)
+    love.graphics.printf(text, centerX - 60, top + 8, 120, 'center')
+    love.graphics.setColor(1, 1, 1, 1)
+    return
+  end
+  local total = -SHOP_FONT_SCALE
+  for character in text:gmatch('.') do
+    total = total + (font.glyphs[character].width + 1) * SHOP_FONT_SCALE
+  end
+  local x = math.floor(centerX - total / 2)
+  for character in text:gmatch('.') do
+    local glyph = font.glyphs[character]
+    love.graphics.setColor(0, 0, 0, 0.75)
+    love.graphics.draw(font.image, glyph.quad, x + 1, top + 1, 0, SHOP_FONT_SCALE, SHOP_FONT_SCALE)
+    love.graphics.setColor(red, green, blue, 1)
+    love.graphics.draw(font.image, glyph.quad, x, top, 0, SHOP_FONT_SCALE, SHOP_FONT_SCALE)
+    x = x + (glyph.width + 1) * SHOP_FONT_SCALE
+  end
+  love.graphics.setColor(1, 1, 1, 1)
 end
 
 function Renderer:updateBossHealth(boss, dt)
@@ -2528,31 +2581,17 @@ end
 
 -- Where a door's threshold sits: the middle of its wall, on the floor edge. The
 -- modular art is anchored here, so the doorway stays put whatever the sprite height.
-local function doorThreshold(door, frame, sheet)
+local function doorThreshold(door, frame)
   local middleX = frame.innerX + frame.innerWidth / 2
   local middleY = frame.innerY + frame.innerHeight / 2
-  local x, y, room
   if door.side == 'up' then
-    x, y = middleX, frame.innerY
-    room = y - frame.outerY
+    return middleX, frame.innerY
   elseif door.side == 'down' then
-    x, y = middleX, frame.innerY + frame.innerHeight
-    room = frame.outerY + frame.outerHeight - y
+    return middleX, frame.innerY + frame.innerHeight
   elseif door.side == 'left' then
-    x, y = frame.innerX, middleY
-    room = x - frame.outerX
-  else
-    x, y = frame.innerX + frame.innerWidth, middleY
-    room = frame.outerX + frame.outerWidth - x
+    return frame.innerX, middleY
   end
-  local overflow = DOOR_KEEP_IN_CANVAS and sheet and sheet.reach and math.max(0, sheet.reach - room) or 0
-  if overflow > 0 then -- move inward by the overflow
-    if door.side == 'up' then y = y + overflow
-    elseif door.side == 'down' then y = y - overflow
-    elseif door.side == 'left' then x = x + overflow
-    else x = x - overflow end
-  end
-  return x, y
+  return frame.innerX + frame.innerWidth, middleY
 end
 
 -- Old 128 x 64 sheets (Roof / Sky): closed, three opening frames, open.
@@ -2637,7 +2676,7 @@ local function drawDoorSprite(self, door, frame)
   end
   state.openProgress = progress
 
-  local thresholdX, thresholdY = doorThreshold(door, frame, sheet)
+  local thresholdX, thresholdY = doorThreshold(door, frame)
   local image = sheet.image
   local scale = DOOR_SCALE
   -- Opening pop: the door stretches away from the floor, then springs back. The base
@@ -2705,7 +2744,7 @@ local function drawDoorSpill(self, door, frame)
   if progress <= 0 then
     return
   end
-  local thresholdX, thresholdY = doorThreshold(door, frame, sheet)
+  local thresholdX, thresholdY = doorThreshold(door, frame)
   love.graphics.push()
   love.graphics.translate(math.floor(thresholdX), math.floor(thresholdY))
   love.graphics.rotate(DOOR_ROTATION[door.side])
@@ -2862,6 +2901,44 @@ end
 
 -- Draws a pickup icon centred on (centerX, centerY) in a 32 x 32 box. `kind` is
 -- 'dollar', 'flame', 'screwdriver' or 'heart'. Used by the HUD, floor and shop.
+-- A pickup squashed or stretched about its bottom edge (bottomY), for the drop and
+-- collect animations. `white` paints it solid white.
+function Renderer:drawPickupSquash(kind, centerX, bottomY, scaleX, scaleY, alpha, white)
+  local image, quad, scale = self.pickupImage, self.pickupQuads[kind], 2
+  if kind == 'dollar' then
+    image, quad = self.coinsIcon, nil
+    scale = snapScale(PICKUP_ICON_SIZE / math.max(image:getDimensions()))
+  elseif kind == 'heart' then
+    image, quad = self.heartsImage, self.heartQuads.red.full
+  elseif not quad then
+    return
+  end
+  local width, height
+  if quad then
+    local _, _, quadWidth, quadHeight = quad:getViewport()
+    width, height = quadWidth, quadHeight
+  else
+    width, height = image:getDimensions()
+  end
+  local previousShader = love.graphics.getShader()
+  if white and self.playerFlashShader then
+    self.playerFlashShader:send('flashColor', { 1, 1, 1 })
+    self.playerFlashShader:send('flashAmount', 1)
+    love.graphics.setShader(self.playerFlashShader)
+  end
+  love.graphics.setColor(1, 1, 1, alpha or 1)
+  -- raw draw: the fractional squash must not be rounded to a whole scale
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  if quad then
+    draw(image, quad, snap(centerX), snap(bottomY), 0, scale * scaleX, scale * scaleY,
+      width / 2, height)
+  else
+    draw(image, snap(centerX), snap(bottomY), 0, scale * scaleX, scale * scaleY, width / 2, height)
+  end
+  love.graphics.setShader(previousShader)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
 function Renderer:drawPickupIcon(kind, centerX, centerY, alpha, tint)
   local r, g, b = 1, 1, 1
   if tint then
@@ -3277,12 +3354,9 @@ function Renderer:drawChargeBar(item, remaining, x, y)
   end
 end
 
-function Renderer.drawCollectible(image, centerX, centerY, bobWave, baseScale)
-  local scale = baseScale or 1
-  local scaleX = scale * (1 - bobWave * 0.04)
-  local scaleY = scale * (1 + bobWave * 0.045)
-  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
-  draw(image, centerX, centerY, 0, scaleX, scaleY,
+function Renderer.drawCollectible(image, centerX, centerY, scale)
+  scale = scale or 2
+  love.graphics.draw(image, centerX, centerY, 0, scale, scale,
     image:getWidth() / 2, image:getHeight() / 2)
 end
 
@@ -3761,6 +3835,7 @@ function Renderer:drawPlayer(player, camera)
   if flashColor then
     if self.playerFlashShader then
       self.playerFlashShader:send('flashColor', flashColor)
+      self.playerFlashShader:send('flashAmount', 0.75)
       love.graphics.setShader(self.playerFlashShader)
     else
       love.graphics.setColor(flashColor[1], flashColor[2], flashColor[3], alpha)
@@ -3794,6 +3869,29 @@ function Renderer:drawPlayer(player, camera)
   -- walking sideways the head holds still, see steadyHeadOffset).
   local headY = drawY + snap(steadyHeadOffset(self.atlas, bodyFrame) * scale)
 
+  -- Charging the Fire Extinguisher: the body trembles (1 px at most), the head harder.
+  local shakeHeadX, shakeHeadY = 0, 0
+  local charge = player.foamCharge
+  if charge then
+    local tick = math.floor(love.timer.getTime() * 30)
+    local function jitter(seed, reach)
+      return math.floor(math.sin(tick * seed) * reach + 0.5)
+    end
+    local bodyShake = jitter(12.9, charge)
+    drawX = drawX + bodyShake
+    shakeHeadX = jitter(78.2, 4 * charge)
+    shakeHeadY = jitter(39.4, 3 * charge)
+    headY = headY + shakeHeadY
+  end
+  -- Firing it: stepped squash-and-stretch recoil, anchored at his feet.
+  local recoil = player.foamRecoilStep and FOAM_RECOIL[player.foamRecoilStep]
+  if recoil then
+    love.graphics.push()
+    rawTranslate(snap(centerX), snap(groundY))
+    rawScale(recoil[1], recoil[2])
+    rawTranslate(-snap(centerX), -snap(groundY))
+  end
+
   -- Only the side-view body mirrors; front/back bodies are drawn as-is.
   -- The sideways body is mirrored by the way he WALKS (walkFacing), not by the aim, so
   -- walking right while shooting left keeps the body walking forward. (Legacy sheets
@@ -3813,6 +3911,7 @@ function Renderer:drawPlayer(player, camera)
   -- open, front frame for down, side frame for left/right. Up keeps the back head.
   local foaming = player.foamBurstDirection
   local headScaleX, headX = mirrorX(legacy and facingLeft or player:isHeadMirrored())
+  headX = headX + shakeHeadX
   local mouthOpen = costumable and not legacy and self.mouthOpenImage and foaming
     and foaming ~= 'up' and not player:isDead() and not player.pickupItem
   if mouthOpen then
@@ -3850,7 +3949,7 @@ function Renderer:drawPlayer(player, camera)
     local head = self.atlas:getFrame(headFrame)
     if head then
       local _, _, cellWidth, cellHeight = head.quad:getViewport()
-      self:drawStellaHair(headFrame, drawX + spriteSize / 2,
+      self:drawStellaHair(headFrame, drawX + spriteSize / 2 + shakeHeadX,
         headY + cellHeight * scale / 2, headScaleX < 0, sizeMultiplier)
     end
   end
@@ -3861,7 +3960,7 @@ function Renderer:drawPlayer(player, camera)
       self:drawBloodHorns(
         player.cultistRage,
         headFrame,
-        drawX + spriteSize / 2,
+        drawX + spriteSize / 2 + shakeHeadX,
         headY + cellHeight * scale / 2,
         headScaleX < 0,
         sizeMultiplier
@@ -3869,6 +3968,9 @@ function Renderer:drawPlayer(player, camera)
     end
   end
 
+  if recoil then
+    love.graphics.pop()
+  end
   love.graphics.setShader(previousShader) -- the flash never tints the held item
 
   local pickupItem = player.pickupItem
@@ -4001,67 +4103,120 @@ function Renderer:drawHeldShotgun(player, camera, behind)
 end
 
 -- Fire Extinguisher foam (fire_foam.png, vertical sheet; see FOAM_* above). The sheet's
--- "down" is the beam's forward, so it is rotated to beam.direction. The 32x16 start cap
--- sits in Matthew's mouth (rounded end back into the mouth, flat edge into the stream),
--- the 4 body frames animate along the stream, and the 32x32 splash marks contact.
--- beam.widthScale (1 -> 0 over the burst's last 0.15 s) thins the cap and the stream.
+-- "down" is the beam's forward. The stream is a textured strip that follows the beam's
+-- bend; the 32x16 start cap sits in Matthew's mouth (rounded end back into the mouth) and
+-- the 32x32 splash marks contact. beam.widthScale (1 -> 0 over the burst's last 0.15 s)
+-- thins the cap and the stream. beam.beams holds one entry, or three with the shotgun.
 function Renderer:drawFireFoam(player, camera, beam)
   if not player or not camera or not player.foamEquipped or not beam
-      or type(beam.distance) ~= 'number' or not self.foamImage then
-    return
-  end
-  local direction = FOAM_DIRECTIONS[beam.direction]
-  if not direction then
+      or not beam.beams or not self.foamImage then
     return
   end
   local widthScale = math.max(0, math.min(1, beam.widthScale or 1))
   if widthScale <= 0 then
     return
   end
-
-  -- The ray runs from Matthew's centre; the foam leaves his mouth, so measure the drawn
-  -- length from the mouth to the ray's end point along the beam.
   local mouthX, mouthY = self:foamMouthPosition(player, camera, beam.direction)
-  local endX = player.x - camera.x + direction.x * beam.distance
-  local endY = player.y - camera.y + direction.y * beam.distance
-  local length = math.max(0, (endX - mouthX) * direction.x + (endY - mouthY) * direction.y)
-
+  local sheetWidth, sheetHeight = self.foamImage:getDimensions()
   local scale = FOAM_SCALE
-  local width = scale * widthScale
-  -- pixelgrid.lua rounds scales to whole numbers; the taper needs the real value.
-  local draw = widthScale < 1 and PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
   local frame = 1 + math.floor((beam.animationTime or 0) / FOAM_FRAME_TIME) % FOAM_BODY_FRAMES
-  local bodyX = (frame - 1) * FOAM_CELL
+  local u0, u1 = (frame - 1) * FOAM_CELL / sheetWidth, frame * FOAM_CELL / sheetWidth
+  local halfWidth = FOAM_CELL * scale * widthScale / 2
   local capLength = FOAM_CAP_HEIGHT * scale
-  local tileLength = FOAM_BODY_HEIGHT * scale
+  local segment = FOAM_BODY_HEIGHT / 4 -- source px; four segments per animation tile
+  local red, green, blue = 1, 1, 1
+  if beam.fire then
+    red, green, blue = 1, 0.48, 0.2
+  end
+  -- pixelgrid.lua rounds scales to whole numbers; the taper needs the real value.
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
 
-  love.graphics.push()
-  love.graphics.translate(snap(mouthX), snap(mouthY))
-  love.graphics.rotate(direction.angle)
-  love.graphics.setColor(1, 1, 1, 1)
-
-  -- Stream: whole tiles, then the last one cropped to the remaining length.
-  local position = capLength
-  while position < length do
-    local remaining = length - position
-    local quad = self.foamBodyQuads[frame]
-    if remaining < tileLength then
-      self.foamCropQuad:setViewport(bodyX, 0, FOAM_CELL,
-        math.max(1, math.floor(remaining / scale)), self.foamImage:getDimensions())
-      quad = self.foamCropQuad
+  for _, ray in ipairs(beam.beams) do
+    local dirX, dirY = ray.dirX, ray.dirY
+    local sideX, sideY = -dirY, dirX
+    -- The ray is measured from Matthew's centre, the drawing starts at his mouth.
+    local lead = (mouthX - (player.x - camera.x)) * dirX + (mouthY - (player.y - camera.y)) * dirY
+    local length = math.max(capLength, ray.distance - lead)
+    local reference = ray.reference
+    local function point(s)
+      local t, start = math.max(0, s + lead) / reference, math.max(0, lead) / reference
+      local bend = ray.curve * (t * t - start * start)
+      return mouthX + dirX * s + sideX * bend, mouthY + dirY * s + sideY * bend
     end
-    draw(self.foamImage, quad, 0, position, 0, width, scale, FOAM_CELL / 2, 0)
-    position = position + tileLength
-  end
-  -- Start cap, drawn over the stream's first pixels: its flat bottom edge leads forward.
-  draw(self.foamImage, self.foamCapQuad, 0, 0, 0, width, scale, FOAM_CELL / 2, 0)
+    -- Unit vector across the stream at distance s.
+    local function across(s)
+      local ax, ay = point(s - 4)
+      local bx, by = point(s + 4)
+      local tx, ty = bx - ax, by - ay
+      local size = math.sqrt(tx * tx + ty * ty)
+      return -ty / size, tx / size
+    end
 
-  if beam.contact then
-    love.graphics.draw(self.foamImage, self.foamContactQuad, 0, math.max(length, capLength), 0,
-      scale, scale, FOAM_CELL / 2, FOAM_CELL / 2)
+    local vertices = {}
+    local position, index = capLength, 0
+    while position < length do
+      local height = math.min(segment * scale, length - position)
+      local v0 = (index % 4) * segment / sheetHeight
+      local v1 = v0 + height / scale / sheetHeight
+      local ax, ay = point(position)
+      local bx, by = point(position + height)
+      local anx, any = across(position)
+      local bnx, bny = across(position + height)
+      local corners = {
+        { ax + anx * halfWidth, ay + any * halfWidth, u0, v0 },
+        { ax - anx * halfWidth, ay - any * halfWidth, u1, v0 },
+        { bx - bnx * halfWidth, by - bny * halfWidth, u1, v1 },
+        { bx + bnx * halfWidth, by + bny * halfWidth, u0, v1 },
+      }
+      for _, corner in ipairs({ 1, 2, 3, 1, 3, 4 }) do
+        vertices[#vertices + 1] = corners[corner]
+      end
+      position, index = position + height, index + 1
+    end
+
+    love.graphics.setColor(red, green, blue, 1)
+    if #vertices > 0 then
+      local mesh = love.graphics.newMesh(vertices, 'triangles', 'stream')
+      mesh:setTexture(self.foamImage)
+      love.graphics.draw(mesh)
+      mesh:release()
+    end
+    -- Start cap, drawn over the stream's first pixels: its flat bottom edge leads forward.
+    local angle = math.atan2(dirY, dirX) - math.pi / 2
+    draw(self.foamImage, self.foamCapQuad, mouthX, mouthY, angle,
+      scale * widthScale, scale, FOAM_CELL / 2, 0)
+    if ray.contact then
+      local endX, endY = point(length)
+      love.graphics.draw(self.foamImage, self.foamContactQuad, endX, endY, angle,
+        scale, scale, FOAM_CELL / 2, FOAM_CELL / 2)
+    end
   end
   love.graphics.setColor(1, 1, 1, 1)
-  love.graphics.pop()
+end
+
+-- Compact curved charge meter at Matthew's upper right. Flashes when full.
+function Renderer:drawFoamCharge(player, camera, progress)
+  if not progress or progress <= 0 or player:isDead() then
+    return
+  end
+  local x, y = snap(player.x - camera.x + 26), snap(player.y - camera.y - 30)
+  local radius, bottom, top = 16, math.rad(62), math.rad(-62)
+  local previousWidth = love.graphics.getLineWidth()
+  love.graphics.setLineWidth(8)
+  love.graphics.setColor(0.05, 0.04, 0.06, 0.85)
+  love.graphics.arc('line', 'open', x, y, radius, top - 0.08, bottom + 0.08, 16)
+  local full = progress >= 1
+  if full and math.floor(love.timer.getTime() * 14) % 2 == 0 then
+    love.graphics.setColor(1, 1, 1, 1)
+  elseif full then
+    love.graphics.setColor(1, 0.82, 0.2, 1)
+  else
+    love.graphics.setColor(0.86, 0.9, 0.95, 1)
+  end
+  love.graphics.setLineWidth(4)
+  love.graphics.arc('line', 'open', x, y, radius, bottom, bottom + (top - bottom) * progress, 16)
+  love.graphics.setLineWidth(previousWidth)
+  love.graphics.setColor(1, 1, 1, 1)
 end
 
 -- Where the foam leaves Matthew's mouth, in screen pixels. Same head placement as

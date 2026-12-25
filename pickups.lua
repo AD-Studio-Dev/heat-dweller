@@ -3,20 +3,21 @@
 local Pickups = {}
 
 -- Tuning ---------------------------------------------------------------------
-Pickups.ROOM_REWARD_CHANCE = 0.60 -- per cleared combat room
+Pickups.ROOM_REWARD_CHANCE = 0.78 -- per cleared combat room
+Pickups.ROOM_REWARD_LUCK_BONUS = 0.03 -- added to that chance per point of luck
 Pickups.ROOM_REWARD_WEIGHTS = { -- must add up to 1
-  { kind = 'dollar', weight = 0.55 },
-  { kind = 'flame', weight = 0.225 },
-  { kind = 'screwdriver', weight = 0.225 },
+  { kind = 'dollar', weight = 0.50 },
+  { kind = 'flame', weight = 0.30 },
+  { kind = 'screwdriver', weight = 0.20 },
 }
 -- Every Dollar pickup is worth $1. A Dollar drop is sometimes 2 or 3 of them.
-Pickups.DOLLAR_CLUSTER_CHANCE = 0.40
+Pickups.DOLLAR_CLUSTER_CHANCE = 0.50
 Pickups.DOLLAR_CLUSTER_MIN, Pickups.DOLLAR_CLUSTER_MAX = 2, 3
 -- Room-clear Dollars per floor. The minimum is reached by forcing Dollar drops in
 -- the last few uncleared combat rooms, so it needs the whole floor to be cleared.
-Pickups.FLOOR_DOLLAR_MIN, Pickups.FLOOR_DOLLAR_MAX = 6, 10
+Pickups.FLOOR_DOLLAR_MIN, Pickups.FLOOR_DOLLAR_MAX = 8, 18
 -- Floor 1 has only 4-5 combat rooms: a lower minimum leaves room for other drops.
-Pickups.FIRST_FLOOR_DOLLAR_MIN = 3
+Pickups.FIRST_FLOOR_DOLLAR_MIN = 5
 
 function Pickups.floorDollarMin(floorIndex)
   return floorIndex == 1 and Pickups.FIRST_FLOOR_DOLLAR_MIN or Pickups.FLOOR_DOLLAR_MIN
@@ -76,7 +77,7 @@ end
 -- The reward for clearing `room` (already marked cleared): returns kind, count, or nil
 -- for no drop. `rooms` is the whole floor; each room remembers the Dollars it dropped
 -- in `rewardDollars`, which is saved with the run. `random` defaults to math.random.
-function Pickups.planRoomReward(rooms, room, random, floorIndex)
+function Pickups.planRoomReward(rooms, room, random, floorIndex, luck)
   random = random or math.random
   local dropped, roomsLeft = 0, 0
   for _, other in ipairs(rooms) do
@@ -87,7 +88,7 @@ function Pickups.planRoomReward(rooms, room, random, floorIndex)
   end
 
   local kind, count = nil, 0
-  if random() < Pickups.ROOM_REWARD_CHANCE then
+  if random() < Pickups.ROOM_REWARD_CHANCE + Pickups.ROOM_REWARD_LUCK_BONUS * (luck or 0) then
     kind, count = rollKind(random), 1
     if kind == 'dollar' and random() < Pickups.DOLLAR_CLUSTER_CHANCE then
       count = random(Pickups.DOLLAR_CLUSTER_MIN, Pickups.DOLLAR_CLUSTER_MAX)
@@ -204,6 +205,38 @@ function Pickups.breakBoxes(walls, x, y, radius)
     end
   end
   return broken
+end
+
+-- Pickup animations --------------------------------------------------------
+
+-- A fresh drop: one big hop, one small bounce, then a landing squash.
+Pickups.HOP_TIME, Pickups.BOUNCE_TIME, Pickups.SQUASH_TIME = 0.36, 0.18, 0.10
+Pickups.HOP_HEIGHT, Pickups.BOUNCE_HEIGHT, Pickups.DRIFT = 44, 10, 18
+Pickups.COLLECT_TIME = 0.16
+
+-- Returns height above the ground, how much of the sideways drift is left (1 -> 0),
+-- and the sprite's scaleX, scaleY, `age` seconds after the drop.
+function Pickups.spawnPose(age)
+  local hop, bounce = Pickups.HOP_TIME, Pickups.BOUNCE_TIME
+  local drift = math.max(0, 1 - age / (hop + bounce))
+  if age < hop then
+    local t = age / hop
+    return Pickups.HOP_HEIGHT * 4 * t * (1 - t), drift, 1, 1
+  elseif age < hop + bounce then
+    local t = (age - hop) / bounce
+    return Pickups.BOUNCE_HEIGHT * 4 * t * (1 - t), drift, 1, 1
+  elseif age < hop + bounce + Pickups.SQUASH_TIME then
+    return 0, 0, 1.2, 0.8
+  end
+  return 0, 0, 1, 1
+end
+
+-- Collected: squishes flat, stretching out and then pinching in as it fades.
+-- Returns scaleX, scaleY, alpha.
+function Pickups.collectPose(age)
+  local t = math.max(0, math.min(1, age / Pickups.COLLECT_TIME))
+  local scaleX = t < 0.5 and 1 + 0.9 * t or 1.45 - 1.7 * (t - 0.5)
+  return scaleX, 1 - 0.75 * t, t < 0.5 and 1 or 1 - (t - 0.5) * 2
 end
 
 -- Placed Flames ---------------------------------------------------------------

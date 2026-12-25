@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
-<!-- Item Pools -->
-    <!-- shop: quality 3-4 -->
-    <!-- floor_reward: quality 2-3 -->
-    <!-- secret: any quality -->
-    <!-- event: any quality -->
-<!-- Item Pools -->
+<!-- Item Pools
+     boss        Boss Room rewards (quality 0-3 only)
+     itemroom    Item Rooms
+     secret      Secret Rooms
+     shop        Shop offers
+     cultistdeal Cultist Deal
+     An empty itempool means the item is never offered.
+     shop_price follows quality: 4 = 20, 2-3 = 15, 0-1 = 10.
+-->
 
 <!-- Item cooldowns are measured by the room charging. If it is a timed charge, add "timed" before cooldown. I.E: timedcooldown="2.5". Timed Cooldowns are mesaured in decimals, representing the time in seconds -->
 
@@ -14,16 +17,13 @@
 <item 
     id="1"
     name="Burnt Chilli"
-    description="DMG up + HP up"
+    description="DMG up"
     type="Passive"
     quality="4"
-    itempool="shop,secret,event"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_001_burntchilli.png"
-    shop_price="8"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="20"
     damage="0.5"
-    health="20"
 />
 
 <item 
@@ -32,11 +32,9 @@
     description="All stats up"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event,floor_reward"
+    itempool="boss,shop"
     image="resources/gfx/items/collectibles/collectibles_002_lightbulb.png"
-    shop_price="10"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     speed="0.25"
     damage="0.5"
     health="10"
@@ -51,13 +49,12 @@
     description="Speed Up + DMG Down"
     type="Passive"
     quality="1"
-    itempool="event,secret"
+    itempool=""
     image="resources/gfx/items/collectibles/collectibles_003_wetsock.png"
-    bob_speed="2.0"
-    bob_height="4"
     speed="0.25"
     damage="-0.5"
     effect="+0.25 Speed, -0.5 Damage."
+    shop_price="10"
 />
 
 <item 
@@ -66,26 +63,25 @@
     description="Speed up + DMG down"
     type="Passive"
     quality="0"
-    itempool="event,secret"
+    itempool=""
     image="resources/gfx/items/collectibles/collectibles_004_deadspider.png"
-    bob_speed="2.0"
-    bob_height="4"
     speed="0.25"
     damage="-0.5"
     effect="+0.25 Speed, -0.5 Damage."
+    shop_price="10"
 />
 
 <item 
     id="5"
     name="Mysterious Key"
-    description="Luck up"
+    description="Screwdrivers + Luck up"
     type="Passive"
-    quality="0"
-    itempool="secret,floor_reward"
+    quality="1"
+    itempool="boss"
     image="resources/gfx/items/collectibles/collectibles_005_mysteriouskey.png"
-    bob_speed="2.0"
-    bob_height="4"
-    luck="2"
+    luck="1"
+    screwdrivers="2"
+    shop_price="10"
 />
 
 <item 
@@ -96,10 +92,9 @@
     quality="2"
     itempool="cultistdeal"
     image="resources/gfx/items/collectibles/collectibles_006_mrpatches.png"
-    bob_speed="2.0"
-    bob_height="4"
     luck="1"
     effect="+1 Luck. Orbits around you while bobbing up and down, blocking enemy shots and damaging enemies on contact."
+    shop_price="15"
 />
 
 <item 
@@ -108,11 +103,9 @@
     description="DMG up + spread shot"
     type="Passive"
     quality="4"
-    itempool="shop,secret,event"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_007_playdoughshotgun.png"
-    shop_price="12"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="20"
     damage="1"
     firerate="-0.55"
     effect="+1 Damage, then x1.9 Damage. Sweat rate down. Every shot is a 5-pellet cone of playdough sweat, each pellet dealing half your damage."
@@ -124,11 +117,9 @@
     description="Heavy piercing shots"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event,floor_reward"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_008_cyborg.png"
-    shop_price="10"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     damage="0.1"
     effect="+0.1 Damage. 6% chance per shot to fire a heavy piercing metal ball that deals 2.5x damage and knocks enemies back. Taking damage guarantees your next shot is a metal ball."
 />
@@ -139,11 +130,9 @@
     description="Reflects projectiles"
     type="Passive"
     quality="3"
-    itempool="secret,event,floor_reward,shop"
+    itempool="boss,shop"
     image="resources/gfx/items/collectibles/collectibles_009_playdoughshield.png"
-    shop_price="11"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     effect="Reflects projectiles for 5 seconds after taking damage. 20% chance to naturally block damage."
 />
 
@@ -153,25 +142,25 @@
     description="Reveals secret rooms"
     type="Passive"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_010_burntcompass.png"
-    bob_speed="2.0"
-    bob_height="4"
     effect="Marks the Secret Room on the minimap and makes its painting glow."
+    shop_price="15"
 />
 
 <item 
     id="11"
-    name="Charred Key"
-    description="+2 Screwdrivers"
+    name="Piece of Cheese"
+    description="HP + Luck up + Full heal"
     type="Passive"
-    quality="0"
-    itempool="secret,event"
-    image="resources/gfx/items/collectibles/collectibles_011_charredkey.png"
-    bob_speed="2.0"
-    bob_height="4"
-    screwdrivers="2"
-    effect="+2 Screwdrivers."
+    quality="2"
+    itempool="boss,secret"
+    image="resources/gfx/items/collectibles/collectibles_011_cheese.png"
+    effect="Adds a full heart container, heals you to full and gives +1 Luck."
+    health="20"
+    healfull="1"
+    luck="1"
+    shop_price="15"
 />
 
 <item 
@@ -180,11 +169,9 @@
     description="Dad used to use these..."
     type="Active"
     quality="2"
-    itempool="secret,event,shop"
+    itempool="secret,shop"
     image="resources/gfx/items/collectibles/collectibles_012_molotov.png"
-    shop_price="10"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     active_action="molotov"
     active_effect="Throw a molotov that creates a temporary fire on the ground, damaging enemies that walk over it."
     timedcooldown="45"
@@ -196,11 +183,9 @@
     description="30 seconds on high"
     type="Active"
     quality="3"
-    itempool="secret,event,shop"
+    itempool="secret,shop"
     image="resources/gfx/items/collectibles/collectibles_013_microwave.png"
-    shop_price="10"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     active_action="microwave"
     active_effect="Deals 3x your damage to every enemy in the room and inflicts 5 ticks of burn damage (0.20x your damage per tick)."
     cooldown="4"
@@ -212,13 +197,12 @@
     description="One-time fate reroll"
     type="Active"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_014_duality.png"
-    bob_speed="2.0"
-    bob_height="4"
     active_action="duality"
     active_effect="Reroll all of your current stats and passive items within their respective item pool. If you have no passive items, gain a random floor reward item instead. One-time use."
     cooldown="5"
+    shop_price="15"
 />
 
 <item 
@@ -227,11 +211,10 @@
     description="Harmful aura"
     type="Passive"
     quality="2"
-    itempool="secret,event"
+    itempool="itemroom"
     image="resources/gfx/items/collectibles/collectibles_015_garlic.png"
-    bob_speed="2.0"
-    bob_height="4"
     effect="Breathe on enemies and poison them for 3 seconds, dealing 3 damage per second."
+    shop_price="15"
 />
 
 <item 
@@ -240,13 +223,12 @@
     description="Revenge turret"
     type="Active"
     quality="1"
-    itempool="secret,event"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_016_snowman.png"
-    bob_speed="2.0"
-    bob_height="4"
     active_action="snowman"
     active_effect="After use, the next hit you take within 8 seconds creates a snowman familiar that shoots weak snowballs for 5 seconds."
     cooldown="5"
+    shop_price="10"
 />
 
 <item 
@@ -255,11 +237,9 @@
     description="Kills drop hearts"
     type="Passive"
     quality="3"
-    itempool="secret,event,floor_reward,shop"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_017_utensils.png"
-    shop_price="9"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     effect="Upon killing an enemy, there is a 20% chance to drop a heart pickup. If you have full health, the chance is 50% and the heart waits on the floor until you need it."
 />
 
@@ -269,11 +249,9 @@
     description="Bleeding blades"
     type="Passive"
     quality="3"
-    itempool="secret,event,floor_reward,shop"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_018_kitchenknife.png"
-    shop_price="11"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     effect="When firing sweat, there is a 20% chance to throw a knife instead. Knives deal your normal damage and always cause bleeding, dealing 1 damage per second for 5 seconds."
 />
 
@@ -285,9 +263,8 @@
     quality="2"
     itempool="cultistdeal"
     image="resources/gfx/items/collectibles/collectibles_019_cultistoath.png"
-    bob_speed="2.0"
-    bob_height="4"
     effect="The first hit you take on each floor starts a Floor Rage: you drop to 2 hearts (half a heart if lower), sweat blood and gain +2 Damage and +0.20 Speed. Your health returns on the next floor."
+    shop_price="15"
 />
 
 <item 
@@ -295,13 +272,12 @@
     name="Scythe"
     description="Piercing harvest"
     type="Passive"
-    quality="2"
+    quality="3"
     itempool="cultistdeal"
     image="resources/gfx/items/collectibles/collectibles_020_scythe.png"
-    bob_speed="2.0"
-    bob_height="4"
     damage="1"
     effect="Sweat becomes spinning scythes that pierce through enemies."
+    shop_price="15"
 />
 
 <item 
@@ -310,13 +286,12 @@
     description="Fifty-fifty nutrition"
     type="Active"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_021_bread.png"
-    bob_speed="2.0"
-    bob_height="4"
     active_action="bread"
     active_effect="50% chance to fully heal yourself and gain temporary invincibility for 5 seconds. 50% chance to lose 1 heart of health. If you have less than 1 heart of health, you will have no hearts available (die in one hit) for the rest of the current floor."
     cooldown="5"
+    shop_price="15"
 />
 
 <item 
@@ -325,14 +300,13 @@
     description="HP + Speed up"
     type="Passive"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="boss"
     image="resources/gfx/items/collectibles/collectibles_022_chickenleg.png"
-    bob_speed="2.0"
-    bob_height="4"
     health="20"
     heal="20"
     speed="0.30"
     effect="Adds a full heart container, heals a heart, and gives +0.30 Speed."
+    shop_price="15"
 />
 
 <item 
@@ -341,14 +315,10 @@
     description="Pressurized foam blast"
     type="Passive"
     quality="4"
-    itempool="secret,event,shop"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_023_fireextinguisher.png"
-    shop_price="13"
-    bob_speed="2.0"
-    bob_height="4"
-    effect="Replace Matthew's sweat with 0.63-second bursts of foam. Each burst deals 9x Matthew's damage across 9 hits and soaks monsters with the wet status effect, slowing them by 50% for 5 seconds. Recharges at Matthew's sweat rate."
-    damage="2"
-    health="-20"
+    shop_price="20"
+    effect="Replaces Matthew&apos;s sweat with foam. Hold a direction to charge, release at full charge to fire a 0.63-second burst: 9 hits of Matthew&apos;s damage each, soaking monsters (wet: 50% slower for 5 seconds)."
 />
 
 <item 
@@ -357,13 +327,12 @@
     description="Ground-shaking slam"
     type="Active"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_024_mallet.png"
-    bob_speed="2.0"
-    bob_height="4"
     active_action="mallet"
     active_effect="Slam the ground, stunning all enemies in the room for 2.5 seconds and launching nearby enemies and shots away with a shockwave."
     cooldown="3"
+    shop_price="15"
 />
 
 <item 
@@ -372,11 +341,10 @@
     description="Deflects incoming hits"
     type="Passive"
     quality="1"
-    itempool="secret,event"
+    itempool="boss"
     image="resources/gfx/items/collectibles/collectibles_025_monocle.png"
-    bob_speed="2.0"
-    bob_height="4"
     effect="10% chance to block and reflect damage from an attack back at the nearest enemy. Chance to block scales with luck."
+    shop_price="10"
 />
 
 <item 
@@ -385,13 +353,12 @@
     description="Spinning attack"
     type="Active"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_026_lollipop.png"
-    bob_speed="2.0"
-    bob_height="4"
     active_action="lollipop"
     active_effect="Spin in circles while moving toward your aim direction. Enemies hit stick to the lollipop and are launched the way you face when the spin ends."
     cooldown="3"
+    shop_price="15"
 />
 
 <item 
@@ -400,11 +367,9 @@
     description="Swipe now, pay later"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event,floor_reward"
+    itempool="secret,shop"
     image="resources/gfx/items/collectibles/collectibles_027_creditcard.png"
-    shop_price="10"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     effect="Cuts all Shop prices by 50%. At the start of the next floor, lose $4 if you bought anything in the previous floor&apos;s Shop, plus $1 more for each extra item bought."
 />
 
@@ -414,11 +379,10 @@
     description="Poisonous farts"
     type="Passive"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="itemroom"
     image="resources/gfx/items/collectibles/collectibles_028_canofbeans.png"
-    bob_speed="2.0"
-    bob_height="4"
     effect="8% chance per sweat shot (+2% per floor depth) to fart, knocking back and poisoning nearby enemies."
+    shop_price="15"
 />
 
 <item 
@@ -427,11 +391,10 @@
     description="Close-range shock swing"
     type="Passive"
     quality="3"
-    itempool="event"
+    itempool="itemroom"
     image="resources/gfx/items/collectibles/collectibles_029_remote.png"
-    bob_speed="2.0"
-    bob_height="4"
     effect="Replaces Matthew's sweat projectiles with a remote."
+    shop_price="15"
 />
 
 <item 
@@ -439,12 +402,10 @@
     name="Caramel Apple"
     description="Sticky sweet"
     type="Passive"
-    quality="3"
-    itempool="shop,secret,event,floor_reward"
+    quality="2"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_030_caramelapple.png"
-    shop_price="9"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     effect="25% chance per shot to fire a sticky caramel projectile that slows enemies down on hit."
 />
 
@@ -454,11 +415,9 @@
     description="Sweat rate up"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event,floor_reward"
+    itempool="boss,shop"
     image="resources/gfx/items/collectibles/collectibles_031_coldsweat.png"
-    shop_price="10"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     firerate="0.5"
 />
 
@@ -468,11 +427,9 @@
     description="DMG up + fire sweat"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event,floor_reward"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_032_spicychip.png"
-    shop_price="11"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     damage="0.9"
     effect="Replaces your sweat projectiles with fire shots."
 />
@@ -483,11 +440,9 @@
     description="HP up + Full heal"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event,floor_reward"
+    itempool="boss,shop"
     image="resources/gfx/items/collectibles/collectibles_033_momsjam.png"
-    shop_price="10"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     health="20"
     healfull="1"
     effect="Heals you to full health and adds a full heart container."
@@ -498,12 +453,11 @@
     name="Face Cream"
     description="Slow regeneration"
     type="Passive"
-    quality="2"
-    itempool="secret,event,floor_reward"
+    quality="1"
+    itempool="boss"
     image="resources/gfx/items/collectibles/collectibles_034_facecream.png"
-    bob_speed="2.0"
-    bob_height="4"
     effect="Heals half a heart every 4 rooms cleared."
+    shop_price="10"
 />
 
 <item 
@@ -512,13 +466,12 @@
     description="Double reflection"
     type="Active"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_035_handmirror.png"
-    bob_speed="2.0"
-    bob_height="4"
     active_action="hand_mirror"
     active_effect="Spawns a ghostly mirror clone for 8 seconds that copies your movement and fires a sweat shot alongside each of yours."
     cooldown="4"
+    shop_price="15"
 />
 
 <item 
@@ -527,11 +480,9 @@
     description="HP + stats up"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event,floor_reward"
+    itempool="boss,shop"
     image="resources/gfx/items/collectibles/collectibles_036_sushi.png"
-    shop_price="11"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     health="20"
     heal="20"
     damage="0.3"
@@ -545,13 +496,12 @@
     description="Swarm of friendly flies"
     type="Active"
     quality="2"
-    itempool="secret,event,floor_reward"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_037_spoiledicecream.png"
-    bob_speed="2.0"
-    bob_height="4"
     active_action="ice_cream"
     active_effect="Spawns 3-4 friendly flies that chase down nearby enemies and burst on impact for damage."
     cooldown="2"
+    shop_price="15"
 />
 
 <item 
@@ -560,14 +510,13 @@
     description="Rerolls room items"
     type="Active"
     quality="4"
-    itempool="treasure,shop,secret"
+    itempool="secret,shop"
     image="resources/gfx/items/collectibles/collectibles_038_ovenmitts.png"
-    shop_price="12"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="20"
     active_action="oven_mitts"
     active_effect="Rerolls every item pedestal in the room into a new item from that room&apos;s pool."
-    cooldown="6"
+    cooldown="4"
+    luck="1"
 />
 
 <item 
@@ -576,11 +525,9 @@
     description="Floating shield"
     type="Passive"
     quality="2"
-    itempool="shop,secret,event,floor_reward"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_039_mrbuh.png"
-    shop_price="9"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     effect="A floating friend that blocks enemy shots. After 3 blocks he pops, blasting nearby enemies and shots away, then re-inflates."
 />
 
@@ -592,11 +539,10 @@
     quality="3"
     itempool="cultistdeal"
     image="resources/gfx/items/collectibles/collectibles_040_unlitcandle.png"
-    bob_speed="2.0"
-    bob_height="4"
     flames="1"
-    damage="0.7"
+    damage="0.2"
     effect="Sweat turns purple and homes in on the nearest enemy."
+    shop_price="15"
 />
 
 <item
@@ -605,11 +551,9 @@
     description="Too hot! Rapid sweat"
     type="Passive"
     quality="3"
-    itempool="shop,secret,event"
+    itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_041_momsmug.png"
-    shop_price="11"
-    bob_speed="2.0"
-    bob_height="4"
+    shop_price="15"
     effect="Sweat rate way up (breaks the sweat rate cap), but sweat projectiles deal 0.35x damage and shrink slightly."
 />
 
@@ -619,17 +563,15 @@
     description="All stats up!"
     type="Passive"
     quality="4"
-    itempool="treasure,secret,event"
+    itempool="secret"
     image="resources/gfx/items/collectibles/collectibles_042_vitamingummies.png"
-    shop_price="15"
+    shop_price="20"
     maxhealth="20"
     heal="200"
     damage="0.3"
     speed="0.2"
     firerate="0.25"
     luck="1"
-    bob_speed="2.0"
-    bob_height="4"
     effect="+0.3 Damage, 1.35x Damage Multiplier (non-stacking with Burnt Chilli), +1 Heart, Full Heal, +0.2 Speed, +0.25 Sweat Rate, +1 Luck, and 1.25x visual size."
 />
 

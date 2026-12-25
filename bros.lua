@@ -27,17 +27,17 @@ Bros.DEFAULT_MIN_DONATIONS = 6 -- for any Bro that doesn't set its own
 Bros.KINDS = {
   cash = {
     stat = 'dollars', cooldown = 0.35,
-    itemChance = 0.12, pickupChance = 0.35, minDonations = 6, guarantee = 19,
+    itemChance = 0.18, pickupChance = 0.35, minDonations = 4, guarantee = 12,
     pickups = { 'heart', 'flame', 'screwdriver' },
-    itemPools = { 'treasure', 'floor_reward' }, -- Item Room or Boss
+    itemPools = { 'itemroom', 'boss' }, -- Item Room or Boss
     image = 'resources/gfx/grid/bros_cash_bro.png',
     propOffset = -42, -- bowl of cash, screen-left
   },
   flame = {
     stat = 'flames', cooldown = 0.40,
-    itemChance = 0.18, pickupChance = 0.40, minDonations = 5, guarantee = 7,
+    itemChance = 0.25, pickupChance = 0.40, minDonations = 3, guarantee = 5,
     pickups = { 'heart', 'screwdriver', 'dollar' },
-    itemPools = { 'shop', 'floor_reward' }, -- Shop or Boss
+    itemPools = { 'shop', 'boss' }, -- Shop or Boss
     image = 'resources/gfx/grid/bros_flame_bro.png',
     propOffset = 42, -- flame sign, screen-right
   },

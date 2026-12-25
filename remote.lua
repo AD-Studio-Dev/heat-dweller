@@ -141,6 +141,10 @@ function Remote:strike(target, swing, damage, zappable)
     return true
   end
 
+  if self.onHit then -- item synergies (main.lua): bleed, burn
+    self.onHit(target, damage)
+  end
+
   if wasEmpowered and zappable[target] and math.random() < self.ZAP_CHANCE then
     target.zapTimer = self.ZAP_DURATION -- main.lua freezes enemies while this is > 0
   end

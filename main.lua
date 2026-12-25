@@ -190,10 +190,11 @@ local function floorTypeForIndex(index)
 end
 
 -- Room geometry and screen fitting. The whole game renders to ONE fixed 16:9
--- canvas (1024 x 576) that is scaled to fill the window (see View.fit), centered,
+-- canvas (1120 x 630) that is scaled to fill the window (see View.fit), centered,
 -- with dark "outer space" around any leftover. The room (960 x 576, a 15 x 9 grid
--- of 64 px tiles) spans the full canvas height; the 32 px left over at each side
--- belongs to the stone wall frame. Kept in ONE table because a Lua chunk can hold at
+-- of 64 px tiles) sits 80 px in from the sides and 27 px from the top and bottom;
+-- that margin belongs to the stone wall frame (91 px of wall above and below, which
+-- is room for the tall doors). Kept in ONE table because a Lua chunk can hold at
 -- most 200 top-level locals.
 local View = {
   TILE_SIZE = 64,
@@ -204,7 +205,7 @@ local View = {
   ENTRY_OFFSET = 120,  -- where the player appears after coming through a door
 }
 View.ROOM_WIDTH, View.ROOM_HEIGHT = 15 * View.TILE_SIZE, 9 * View.TILE_SIZE
-View.CANVAS_WIDTH, View.CANVAS_HEIGHT = 1024, 576 -- exactly 16:9
+View.CANVAS_WIDTH, View.CANVAS_HEIGHT = 1120, 630 -- exactly 16:9
 -- Where the room's (0, 0) lands inside the canvas.
 View.ROOM_OFFSET_X = (View.CANVAS_WIDTH - View.ROOM_WIDTH) / 2
 View.ROOM_OFFSET_Y = (View.CANVAS_HEIGHT - View.ROOM_HEIGHT) / 2
@@ -302,6 +303,41 @@ end
 -- while a burst fires and follows its pressure taper (beam.widthScale), so it fades out
 -- over the burst's last 0.15 s. If the burst stops updating (room change, pause, death,
 -- pickup) it fades out in 0.08 s instead of cutting off with a click.
+-- The direction the extinguisher is being aimed: attack keys, else the held mouse.
+function View.foamAim()
+  local key = input:getHeldAttackDirection()
+  if key or not love.mouse.isDown(1) then
+    return key
+  end
+  local mouseX, mouseY = love.mouse.getPosition()
+  local dx = mouseX + world.camera.x - View.ROOM_OFFSET_X - player.x
+  local dy = mouseY + world.camera.y - View.ROOM_OFFSET_Y - (player.y - 22)
+  if math.abs(dx) > math.abs(dy) then
+    return dx > 0 and 'right' or 'left'
+  end
+  return dy > 0 and 'down' or 'up'
+end
+
+-- Item synergies shared by the extinguisher and the Remote.
+function View.weaponSynergies()
+  return {
+    shotgun = player:hasEvolution('playdough_shotgun'),
+    fire = player:hasEvolution('burnt_chilli') or View.owns(View.ITEM.SPICY_CHIP),
+    knife = View.owns(View.ITEM.KITCHEN_KNIFE),
+    scythe = View.owns(View.ITEM.SCYTHE),
+    candle = View.owns(View.ITEM.UNLIT_CANDLE),
+    caramel = View.owns(View.ITEM.CARAMEL_APPLE),
+  }
+end
+
+function View.foamOptions()
+  local synergy = View.weaponSynergies()
+  return {
+    shotgun = synergy.shotgun, fire = synergy.fire, bleed = synergy.knife,
+    slow = synergy.caramel, fx = View.fx, interrupted = isPickingUpItem,
+  }
+end
+
 View.FOAM_BUBBLING_PATH = 'resources/sfx/foam_bubbling.wav'
 function View.updateFoamAudio(dt, beam)
   if View.foamBubbling == nil then
@@ -1103,6 +1139,7 @@ end
 local function initializeItems()
   items = Items.new()
   View.refreshItemLocks()
+  items.luckSource = function() return player and player.stats.luck or 0 end
   items.pickupSound = registerSfxSource(items.pickupSound)
   items.onAcquired = function(definition)
     local entry
@@ -1190,11 +1227,9 @@ end
 
 -- Canvas -> window fit, in PHYSICAL PIXELS.
 --
--- The 1024x576 canvas is scaled by min(pixelWidth / 1024, pixelHeight / 576), so on a
--- 16:9 or wider window the top and bottom walls touch the window edges, and centred
--- with floored whole-pixel margins. The scale can be fractional (1366x768 -> 1.33x);
--- filtering stays 'nearest', so some art pixels then cover one more screen pixel than
--- their neighbours. 1024x576 multiples (and 1152p, 1728p ...) are exact.
+-- The 1120x630 canvas is scaled by the largest factor that fits (16:9 kept, fractions
+-- allowed: 1.714x at 1920 x 1080) and centred with floored whole-pixel margins; outer
+-- space fills only what is left over when the window is not 16:9.
 
 -- Real drawable size in physical pixels (love.graphics.getDimensions would be
 -- logical points on a high-DPI display) and the points-to-pixels factor.
@@ -1210,6 +1245,8 @@ end
 function View.fit()
   local width, height = View.pixelSize()
   local scale = math.min(width / View.CANVAS_WIDTH, height / View.CANVAS_HEIGHT)
+  -- Fill as much of the window as 16:9 allows, fractional scales included
+  -- (about 1.714x at 1920 x 1080). The canvas keeps 'nearest' filtering.
   local offsetX = math.floor((width - View.CANVAS_WIDTH * scale) / 2)
   local offsetY = math.floor((height - View.CANVAS_HEIGHT * scale) / 2)
   return scale, offsetX, offsetY
@@ -1352,8 +1389,7 @@ function View.toCanvas(x, y)
   return (x * dpi - offsetX) / scale, (y * dpi - offsetY) / scale
 end
 
--- A window about as big as fits the desktop at a WHOLE-number canvas scale,
--- returned in window units (points).
+-- A 16:9 window about as big as fits the desktop, returned in window units (points).
 function View.initialWindowSize()
   local desktopWidth, desktopHeight = love.window.getDesktopDimensions()
   local dpi = View.dpiScale()
@@ -1361,7 +1397,6 @@ function View.initialWindowSize()
     (desktopWidth * dpi - 80) / View.CANVAS_WIDTH,
     (desktopHeight * dpi - 120) / View.CANVAS_HEIGHT
   )
-  scale = scale >= 1 and math.floor(scale) or scale
   return math.floor(View.CANVAS_WIDTH * scale / dpi), math.floor(View.CANVAS_HEIGHT * scale / dpi)
 end
 
@@ -2186,7 +2221,7 @@ function love.load()
   require('pixelgrid').install() -- whole-pixel positions + whole-number scales for all drawing
   View.install()
   View.makeStars()
-  -- dpiscale = 1: exactly 1344x756 pixels whatever the monitor's DPI scale.
+  -- dpiscale = 1: exactly 1120x630 pixels whatever the monitor's DPI scale.
   View.canvas = love.graphics.newCanvas(View.CANVAS_WIDTH, View.CANVAS_HEIGHT, { dpiscale = 1 })
   View.canvas:setFilter('nearest', 'nearest')
   -- Pictures of the room being left and the room being entered, for the slide.
@@ -2481,6 +2516,7 @@ saveRun = function()
       return ids
     end)(),
     activeItems = activeItems,
+    itemStands = copySaveData(items.stands),
     heldActiveItem = items.heldActive and items.heldActive.id or nil,
     cultist = View.packCultist(),
     activeItemCooldown = items.cooldownRemaining,
@@ -2649,10 +2685,15 @@ continueRun = function()
     items.cooldownRemaining = items.normalizeCharge(items.heldActive, snapshot.activeItemCooldown)
   end
   player.temporaryPlatform = snapshot.player.temporaryPlatform
+  items.stands = {}
+  for _, stand in ipairs(snapshot.itemStands or {}) do
+    items:addStand(stand.x, stand.y)
+  end
   for _, entry in ipairs(snapshot.activeItems or {}) do
     local floorItem = items:unpackFloorItem(entry)
     assert(floorItem, 'Save refers to unknown item id ' .. tostring(entry.id))
     items.active[#items.active + 1] = floorItem
+    items:addStand(floorItem.x, floorItem.baseY)
   end
   for key, value in pairs(snapshot.inputBindings or {}) do
     input.bindings[key] = value
@@ -2964,13 +3005,15 @@ function View.addFloorPickup(kind, x, y)
   currentRoom.bonusPickups = currentRoom.bonusPickups or {}
   currentRoom.bonusPickups[#currentRoom.bonusPickups + 1] = {
     kind = kind, x = x, y = y, age = 0,
+    -- where the hop starts, sideways from where it lands
+    drift = (math.random() * 2 - 1) * View.Pickups.DRIFT,
   }
 end
 
 -- Called once, at the moment a combat room is cleared.
 function View.rollRoomReward()
   local kind, count = View.Pickups.planRoomReward(
-    View.SecretRooms.ordinaryRooms(rooms), currentRoom, nil, world.floorIndex)
+    View.SecretRooms.ordinaryRooms(rooms), currentRoom, nil, world.floorIndex, player.stats.luck)
   if not kind then
     return
   end
@@ -3060,7 +3103,17 @@ function View.collectBonusPickup(pickup)
   return true
 end
 
+-- Short-lived squish of pickups that were just collected (the reward is already given).
+View.collecting = {}
+
 function View.updateBonusPickups(dt)
+  for index = #View.collecting, 1, -1 do
+    local effect = View.collecting[index]
+    effect.age = effect.age + dt
+    if effect.age >= View.Pickups.COLLECT_TIME then
+      table.remove(View.collecting, index)
+    end
+  end
   for index = #View.bonusPopups, 1, -1 do
     local popup = View.bonusPopups[index]
     popup.life = popup.life - dt
@@ -3083,6 +3136,10 @@ function View.updateBonusPickups(dt)
       if offsetX * offsetX + offsetY * offsetY <= radius * radius
           and View.collectBonusPickup(pickup) then
         table.remove(list, index)
+        View.collecting[#View.collecting + 1] = {
+          kind = View.LEGACY_PICKUP_KINDS[pickup.kind] or pickup.kind,
+          x = pickup.x, y = pickup.y, age = 0, room = currentRoom,
+        }
       end
     end
   end
@@ -3092,14 +3149,22 @@ function View.drawBonusPickups(camera)
   local list = currentRoom and currentRoom.bonusPickups
   if list then
     for _, pickup in ipairs(list) do
-      local appear = math.min(1, pickup.age / 0.25)
-      local bob = math.sin(pickup.age * 4) * 4
+      local height, drift, scaleX, scaleY = View.Pickups.spawnPose(pickup.age)
       local screenX = math.floor(pickup.x - camera.x)
       local screenY = math.floor(pickup.y - camera.y)
-      love.graphics.setColor(0, 0, 0, 0.25 * appear)
-      love.graphics.ellipse('fill', screenX, screenY + 16, 13 * appear, 4)
-      renderer:drawPickupIcon(View.LEGACY_PICKUP_KINDS[pickup.kind] or pickup.kind,
-        screenX, screenY + math.floor(bob), appear)
+      local iconX = screenX - math.floor((pickup.drift or 0) * drift)
+      local shadow = 1 - height / 110 -- smaller while airborne
+      love.graphics.setColor(0, 0, 0, 0.25 * shadow)
+      love.graphics.ellipse('fill', iconX, screenY + 16, 13 * shadow, 4 * shadow)
+      renderer:drawPickupSquash(View.LEGACY_PICKUP_KINDS[pickup.kind] or pickup.kind,
+        iconX, screenY + 16 - math.floor(height), scaleX, scaleY, 1)
+    end
+  end
+  for _, effect in ipairs(View.collecting) do
+    if effect.room == currentRoom then
+      local scaleX, scaleY, alpha = View.Pickups.collectPose(effect.age)
+      renderer:drawPickupSquash(effect.kind, effect.x - camera.x, effect.y - camera.y + 16,
+        scaleX, scaleY, alpha, true)
     end
   end
   if #View.bonusPopups > 0 and renderer.smallFont then
@@ -3138,7 +3203,62 @@ function View.remoteSwing(directionX, directionY)
   end
 
   player:aimHead(directionX, directionY)
-  return View.remote:swing(player, directionX, directionY)
+  View.applyRemoteSynergies()
+  if not View.remote:swing(player, directionX, directionY) then
+    return false
+  end
+  View.fireRemoteShots(directionX, directionY)
+  return true
+end
+
+-- Playdough Shotgun: wider, longer swing. Kitchen Knife / Scythe: +35% and bleed.
+-- Spicy Chip / Burnt Chilli: burn. nil fields fall back to the Remote's own values.
+function View.applyRemoteSynergies()
+  local synergy, remote = View.weaponSynergies(), View.remote
+  local blade = synergy.knife or synergy.scythe
+  remote.ARC_HALF = synergy.shotgun and math.rad(85) or nil
+  remote.REACH = synergy.shotgun and 135 or nil
+  remote.DAMAGE_MULTIPLIER = blade and 1.35 or nil
+  remote.onHit = (blade or synergy.fire) and function(target, damage)
+    if blade then
+      View.fx:applyBleed(target)
+    end
+    if synergy.fire then
+      View.fx:applyBurn(target, 3, 0.5, 0.2 * damage)
+    end
+  end or nil
+end
+
+-- Shots thrown along with a swing: a 3-pellet burst with the Playdough Shotgun and a
+-- purple homing bolt with the Unlit Candle.
+function View.fireRemoteShots(directionX, directionY)
+  local synergy = View.weaponSynergies()
+  local aim = math.atan2(directionY, directionX)
+  local function shoot(degrees, damageMultiplier, maxRange, homing)
+    local angle = aim + math.rad(degrees)
+    local dirX, dirY = math.cos(angle), math.sin(angle)
+    local shot = SweatProjectile.new(player.x, player.y, dirX, dirY)
+    if not shot then
+      return
+    end
+    shot.fire = synergy.fire or nil
+    shot.homing = homing or nil
+    shot.blood = View.cult.rage or nil
+    shot.damageMultiplier = (shot.damageMultiplier or 1) * damageMultiplier
+    shot.maxRange = maxRange or shot.maxRange
+    shot.aimX, shot.aimY = dirX, dirY
+    View.assignSweatTier(shot)
+    sweatProjectiles[#sweatProjectiles + 1] = shot
+  end
+  if synergy.shotgun then
+    local pellet = Player.EVOLUTIONS.playdough_shotgun.pelletDamageMultiplier
+    for _, degrees in ipairs({ -15, 0, 15 }) do
+      shoot(degrees, pellet, 320)
+    end
+  end
+  if synergy.candle then
+    shoot(0, 1, nil, true)
+  end
 end
 
 -- Keyboard attack keys: one swing per key press (or per change of direction while
@@ -3485,9 +3605,12 @@ function love.update(dt)
   end
   player:update(dt, input, world)
   if isPickingUpItem and not View.PICKUP_ENEMIES_ACTIVE then
+    -- picking something up drops a Fire Extinguisher charge instead of firing it later
+    fireFoam.chargeTimer, fireFoam.aim, player.foamCharge = 0, nil, nil
     return -- enemies, shots and timers wait; only Matthew moved
   end
   View.Bros:update(dt, currentRoom, View.broContext())
+  player.foamEquipped = View.owns(View.ITEM.FIRE_EXTINGUISHER) and not View.hasRemote()
   if isPickingUpItem then
     -- no attacks while the item is held up
   elseif View.hasRemote() then
@@ -3508,7 +3631,6 @@ function love.update(dt)
       player:shootSweat(attackDirection)
     end
   end
-  player.foamEquipped = View.owns(View.ITEM.FIRE_EXTINGUISHER) and not View.hasRemote()
   local foamTargets = {}
   if clump then
     foamTargets[#foamTargets + 1] = clump
@@ -3548,17 +3670,25 @@ function love.update(dt)
   for _, enemy in ipairs(enemies) do
     foamTargets[#foamTargets + 1] = enemy
   end
+  local foamAim = player.foamEquipped and not isPickingUpItem and View.foamAim() or nil
   fireFoam:update(
     dt,
     player,
     player.foamEquipped,
-    -- keys aim directly; holding the mouse aims the way shootSweat turned Matthew
-    (not isPickingUpItem) and (input:getHeldAttackDirection()
-      or (love.mouse.isDown(1) and not View.hasRemote() and player.facing)) or nil,
+    foamAim,
     foamTargets,
     world,
-    currentRoom and currentRoom.layout.walls or {}
+    currentRoom and currentRoom.layout.walls or {},
+    View.foamOptions()
   )
+  if player.foamEquipped then
+    -- The head follows the aim; no shoot blink, since nothing fires until release.
+    local head = View.remoteDirections[player.foamBurstDirection or foamAim or '']
+    if head then
+      player:aimHead(head[1], head[2])
+    end
+    player.shootBlinkTimer = 0
+  end
   if clump and (clump.stunTimer or 0) <= 0 then
     local spawnedProjectiles, spawnedSpiders =
       clump:update(dt * View.fx:timeScale(clump), player, world, enemies)
@@ -3662,6 +3792,7 @@ function love.update(dt)
   for _, enemy in ipairs(enemies) do
     zappable[enemy] = true -- regular enemies only; bosses are never frozen
   end
+  View.applyRemoteSynergies()
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
   local activeBoss = clump or lilSnake or geometric or stuffing or peeler
@@ -3961,9 +4092,19 @@ function View.roomItemPool()
   elseif currentRoom.secret then
     return 'secret'
   elseif currentRoom.itemRoom then
-    return 'treasure'
+    return 'itemroom'
   end
-  return 'floor_reward' -- boss rewards and anything lying in an ordinary room
+  return 'boss' -- boss rewards and anything lying in an ordinary room
+end
+
+-- The current room's pedestal offers (bought ones included, so their stands stay).
+function View.roomOffers()
+  if currentRoom and currentRoom.shop then
+    return shopOffers
+  elseif currentRoom and currentRoom.cultistDeal then
+    return { cultistOffer }
+  end
+  return nil
 end
 
 -- Mom's Oven Mitts: every collectible pedestal in the room (floor items, including a
@@ -4255,7 +4396,7 @@ local function captureGameplayPauseFrame()
   world.camera.x = cameraX - shakeX - letterboxX
   world.camera.y = cameraY - shakeY - letterboxY
   drawWorld()
-  items:draw(world.camera)
+  items:draw(world.camera, View.roomOffers())
   drawActiveEffects(world.camera)
   drawSpecialRoomContents()
   for _, enemy in ipairs(enemies) do
@@ -4308,6 +4449,9 @@ local function captureGameplayPauseFrame()
     renderer)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
+  if player.foamEquipped then
+    renderer:drawFoamCharge(player, world.camera, fireFoam:chargeProgress())
+  end
   renderer:drawStatNotifications(items, world.camera)
   world.camera.x, world.camera.y = cameraX, cameraY
   renderer:drawHud(player, items, rooms)
@@ -4344,7 +4488,7 @@ function drawGameplayScene(shakeX, shakeY)
   world.camera.x = cameraX - shakeX - View.ROOM_OFFSET_X
   world.camera.y = cameraY - shakeY - View.ROOM_OFFSET_Y
   drawWorld()
-  items:draw(world.camera)
+  items:draw(world.camera, View.roomOffers())
   drawActiveEffects(world.camera)
   drawSpecialRoomContents()
   for _, enemy in ipairs(enemies) do
@@ -4397,6 +4541,9 @@ function drawGameplayScene(shakeX, shakeY)
     renderer)
   View.drawRemoteLayer(world.camera)
   renderer:drawFireFoam(player, world.camera, fireFoam.beam)
+  if player.foamEquipped then
+    renderer:drawFoamCharge(player, world.camera, fireFoam:chargeProgress())
+  end
   renderer:drawStatNotifications(items, world.camera)
   world.camera.x, world.camera.y = cameraX, cameraY
 end
@@ -5911,7 +6058,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     end, View.addFloorPickup)
   end
   if currentRoom.itemRoom and not currentRoom.rewardSpawned and not suppressRoomReward then
-    currentRoom.rewardSpawned = items:spawnTreasure(world.width / 2, world.height / 2)
+    currentRoom.rewardSpawned = items:spawnItemRoom(world.width / 2, world.height / 2)
   end
   bossDefeated = currentRoom.cleared and currentRoom.boss or false
   if currentRoom.bossType == 'crawler' then
@@ -7055,6 +7202,7 @@ loadFloor = function(floorIndex)
   end
   rooms = Rooms.generate(nil, nextFloorType, runSeed + floorIndex, floorIndex, View.runBosses)
   items.active = {} -- nothing on the old floor's ground comes along
+  items.stands = {}
   roomIndex = 1
   currentRoom = nil
   exploredRooms = {}
@@ -7247,25 +7395,29 @@ function chooseCultistPrice()
 end
 
 function drawSpecialRoomContents()
+  -- The stand, contact shadow and item sprite are drawn by items:draw; this adds the
+  -- price and the text underneath.
   local function drawOffer(offer)
     if not offer or offer.purchased then
       return
     end
     local definition = offer.definition
     local screenX = math.floor(offer.x - world.camera.x)
-    local screenY = math.floor(offer.baseY - world.camera.y + math.sin(offer.timer or 0) * 3)
-    love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.draw(definition.image, screenX, screenY, 0, 2, 2, definition.image:getWidth() / 2, definition.image:getHeight() / 2)
+    local standBottom = math.floor(offer.baseY - world.camera.y) + items:standDepth()
+    local textY = standBottom + 2
+    if currentRoom.shop then
+      local price = View.shopPrice(definition.shopPrice)
+      renderer:drawShopPrice(price, screenX, standBottom - 18, price < definition.shopPrice)
+      textY = standBottom + 14
+    end
     love.graphics.setColor(0.98, 0.88, 0.45, 1)
     love.graphics.setFont(renderer.smallFont)
-    love.graphics.printf(definition.name, screenX - 100, screenY + 44, 200, 'center')
-    if currentRoom.shop then
-      love.graphics.printf(string.format('$%d', View.shopPrice(definition.shopPrice)), screenX - 100, screenY + 62, 200, 'center')
-    else
+    love.graphics.printf(definition.name, screenX - 100, textY, 200, 'center')
+    if not currentRoom.shop then
       love.graphics.printf(
         View.Cultist.COST_LABELS[offer.costType] or 'UNAVAILABLE',
-        screenX - 110, screenY + 62, 220, 'center')
-      love.graphics.printf('E: View deal', screenX - 100, screenY + 80, 200, 'center')
+        screenX - 110, textY + 18, 220, 'center')
+      love.graphics.printf('E: View deal', screenX - 100, textY + 36, 200, 'center')
     end
   end
 
@@ -7303,10 +7455,11 @@ function drawSpecialRoomContents()
         local screenX = math.floor(entry.x - world.camera.x)
         local screenY = math.floor(entry.y - world.camera.y)
         renderer:drawPickupIcon(entry.kind, screenX, screenY, 1)
+        renderer:drawShopPrice(entry.price, screenX, screenY + 14,
+          entry.price < (entry.basePrice or entry.price))
         love.graphics.setColor(0.98, 0.88, 0.45, 1)
         love.graphics.setFont(renderer.smallFont)
-        love.graphics.printf(View.Pickups.label(entry.kind) .. '  $' .. entry.price,
-          screenX - 90, screenY + 22, 180, 'center')
+        love.graphics.printf(View.Pickups.label(entry.kind), screenX - 90, screenY + 46, 180, 'center')
       end
     end
     love.graphics.setColor(1, 1, 1, 1)

@@ -26,6 +26,19 @@ Items.FALLBACK_ITEM_ID = 33 -- Mom's Jam
 -- Speed items are written on the Binding-of-Isaac-style 1.00 scale (Matthew = 1.00 =
 -- 350 px/s). Items.SPEED_SCALE turns an XML speed bonus into real px/s.
 Items.SPEED_SCALE = Player.SPEED_SCALE
+
+-- Item stand: two 32 x 32 cells (stand, contact shadow), drawn at 2x under every collectible.
+local STAND_PATH = 'resources/gfx/grid/item_stand.png'
+local STAND_CELL, STAND_SCALE = 32, 2
+Items.STAND_TOP_OFFSET = 18 -- px below the item's centre where the stand art's top row sits
+-- Hop cycle shared by every collectible (seconds): up, hang, drop, rest.
+Items.HOP_RISE, Items.HOP_HANG, Items.HOP_FALL, Items.HOP_REST = 0.34, 0.14, 0.28, 0.34
+Items.HOP_HEIGHT = 12 -- px
+-- Item Room / shop pools are picked by quality, so Quality 4 is rare.
+Items.QUALITY_WEIGHTS = { [0] = 1.0, [1] = 1.0, [2] = 0.85, [3] = 0.55, [4] = 0.20 }
+Items.LUCK_WEIGHT_BONUS = 0.10 -- per point of luck (up to 5), Quality 3 and 4 only
+-- Old pool names still resolve, in case other code asks for them.
+local POOL_ALIASES = { treasure = 'itemroom', floor_reward = 'boss' }
 local statDisplay = {
   damage = { label = 'Damage', exact = true }, -- never rounded to tenths
   speed = { label = 'Speed', precision = 2 },
@@ -57,8 +70,6 @@ local function parseItemDefinitions(xml)
     id = true,
     quality = true,
     shop_price = true,
-    bob_speed = true,
-    bob_height = true,
     maxhealth = true,
     damage = true,
     health = true,
@@ -76,8 +87,6 @@ local function parseItemDefinitions(xml)
   }
   local attributeNames = {
     shop_price = 'shopPrice',
-    bob_speed = 'bobSpeed',
-    bob_height = 'bobHeight',
     active_effect = 'activeEffect',
     active_action = 'activeAction',
     timedcooldown = 'timedCooldown',
@@ -141,8 +150,6 @@ local function parseItemDefinitions(xml)
     item.sprite = nil
     item.type = item.type and item.type:lower()
     item.quality = tonumber(item.quality) or item.quality
-    item.bobSpeed = item.bobSpeed or 2.0
-    item.bobHeight = item.bobHeight or 4
     if item.type == 'active' then
       if not item.activeAction or not item.activeEffect then
         error('Active item ' .. item.id .. ' must define active_action and active_effect.')
@@ -185,6 +192,7 @@ function Items.new()
     heldActive = nil,
     cooldownRemaining = 0,
     statNotifications = {},
+    stands = {}, -- { x, y } of every item stand in the current room, empty ones included
     seen = {}, -- item ids that have spawned or been picked up this run: one appearance each
     -- ids kept out of every pool until unlocked (set by main.lua), even as a last resort
     hardLocked = {},
@@ -209,7 +217,70 @@ function Items.new()
     end
   end
 
+  self:loadStandArt()
   return self
+end
+
+-- Missing art only hides the stands. The art's opaque bounds are measured so the stand
+-- sits correctly under the item wherever it is drawn inside its cell.
+function Items:loadStandArt()
+  if not love.filesystem.getInfo(STAND_PATH) then
+    print('Missing item stand sprite: ' .. STAND_PATH)
+    return
+  end
+  local image = love.graphics.newImage(STAND_PATH)
+  image:setFilter('nearest', 'nearest')
+  local width, height = image:getDimensions()
+  local art = {
+    image = image,
+    stand = love.graphics.newQuad(0, 0, STAND_CELL, STAND_CELL, width, height),
+    shadow = love.graphics.newQuad(STAND_CELL, 0, STAND_CELL, STAND_CELL, width, height),
+    top = 16, bottom = STAND_CELL, shadowX = 16, shadowY = 16,
+  }
+  local measured, data = pcall(love.image.newImageData, STAND_PATH)
+  if measured and data then
+    local function bounds(offsetX)
+      local left, top, right, bottom
+      for y = 0, STAND_CELL - 1 do
+        for x = 0, STAND_CELL - 1 do
+          local _, _, _, alpha = data:getPixel(offsetX + x, y)
+          if alpha > 0 then
+            left, right = math.min(left or x, x), math.max(right or x, x)
+            top, bottom = top or y, y
+          end
+        end
+      end
+      return left, top, right, bottom
+    end
+    local _, top, _, bottom = bounds(0)
+    if top then
+      art.top, art.bottom = top, bottom + 1
+    end
+    local left, shadowTop, right, shadowBottom = bounds(STAND_CELL)
+    if left then
+      art.shadowX = math.floor((left + right + 1) / 2)
+      art.shadowY = math.floor((shadowTop + shadowBottom + 1) / 2)
+    end
+  end
+  self.standArt = art
+end
+
+-- Screen px from an item's centre down to the bottom of its stand.
+function Items:standDepth()
+  local art = self.standArt
+  if not art then
+    return 32
+  end
+  return Items.STAND_TOP_OFFSET + (art.bottom - art.top) * STAND_SCALE
+end
+
+function Items:addStand(x, y)
+  for _, stand in ipairs(self.stands) do
+    if math.abs(stand.x - x) < 8 and math.abs(stand.y - y) < 8 then
+      return
+    end
+  end
+  self.stands[#self.stands + 1] = { x = x, y = y }
 end
 
 function Items:spawn(itemId, x, y)
@@ -222,6 +293,7 @@ function Items:spawn(itemId, x, y)
   end
 
   self.seen[itemId] = true
+  self:addStand(x, y)
   table.insert(self.active, {
     definition = definition,
     x = x,
@@ -238,20 +310,33 @@ function Items:isLocked(definition)
 end
 
 function Items:getPoolItemIds(pool)
-  if pool ~= 'treasure' then
-    return self.pools[pool] or {}
+  return self.pools[POOL_ALIASES[pool] or pool] or {}
+end
+
+function Items:qualityWeight(definition, luck)
+  local quality = definition.quality
+  local weight = Items.QUALITY_WEIGHTS[quality] or 1
+  if (quality == 3 or quality == 4) and luck > 0 then
+    weight = weight * (1 + Items.LUCK_WEIGHT_BONUS * math.min(5, luck))
   end
-  -- The item room (Forgotten Cache) draws from the 'treasure' pool plus 'floor_reward'.
-  local ids, listed = {}, {}
-  for _, name in ipairs({ 'floor_reward', 'treasure' }) do
-    for _, itemId in ipairs(self.pools[name] or {}) do
-      if not listed[itemId] then
-        listed[itemId] = true
-        ids[#ids + 1] = itemId
-      end
+  return weight
+end
+
+-- One of `ids`, weighted by quality. self.luckSource (set by main.lua) reads Matthew's luck.
+function Items:pickWeighted(ids)
+  local luck = self.luckSource and self.luckSource() or 0
+  local total = 0
+  for _, itemId in ipairs(ids) do
+    total = total + self:qualityWeight(self.definitions[itemId], luck)
+  end
+  local roll = math.random() * total
+  for _, itemId in ipairs(ids) do
+    roll = roll - self:qualityWeight(self.definitions[itemId], luck)
+    if roll < 0 then
+      return itemId
     end
   end
-  return ids
+  return ids[#ids]
 end
 
 -- Every collectible appears once per run: ids in self.seen are skipped. Locked items are
@@ -281,7 +366,7 @@ function Items:getPoolItem(pool)
     error('No unseen item definitions with loaded sprites are available in the "'
       .. tostring(pool) .. '" pool, and the fallback item is missing.')
   end
-  local itemId = available[math.random(#available)]
+  local itemId = self:pickWeighted(available)
   self.seen[itemId] = true
   return self.definitions[itemId]
 end
@@ -323,8 +408,10 @@ function Items:acquire(definition, player, spot)
       local dropY = spot and spot.y or player and player.y
       assert(dropX and dropY, 'Cannot swap active items without a place to drop ' .. previous.name)
       self:dropActive(previous, self.cooldownRemaining, dropX, dropY)
+      self:applyHeldStats(player, previous, -1)
     end
     self.heldActive = definition
+    self:applyHeldStats(player, definition, 1)
     -- A new active starts fully charged; a swapped one keeps the charge it was left with.
     self.cooldownRemaining = Items.normalizeCharge(definition, spot and spot.charge or 0)
   elseif player then
@@ -337,7 +424,7 @@ function Items:acquire(definition, player, spot)
     end
   end
 
-  if player and definition.type == 'passive' then
+  if player and (definition.type == 'passive' or definition.type == 'active') then
     local changes = {}
     for stat, display in pairs(statDisplay) do
       local after = stat == 'speed' and player.speed
@@ -377,6 +464,14 @@ function Items:acquire(definition, player, spot)
   end
 end
 
+-- An active item's passive bonus (Mom's Oven Mitts: luck) lasts while it is held.
+function Items:applyHeldStats(player, definition, sign)
+  local luck = definition.effects and definition.effects.luck
+  if player and luck then
+    player.stats.luck = (player.stats.luck or 0) + sign * luck
+  end
+end
+
 -- `remaining` is what is left before the item is ready: seconds for timedcooldown items,
 -- whole rooms for cooldown items (older saves may hold fractions of a second).
 function Items.normalizeCharge(definition, remaining)
@@ -399,6 +494,7 @@ end
 function Items:dropActive(definition, charge, x, y)
   local count = (self.inventory[definition.id] or 0) - 1
   self.inventory[definition.id] = count > 0 and count or nil
+  self:addStand(x, y)
   self.active[#self.active + 1] = {
     definition = definition,
     x = x,
@@ -516,6 +612,7 @@ function Items:removeRandomOwnedItem(player, excludedItemId)
   if self.heldActive and self.heldActive.id == definition.id and remaining == 0 then
     self.heldActive = nil
     self.cooldownRemaining = 0
+    self:applyHeldStats(player, definition, -1)
   end
   if definition.type == 'passive' then
     self:rebuildPassiveStats(player, definition.effects)
@@ -552,6 +649,9 @@ function Items:rebuildPassiveStats(player, removedEffects)
       end
     end
   end
+  if self.heldActive then
+    self:applyHeldStats(player, self.heldActive, 1)
+  end
   stats.dollars = math.max(0, dollars - (removedEffects and removedEffects.dollars or 0))
   stats.flames = math.max(0, flames - (removedEffects and removedEffects.flames or 0))
   stats.screwdrivers = math.max(0,
@@ -581,23 +681,27 @@ function Items:moveFloorItems(fromRoom, toRoom)
     stored[#stored + 1] = Items.packFloorItem(item)
   end
   fromRoom.floorItems = #stored > 0 and stored or nil
+  fromRoom.itemStands = #self.stands > 0 and self.stands or nil
+  self.stands = toRoom.itemStands or {}
+  toRoom.itemStands = nil
   self.active = {}
   for _, entry in ipairs(toRoom.floorItems or {}) do
     local item = self:unpackFloorItem(entry)
     if item then
       self.active[#self.active + 1] = item
+      self:addStand(item.x, item.baseY)
     end
   end
   toRoom.floorItems = nil
 end
 
-function Items:spawnTreasure(x, y)
-  local definition = self:getPoolItem('treasure')
+function Items:spawnItemRoom(x, y)
+  local definition = self:getPoolItem('itemroom')
   return self:spawn(definition.id, x, y)
 end
 
 function Items:spawnFloorReward(x, y)
-  local definition = self:getPoolItem('floor_reward')
+  local definition = self:getPoolItem('boss')
   return self:spawn(definition.id, x, y)
 end
 
@@ -676,29 +780,87 @@ function Items:isPickupSoundPlaying()
   return self.pickupSound:isPlaying()
 end
 
-function Items:draw(camera)
-  local time = love.timer.getTime()
-  for _, item in ipairs(self.active) do
-    local definition = item.definition
-    local image = definition and definition.image
-    if not image or type(image.getWidth) ~= 'function'
-        or type(image.getHeight) ~= 'function' then
-      error('Cannot draw active item: missing or invalid sprite for '
-        .. tostring(definition and definition.name or 'unknown item'))
-    else
-      local phase = (item.x + item.baseY) * 0.015
-      local bobWave = math.sin(time * definition.bobSpeed + phase)
-      local offsetY = bobWave * definition.bobHeight
-      local screenX = math.floor(item.x - camera.x)
-      local screenY = math.floor(item.baseY - camera.y + offsetY)
+-- How far through its hop every collectible is: 0 on the stand, 1 at the top.
+function Items.hopHeight(time)
+  local rise, hang, fall = Items.HOP_RISE, Items.HOP_HANG, Items.HOP_FALL
+  local t = time % (rise + hang + fall + Items.HOP_REST)
+  if t < rise then
+    local left = 1 - t / rise
+    return 1 - left * left -- ease out
+  elseif t < rise + hang then
+    return 1
+  elseif t < rise + hang + fall then
+    local progress = (t - rise - hang) / fall
+    return 1 - progress * progress -- ease in
+  end
+  return 0
+end
 
-      love.graphics.setColor(0, 0, 0, 0.3)
-      love.graphics.ellipse('fill', screenX, math.floor(item.baseY - camera.y + 12), 14, 5)
+function Items:drawStand(x, y)
+  local art = self.standArt
+  if art then
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(art.image, art.stand, x - STAND_CELL,
+      y + Items.STAND_TOP_OFFSET - art.top * STAND_SCALE, 0, STAND_SCALE, STAND_SCALE)
+  end
+end
 
-      love.graphics.setColor(1, 1, 1, 1)
-      Renderer.drawCollectible(image, screenX, screenY, bobWave)
+local function drawHovering(self, definition, x, y, hop)
+  local image = definition and definition.image
+  if not image then
+    error('Cannot draw item: missing sprite for '
+      .. tostring(definition and definition.name or 'unknown item'))
+  end
+  local art = self.standArt
+  if art then
+    -- The contact shadow shrinks and fades as the item rises.
+    local PixelGrid = require('pixelgrid')
+    local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+    local scale = STAND_SCALE * (1 - 0.2 * hop)
+    love.graphics.setColor(1, 1, 1, 1 - 0.35 * hop)
+    draw(art.image, art.shadow, x - STAND_CELL + art.shadowX * STAND_SCALE,
+      y + Items.STAND_TOP_OFFSET + (art.shadowY - art.top) * STAND_SCALE,
+      0, scale, scale, art.shadowX, art.shadowY)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+  -- whole art pixels (2 px steps), so the sprite never shimmers
+  local lift = math.floor(hop * Items.HOP_HEIGHT / 2 + 0.5) * 2
+  Renderer.drawCollectible(image, x, y - lift, 2)
+end
+
+-- `offers` (optional) are the room's Shop / Cultist Deal offers. They stand on the same
+-- stands as floor items; a bought offer leaves its stand behind empty.
+function Items:draw(camera, offers)
+  local function screen(x, y)
+    return math.floor(x - camera.x), math.floor(y - camera.y)
+  end
+  local drawn = {}
+  local function stand(x, y)
+    local key = math.floor(x / 8 + 0.5) .. ':' .. math.floor(y / 8 + 0.5)
+    if not drawn[key] then
+      drawn[key] = true
+      self:drawStand(screen(x, y))
     end
   end
+  for _, spot in ipairs(self.stands) do
+    stand(spot.x, spot.y)
+  end
+  for _, offer in ipairs(offers or {}) do
+    stand(offer.x, offer.baseY)
+  end
+
+  local hop = Items.hopHeight(love.timer.getTime())
+  for _, offer in ipairs(offers or {}) do
+    if not offer.purchased then
+      local x, y = screen(offer.x, offer.baseY)
+      drawHovering(self, offer.definition, x, y, hop)
+    end
+  end
+  for _, item in ipairs(self.active) do
+    local x, y = screen(item.x, item.baseY)
+    drawHovering(self, item.definition, x, y, hop)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
 end
 
 function Items:getInventoryItems()
