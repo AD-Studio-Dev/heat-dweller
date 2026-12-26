@@ -1,9 +1,14 @@
 local SweatProjectile = {}
 local Knockback = require('knockback')
 
-local projectileSpeed = 480
+local projectileSpeed = 400 -- Isaac's 1.00 shot speed in the 15 x 9 room
 local projectileRadius = 7 -- Tier 3 (the default size)
-local maxRange = 380
+local maxRange = 416 -- 6.50 tiles (Player.BASE_RANGE)
+local momentumShare = 0.25 -- of the shooter's velocity, added to the shot
+-- A drop flies this far above its shadow, and falls onto it over the last
+-- DROP_SHARE of its range.
+local floorOffset = 36
+local dropShare = 0.25
 -- 5 splash frames over 0.2 s = 25 FPS.
 local splashDuration = 0.2
 local DEFAULT_TIER, TIER_COUNT = 3, 5
@@ -12,6 +17,7 @@ local tierRadius = { 5, 6, projectileRadius, 8.5, 10 }
 
 SweatProjectile.DEFAULT_TIER, SweatProjectile.TIER_COUNT = DEFAULT_TIER, TIER_COUNT
 SweatProjectile.SPLASH_DURATION = splashDuration
+SweatProjectile.FLOOR_OFFSET = floorOffset
 
 local function clampTier(tier)
   tier = math.floor(tonumber(tier) or DEFAULT_TIER)
@@ -42,7 +48,8 @@ local function touchesTarget(x, y, target, radius)
   return dx * dx + dy * dy <= hitRadius * hitRadius
 end
 
-function SweatProjectile.new(x, y, directionX, directionY)
+-- playerVx / playerVy (optional): the shooter's velocity, carried into the shot.
+function SweatProjectile.new(x, y, directionX, directionY, playerVx, playerVy)
   local length = math.sqrt(directionX * directionX + directionY * directionY)
   if length == 0 then
     return nil
@@ -55,8 +62,9 @@ function SweatProjectile.new(x, y, directionX, directionY)
   return {
     x = x + directionX * 12,
     y = y - 22 + directionY * 10,
-    vx = math.cos(angle) * projectileSpeed,
-    vy = math.sin(angle) * projectileSpeed,
+    vx = math.cos(angle) * projectileSpeed + (playerVx or 0) * momentumShare,
+    vy = math.sin(angle) * projectileSpeed + (playerVy or 0) * momentumShare,
+    z = floorOffset, -- visual height above the shadow; collision stays at x, y
     distance = 0,
     alive = true,
     tier = DEFAULT_TIER, -- 1..5, set by the caller from damage (main.lua)
@@ -92,6 +100,21 @@ end
 
 local function spawnSplash(splashes, x, y, tier)
   splashes[#splashes + 1] = { x = x, y = y, elapsed = 0, tier = clampTier(tier) }
+end
+
+-- Height above the shadow: level flight, then a gravity arc down to the floor.
+local function heightAt(distance, range)
+  local dropStart = range * (1 - dropShare)
+  if distance <= dropStart then
+    return floorOffset
+  end
+  local t = math.min(1, (distance - dropStart) / math.max(1, range - dropStart))
+  return floorOffset * (1 - t * t)
+end
+
+-- Where the drop is drawn (y), for splashes on impact.
+local function visualY(projectile)
+  return projectile.y + floorOffset - (projectile.z or floorOffset)
 end
 
 local function strike(projectile, target, damage, defeated)
@@ -146,6 +169,7 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
       projectile.x = projectile.x + moveX
       projectile.y = projectile.y + moveY
       projectile.distance = projectile.distance + math.sqrt(moveX * moveX + moveY * moveY)
+      projectile.z = heightAt(projectile.distance, projectile.maxRange or maxRange)
       local hitWall = hitsWall(projectile.x, projectile.y, walls, world, radius)
       if projectile.pierce then
         -- Hit everything touched here for the first time and fly on; only walls stop it.
@@ -158,7 +182,7 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
           if projectile.onPierce then
             projectile.onPierce(target)
           end
-          spawnSplash(splashes, projectile.x, projectile.y, projectile.tier)
+          spawnSplash(splashes, projectile.x, visualY(projectile), projectile.tier)
           target = collidingTarget(projectile.x, projectile.y, targets, projectile.hitTargets, radius)
         end
       else
@@ -169,11 +193,13 @@ function SweatProjectile.updateAll(projectiles, splashes, dt, targets, walls, wo
         if impactTarget and not hitWall then
           strike(projectile, impactTarget, damage, defeated)
         end
-        spawnSplash(splashes, projectile.x, projectile.y, projectile.tier)
+        spawnSplash(splashes, projectile.x, visualY(projectile), projectile.tier)
         break
       end
 
       if projectile.distance >= (projectile.maxRange or maxRange) then
+        -- Landed: splash on the floor, right where the shadow is.
+        spawnSplash(splashes, projectile.x, projectile.y + floorOffset, projectile.tier)
         break
       end
     end

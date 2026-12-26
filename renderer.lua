@@ -74,8 +74,8 @@ local function getBossDrawOffset(boss)
   return math.random(-4, 4), math.random(-4, 4)
 end
 
--- Speed is shown on the 1.00 scale: Matthew's 350 px/s is 1.00, Stella's 390 is 1.11.
-local SPEED_SCALE = 350
+-- Speed is shown on the 1.00 scale: Matthew's base 350 px/s is 1.00.
+local SPEED_SCALE = Player.SPEED_SCALE
 
 -- The HUD floats directly on the angled stone wall frame (no sidebars), so it
 -- hugs the canvas edge. HUD_ALPHA lets the brick texture show through it.
@@ -3133,7 +3133,7 @@ function Renderer:drawHud(player, items)
     { key = 'damage', value = function() return Player.formatDamage(player:getDamage()) end, image = self.statImages.damage },
     { key = 'speed', value = function() return Player.formatDamage(player:getSpeed() / SPEED_SCALE) end, image = self.statImages.speed },
     { key = 'fireRate', value = function() return Player.formatDamage(player:getAttackSpeed()) end, image = self.statImages.attackSpeed },
-    { key = 'range', value = function() return Player.formatDamage(math.max(1, 112 / 112)) end, image = self.statImages.range },
+    { key = 'range', value = function() return Player.formatDamage((player.stats.range or Player.BASE_RANGE) / Player.RANGE_TILE) end, image = self.statImages.range },
     { key = 'luck', value = function() return Player.formatDamage(player.stats.luck or 0) end, image = self.statImages.luck },
     { key = 'defense', value = function() return Player.formatDamage(player.stats.defense or 0) end, image = self.statImages.defense },
   }
@@ -3195,6 +3195,14 @@ function Renderer:drawHudStatPopups(items, rows)
       local progress = math.max(0, math.min(1, 1 - notification.timer / duration))
       local alpha = math.max(0, math.min(1, notification.timer / duration))
       local text = notification.text:match('^[%+%-]%$?%d+%.?%d*') or notification.text
+      local sign, amount = text:match('^([%+%-])(%d+%.?%d*)$')
+      if sign then
+        if key == 'dollars' or key == 'flames' or key == 'screwdrivers' then
+          text = sign .. amount:gsub('%.0*$', '') -- counters stay whole numbers
+        elseif key ~= 'range' then
+          text = sign .. Player.formatDamage(tonumber(amount))
+        end
+      end
       local width = self.statFont:getWidth(text) + 3
       local x = row.x
       local y = row.y - progress * 12 - (rowCounts[key] - 1) * 18
@@ -3796,10 +3804,46 @@ local function isMatthewSheet(atlas)
     and string.find(path, 'angel', 1, true) == nil
 end
 
+-- Item pickup squash and stretch, { x, y } per step at PICKUP_STEP_FPS: the grab,
+-- the overhead lift, then a short rebound. Steps past the end are unscaled.
+-- (Kept on Renderer: this file is at Lua's limit of 200 top-level locals.)
+Renderer.PICKUP_STEP_FPS = 15
+Renderer.PICKUP_SQUASH_STEPS = {
+  { 1.14, 0.86 }, { 1.14, 0.86 },
+  { 0.90, 1.12 }, { 0.90, 1.12 }, { 0.94, 1.07 },
+  { 1.06, 0.95 }, { 0.98, 1.02 },
+}
+
+-- Faint warm aura around Matthew: a radial fan, built once, drawn additively.
+Renderer.PLAYER_GLOW = { radius = 150, alpha = 0.025, segments = 48 }
+
+function Renderer.drawPlayerGlow(x, y)
+  local glow = Renderer.PLAYER_GLOW
+  if not glow.mesh then
+    local vertices = { { 0, 0, 0, 0, 1, 0.94, 0.84, glow.alpha } }
+    for step = 0, glow.segments do
+      local angle = step / glow.segments * math.pi * 2
+      vertices[#vertices + 1] = { math.cos(angle) * glow.radius,
+        math.sin(angle) * glow.radius, 0, 0, 1, 0.94, 0.84, 0 }
+    end
+    glow.mesh = love.graphics.newMesh(vertices, 'fan', 'static')
+  end
+  local blendMode, alphaMode = love.graphics.getBlendMode()
+  love.graphics.setBlendMode('add', 'alphamultiply')
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(glow.mesh, snap(x), snap(y))
+  love.graphics.setBlendMode(blendMode, alphaMode)
+end
+
 local function steadyHeadOffset(atlas, bodyFrame)
   local extra = isMatthewSheet(atlas) and 1 or 0
-  if type(bodyFrame) == 'string' and bodyFrame:find('^walk_right') then
-    return atlas:getHeadOffset('walk_right_0') + extra
+  -- Walking never bobs the head: every walk frame uses its set's frame-0 collar seat.
+  if type(bodyFrame) == 'string' then
+    if bodyFrame:find('^walk_right') then
+      return atlas:getHeadOffset('walk_right_0') + extra
+    elseif bodyFrame:find('^walk_forward') then
+      return atlas:getHeadOffset('walk_forward_0') + extra
+    end
   end
   return atlas:getHeadOffset(bodyFrame) + extra
 end
@@ -3834,6 +3878,9 @@ function Renderer:drawPlayer(player, camera)
   end
 
   local groundY = centerY + (legacy and height / 2 or PLAYER_FEET_OFFSET)
+  if not player.ghostAlpha then -- not for the Hand Mirror clone
+    Renderer.drawPlayerGlow(centerX, centerY)
+  end
   love.graphics.setColor(0, 0, 0, 0.22)
   -- Matthew's shadow sits 1 sprite pixel higher than the feet line.
   local shadowY = isMatthewSheet(self.atlas) and (groundY - scale / sizeMultiplier) or groundY
@@ -3922,6 +3969,19 @@ function Renderer:drawPlayer(player, camera)
     rawTranslate(-snap(centerX), -snap(groundY))
   end
 
+  -- Picking up an item: stepped squash and stretch, also anchored at his feet.
+  local pickupShape
+  if player.isPickingUp and player:isPickingUp() then
+    pickupShape = Renderer.PICKUP_SQUASH_STEPS[
+      math.floor(player.pickupTime * Renderer.PICKUP_STEP_FPS) + 1]
+  end
+  if pickupShape then
+    love.graphics.push()
+    rawTranslate(snap(centerX), snap(groundY))
+    rawScale(pickupShape[1], pickupShape[2])
+    rawTranslate(-snap(centerX), -snap(groundY))
+  end
+
   -- Only the side-view body mirrors; front/back bodies are drawn as-is.
   -- The sideways body is mirrored by the way he WALKS (walkFacing), not by the aim, so
   -- walking right while shooting left keeps the body walking forward. (Legacy sheets
@@ -3998,6 +4058,9 @@ function Renderer:drawPlayer(player, camera)
     end
   end
 
+  if pickupShape then
+    love.graphics.pop()
+  end
   if recoil then
     love.graphics.pop()
   end
@@ -4011,6 +4074,9 @@ function Renderer:drawPlayer(player, camera)
     local bob = math.sin(love.timer.getTime() * 5) * (scale)
     -- head art starts on row 4 of its cell (grid sheet) or row 2 (strip)
     local headTop = headY + (self.atlas.layout == 'grid' and 4 or 2) * scale
+    if pickupShape then -- the item rides the squashed / stretched head
+      headTop = groundY + (headTop - groundY) * pickupShape[2]
+    end
     local itemX = centerX - image:getWidth() * itemScale / 2
     local itemY = headTop - image:getHeight() * itemScale - 3 * scale + bob
     love.graphics.draw(image, snap(itemX), snap(itemY), 0, itemScale, itemScale)
@@ -4277,36 +4343,46 @@ function Renderer:drawSweatTier(projectile, camera)
     return false
   end
   local tier = math.max(1, math.min(5, math.floor(tonumber(projectile.tier) or 3)))
-  love.graphics.draw(self.sweatAtlasImage, self.sweatTierQuads[tier],
+  local scale = 2 * (projectile.sizeMultiplier or 1)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  draw(self.sweatAtlasImage, self.sweatTierQuads[tier],
     snap(projectile.x - camera.x), snap(projectile.y - camera.y),
-    0, 2, 2, self.sweatCellWidth / 2, self.sweatCellHeight / 2)
+    0, scale, scale, self.sweatCellWidth / 2, self.sweatCellHeight / 2)
   return true
 end
 
 function Renderer:drawSweatProjectile(projectile, camera)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  local size = projectile.sizeMultiplier or 1
+  local floorOffset = require('sweat_projectile').FLOOR_OFFSET
   -- Ground shadow: shots spawn ~22px above the feet, so drop it below the drop.
   if self.sweatShadowImage then
     local tier = math.max(1, math.min(5, math.floor(tonumber(projectile.tier) or 3)))
-    local shadowScale = snapScale(tier >= 4 and 2 or 1)
+    local shadowScale = (tier >= 4 and 2 or 1) * size
     local shadowWidth, shadowHeight = self.sweatShadowImage:getDimensions()
     love.graphics.setColor(1, 1, 1, 0.28)
-    love.graphics.draw(self.sweatShadowImage,
-      snap(projectile.x - camera.x), snap(projectile.y - camera.y + 36),
+    draw(self.sweatShadowImage,
+      snap(projectile.x - camera.x), snap(projectile.y - camera.y + floorOffset),
       0, shadowScale, shadowScale, shadowWidth / 2, shadowHeight / 2)
     love.graphics.setColor(1, 1, 1, 1)
+  end
+  -- The end-of-range drop: everything below is drawn lower, onto the shadow.
+  local fall = floorOffset - (projectile.z or floorOffset)
+  if fall > 0 then
+    camera = { x = camera.x, y = camera.y - fall }
   end
   if projectile.metal then
     if self.metalSweatImage then
       love.graphics.setColor(1, 1, 1, 1)
       local image = self.metalSweatImage
-      love.graphics.draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
-        0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
+      draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
+        0, 2 * size, 2 * size, image:getWidth() / 2, image:getHeight() / 2)
     else
       love.graphics.setColor(0.68, 0.74, 0.8, 1)
       if not self:drawSweatTier(projectile, camera) then
         local image = self.sweatImage
-        love.graphics.draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
-          0, 2, 2, image:getWidth() / 2, image:getHeight() / 2)
+        draw(image, snap(projectile.x - camera.x), snap(projectile.y - camera.y),
+          0, 2 * size, 2 * size, image:getWidth() / 2, image:getHeight() / 2)
       end
     end
     love.graphics.setColor(1, 1, 1, 1)
@@ -4374,13 +4450,13 @@ function Renderer:drawSweatProjectile(projectile, camera)
     end
     image = self.sweatImage
   end
-  love.graphics.draw(
+  draw(
     image,
     snap(projectile.x - camera.x),
     snap(projectile.y - camera.y),
     0,
-    2 * (projectile.sizeMultiplier or 1),
-    2 * (projectile.sizeMultiplier or 1),
+    2 * size,
+    2 * size,
     image:getWidth() / 2,
     image:getHeight() / 2
   )

@@ -26,7 +26,12 @@ Player.EVOLUTIONS = {
 -- Matthew fires 2.75 sweat shots a second before fire-rate items.
 Player.BASE_SHOTS_PER_SECOND = 2.75
 Player.MAX_SHOTS_PER_SECOND = 5.25
-Player.SPEED_SCALE = 350
+-- Base move speed in px/s. The HUD shows it as 1.00.
+Player.BASE_SPEED = 350
+Player.SPEED_SCALE = Player.BASE_SPEED
+-- Base range in px: 6.50 tiles of 64 px (Repentance's 6.50). The HUD shows tiles.
+Player.RANGE_TILE = 64
+Player.BASE_RANGE = 416
 Player.MIN_SPEED = 0.4
 Player.MIN_MAX_HEALTH = 20
 Player.MAX_MAX_HEALTH = 200
@@ -73,9 +78,9 @@ end
 -- `signed` adds a + to positive numbers (stat changes).
 function Player.formatDamage(value, signed)
   value = tonumber(value) or 0
-  local text = string.format('%.6f', value):gsub('0+$', ''):gsub('%.$', '')
-  if text == '-0' then
-    text = '0'
+  local text = string.format('%.2f', value) -- Found HUD style: always 2 decimals
+  if text == '-0.00' then
+    text = '0.00'
   end
   if signed and value > 0 then
     text = '+' .. text
@@ -91,8 +96,8 @@ function Player.new(config)
     y = config.startY or 600,
     width = config.width or 64,
     height = config.height or 64,
-    speed = config.speed or 240,
-    baseSpeed = config.speed or 240,
+    speed = config.speed or Player.BASE_SPEED,
+    baseSpeed = config.speed or Player.BASE_SPEED,
     acceleration = config.acceleration or 16, -- Controls slippery drift (lower = more slide)
     frameSpeed = config.frameSpeed or 0.08,
     blinkDuration = config.blinkDuration or 0.12,
@@ -138,6 +143,7 @@ function Player.new(config)
       screwdrivers = 0, -- keys; nothing is locked yet
       luck = 0,
       fireRate = 0,
+      range = Player.BASE_RANGE, -- px; sweat shots' maxRange (main.lua)
       size = 1,
     },
     activeEffects = {},
@@ -375,6 +381,7 @@ function Player:update(dt, input, world)
   local wasMoving = self.moving
   local previousWalkFacing = self.walkFacing
   local previousWalkSideways = self.walkSideways
+  local startX, startY = self.x, self.y
   self.damageInvulnerabilityTimer = math.max(0, self.damageInvulnerabilityTimer - dt)
   self.frostSlowTimer = math.max(0, (self.frostSlowTimer or 0) - dt)
   self.shootHeadTimer = math.max(0, self.shootHeadTimer - dt)
@@ -442,22 +449,9 @@ function Player:update(dt, input, world)
   self.y = nextY
 
   if self.moving then
-    -- Sticky, axis-locked walk animation (like Flash Isaac). Pure left/right uses
-    -- the sideways walk (walk_right_*, mirrored by walkFacing); pure up/down uses
-    -- walk_forward_*. On a diagonal, keep whichever animation was already playing
-    -- when the second key was added. Starting from a standstill with both axes
-    -- pressed on the same frame defaults to sideways. Releasing the first key
-    -- leaves a pure axis, which switches the animation over.
-    local sideways
-    if directionX ~= 0 and directionY ~= 0 then
-      if wasMoving then
-        sideways = previousWalkSideways == true
-      else
-        sideways = true
-      end
-    else
-      sideways = directionX ~= 0
-    end
+    -- Rebirth / Repentance: diagonals use the vertical walk; only a mostly
+    -- sideways direction uses walk_right_* (mirrored by walkFacing).
+    local sideways = math.abs(directionX) > math.abs(directionY)
 
     local movementFacing
     if sideways then
@@ -473,7 +467,6 @@ function Player:update(dt, input, world)
         or self.walkSideways ~= previousWalkSideways then
       self.animationTime = 0
     end
-    self.animationTime = self.animationTime + dt
   elseif wasMoving then
     self.animationTime = 0
   end
@@ -490,6 +483,16 @@ function Player:update(dt, input, world)
   local wall = world.wall or 0
   self.x = clamp(self.x, halfWidth + wall, world.width - halfWidth - wall)
   self.y = clamp(self.y, halfHeight + wall, world.height - halfHeight - wall)
+
+  -- The walk cycle follows the distance really covered (measured after obstacles and
+  -- walls), so pushing against something is a slow shuffle, not a run in place.
+  local fullStep = self.moving and self:getSpeed() * dt or 0
+  if fullStep > 0 then
+    local movedX, movedY = self.x - startX, self.y - startY
+    local actualMoved = math.sqrt(movedX * movedX + movedY * movedY)
+    self.animationTime = self.animationTime
+      + dt * math.max(0.25, math.min(1, actualMoved / fullStep))
+  end
 
   if world.camera then
     local camera = world.camera
@@ -665,12 +668,17 @@ function Player:getBodyFrame()
     return self.pickupTime < self.pickupBounceDuration and 'pickup_1' or 'pickup_2'
   end
 
+  -- Standing still he always faces the camera, like Isaac.
+  if not self.moving then
+    return 'walk_forward_0'
+  end
+
   local sideways = self.walkSideways == true
   local prefix = sideways and 'walk_right_' or 'walk_forward_'
 
   -- Strip sheets: hurt and dead bodies stand still and only the head changes.
   -- (The grid sheet draws a full-body pose instead, see getPose.)
-  if not self.moving or self.isHurt or self:isDead() then
+  if self.isHurt or self:isDead() then
     return prefix .. '0'
   end
 

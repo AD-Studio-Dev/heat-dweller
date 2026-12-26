@@ -259,6 +259,8 @@ function View.sweatTierForDamage(damage)
   return tier
 end
 
+-- Also sets sizeMultiplier, which scales the drawn drop and its hit radius with every
+-- damage up or down.
 function View.assignSweatTier(shot)
   local damage = player:getDamageIgnoringMug() * (shot.damageMultiplier or 1)
   local tier = View.sweatTierForDamage(damage)
@@ -266,6 +268,11 @@ function View.assignSweatTier(shot)
     tier = math.max(1, tier - 2)
   end
   shot.tier = tier
+  local size = math.max(0.55, math.min(2.2, math.sqrt(math.max(0, damage) / 3.0)))
+  if player.hasMomsMug then
+    size = size * 0.75
+  end
+  shot.sizeMultiplier = size
   return tier
 end
 
@@ -279,7 +286,7 @@ function View.fireShotgun(spawn, dirX, dirY, sticky)
     if shot then
       local speed = 0.9 + math.random() * 0.2
       shot.vx, shot.vy = shot.vx * speed, shot.vy * speed
-      shot.maxRange = 380 * (0.75 + math.random() * 0.15)
+      shot.maxRange = (player.stats.range or Player.BASE_RANGE) * (0.75 + math.random() * 0.15)
       shot.damageMultiplier = (shot.damageMultiplier or 1) * pelletDamage
       View.assignSweatTier(shot) -- after the pellet multiplier, so pellets read smaller
     end
@@ -1412,7 +1419,7 @@ local function resetPlayer()
     startY = world.height / 2,
     width = 64,
     height = 64,
-    speed = 350,
+    speed = Player.BASE_SPEED,
     currentFloorType = world.floorType,
     onShootSweat = function(directionX, directionY)
       -- Fire Extinguisher: the foam stream (firefoam.lua) replaces sweat completely.
@@ -1422,8 +1429,9 @@ local function resetPlayer()
       if selectedCharacter and (selectedCharacter.name == 'Matthew' or selectedCharacter.name == 'Stella') then
         local fireShots = player:hasEvolution('burnt_chilli') or View.owns(View.ITEM.SPICY_CHIP)
         local function spawnSweat(x, y, dirX, dirY, sticky)
-          local shot = SweatProjectile.new(x, y, dirX, dirY)
+          local shot = SweatProjectile.new(x, y, dirX, dirY, player.velocityX, player.velocityY)
           if shot then
+            shot.maxRange = player.stats.range
             shot.fire = fireShots -- fire-themed art, see renderer.lua
             shot.homing = View.owns(View.ITEM.UNLIT_CANDLE) or nil -- purple, curves
             shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
@@ -2494,6 +2502,7 @@ saveRun = function()
       y = player.y,
       facing = player.facing,
       speed = player.speed,
+      baseSpeed = player.baseSpeed,
       stats = copySaveData(player.stats),
       activeEffects = copySaveData(player.activeEffects),
       damageInvulnerabilityTimer = player.damageInvulnerabilityTimer,
@@ -2654,6 +2663,12 @@ continueRun = function()
         or field == 'damageInvulnerabilityTimer' then
       player[field] = value
     end
+  end
+  -- Keep only the items' speed bonus when the base speed has changed since the save
+  -- (saves without baseSpeed were made on the old 350 base).
+  if snapshot.player.speed then
+    player.speed = snapshot.player.speed
+      + (player.baseSpeed - (snapshot.player.baseSpeed or 350))
   end
   player.activeEffects = snapshot.player.activeEffects or {}
   for _, entry in ipairs(snapshot.inventory or {}) do
@@ -3228,7 +3243,8 @@ function View.fireRemoteShots(directionX, directionY)
   local function shoot(degrees, damageMultiplier, maxRange, homing)
     local angle = aim + math.rad(degrees)
     local dirX, dirY = math.cos(angle), math.sin(angle)
-    local shot = SweatProjectile.new(player.x, player.y, dirX, dirY)
+    local shot = SweatProjectile.new(player.x, player.y, dirX, dirY,
+      player.velocityX, player.velocityY)
     if not shot then
       return
     end
@@ -3236,7 +3252,7 @@ function View.fireRemoteShots(directionX, directionY)
     shot.homing = homing or nil
     shot.blood = View.cult.rage or nil
     shot.damageMultiplier = (shot.damageMultiplier or 1) * damageMultiplier
-    shot.maxRange = maxRange or shot.maxRange
+    shot.maxRange = maxRange or player.stats.range
     shot.aimX, shot.aimY = dirX, dirY
     View.assignSweatTier(shot)
     sweatProjectiles[#sweatProjectiles + 1] = shot
@@ -4055,11 +4071,13 @@ function View.fxContext()
     hasGarlic = View.owns(View.ITEM.GARLIC),
     hasTeddyBear = View.owns(View.ITEM.TEDDY_BEAR),
     reflectShot = function(dirX, dirY) -- Playdough Shield
-      local shot = SweatProjectile.new(player.x, player.y, dirX, dirY)
+      local shot = SweatProjectile.new(player.x, player.y, dirX, dirY,
+        player.velocityX, player.velocityY)
       if shot then
+        shot.maxRange = player.stats.range
         View.assignSweatTier(shot)
-        local speed = math.sqrt(shot.vx * shot.vx + shot.vy * shot.vy)
-        shot.aimX, shot.aimY = shot.vx / speed, shot.vy / speed
+        local length = math.max(1e-6, math.sqrt(dirX * dirX + dirY * dirY))
+        shot.aimX, shot.aimY = dirX / length, dirY / length -- the aim, without momentum
         sweatProjectiles[#sweatProjectiles + 1] = shot
       end
     end,
