@@ -106,7 +106,6 @@ local snowmanFamiliarTimer = 0
 local snowmanShotTimer = 0
 local floorTransitionTimer
 local floorTransitionDuration = 2.4
-local floorTransitionFadeDuration = 0.45
 local floorTransitionTargetIndex
 local floorTransitionFloorName
 local floorTransitionLoaded
@@ -162,19 +161,7 @@ local characters = {
     imagePath = 'resources/gfx/ui/mainmenu/characterselect_matthew.png',
     spriteSheetPath = 'resources/gfx/characters/characters_001_matthew.png',
     -- Shown on Character Select (hearts, not HP). Gameplay values live on the player.
-    stats = { hearts = 3, speed = 350, damage = 3, range = 380, attackSpeed = '2.75', luck = 0 },
-  },
-  {
-    name = 'Stella',
-    title = 'Anger Issues',
-    subtitle = 'Anger Issues',
-    quote = 'Leave me alone!',
-    isUnlocked = false,
-    imagePath = 'resources/gfx/ui/mainmenu/characterselect_stella.png',
-    spriteSheetPath = 'resources/gfx/characters/characters_002_stella.png',
-    -- Glass cannon: 2 red hearts (20 HP each), +1.5 damage, faster, +1 luck.
-    startMaxHealth = 40, speed = 390, damageBonus = 1.5, luckBonus = 1,
-    stats = { hearts = 2, speed = 390, damage = 4.5, range = 380, attackSpeed = '2.75', luck = 1 },
+    tallies = { hearts = 3, speed = 2, damage = 2 },
   },
 }
 
@@ -635,7 +622,7 @@ function View.itemDoorLocked(room)
     and not room.itemRoomUnlocked)
 end
 
--- The Shopkeeper stands under the SHOPKEEPER banner. In a Shop whose only door is
+-- The Shopkeeper stands at the top of the Shop. In a Shop whose only door is
 -- the top one he stands lower, so Matthew doesn't arrive inside him and can walk
 -- around him to that door. `room.shopkeeperReact` (saved with the room, and there
 -- is one Shop per floor) is nil until the first purchase.
@@ -1765,35 +1752,24 @@ function View.creditFloorWin()
 end
 
 local function victorySummary()
-  local stats = player.stats
   local seconds = math.floor(View.runStats.time)
   local collected = {}
   for _, definition in ipairs(items:getInventoryItems()) do
-    collected[#collected + 1] = {
-      name = definition.name, image = definition.image,
-      count = items.inventory[definition.id],
-    }
+    collected[#collected + 1] = { image = definition.image }
   end
   return {
-    floorName = currentFloorDisplayName or getFloorDisplayName(world.floorType),
-    stats = {
-      { 'Character', selectedCharacter and selectedCharacter.name or 'Matthew' },
-      { 'Time', string.format('%d:%02d', math.floor(seconds / 60), seconds % 60) },
-      { 'Bosses beaten', tostring(View.runStats.bosses) },
-      { 'Items', tostring(itemTotal()) },
-      { 'Health', string.format('%g / %g', stats.health, stats.maxHealth) },
-      { 'Damage', Player.formatDamage(player:getDamage()) },
-      { 'Speed', string.format('%.2f', player:getSpeed() / 350) },
-      { 'Dollars', tostring(stats.dollars) },
-      { 'Flames', tostring(stats.flames) },
-      { 'Screwdrivers', tostring(stats.screwdrivers) },
-    },
+    character = selectedCharacter and selectedCharacter.name or 'Matthew',
+    time = string.format('%d:%02d', math.floor(seconds / 60), seconds % 60),
+    winStreak = profile.winStreak or 0,
     items = collected,
   }
 end
 
 -- Matthew touched the Victory Chest.
 function View.completeRun()
+  if not (View.debugRun or currentRoom and currentRoom.debugBoss) then
+    View.Progression.recordRunWin(profile) -- saved by recordWin() below
+  end
   local summary = victorySummary() -- taken before anything is cleared
   local _, profileSaved = recordWin(true)
   summary.unlocks = View.Progression.describe(
@@ -1827,13 +1803,9 @@ function View.completeRun()
   gameState = 'victory'
 end
 
+-- Opening Character Select leaves the saved run alone, so Esc keeps CONTINUE RUN.
+-- startGame() is what clears it, once a new run really launches.
 local function beginNewRunSelection()
-  local cleared, clearError = clearSavedRun()
-  if not cleared then
-    mainMenu.message = clearError
-    print(clearError)
-    return false
-  end
   mainMenu.message = nil
   mainMenu:setScreen('character_select')
   gameState = 'character_select'
@@ -1859,6 +1831,12 @@ local function restartRunAfterDeath()
   runSeed = love.math.random(1, 9999999)
   if not runSeed or type(runSeed) ~= 'number' then
     runSeed = math.floor((love.timer.getTime() or 0) * 10000)
+  end
+
+  local cleared, clearError = clearSavedRun() -- the dead run's save goes now
+  if not cleared then
+    print(clearError)
+    return false
   end
 
   hardStopMusicSources()
@@ -1898,6 +1876,15 @@ View.DEATH_TEXT_SLIDE = { delay = 0.6, duration = 0.55 }
 View.DEATH_PROMPT = 'Press R to restart your run'
 
 function View.beginDeath()
+  -- The run is over: count the loss and drop its save, so it can't be continued.
+  if not (View.debugRun or currentRoom and currentRoom.debugBoss) then
+    View.Progression.recordDeath(profile)
+    saveProfile()
+    local cleared, clearError = clearSavedRun()
+    if not cleared then
+      print(clearError)
+    end
+  end
   View.death = { elapsed = 0 }
   player.deathTime = 0
   hardStopMusicSources() -- stops everything, death music included
@@ -2407,6 +2394,9 @@ saveRun = function()
   if not currentRoom or not rooms or #rooms == 0 then
     return false, 'There is no active run to save.'
   end
+  if player.stats.health <= 0 then
+    return true -- a dead run is never written back
+  end
 
   local inventory = {}
   for id, count in pairs(items.inventory) do
@@ -2638,8 +2628,9 @@ continueRun = function()
   roomIndex = snapshot.roomIndex
   exploredRooms = restoreRoomFlags(snapshot.exploredRooms)
   seenRooms = restoreRoomFlags(snapshot.seenRooms)
-  characterIndex = snapshot.characterIndex or 1
-  selectedCharacter = characters[characterIndex] or characters[1]
+  -- A save made as a character no longer in the roster loads as Matthew.
+  characterIndex = characters[snapshot.characterIndex] and snapshot.characterIndex or 1
+  selectedCharacter = characters[characterIndex]
   if selectedCharacter.spriteSheetPath then
     renderer:setCharacter(selectedCharacter.spriteSheetPath)
   end
@@ -4623,7 +4614,7 @@ View.drawFrame = function()
   if gameState == 'victory' then
     View.victoryScreen:draw(
       { title = mainMenu.titleFont, big = renderer.bigFont, small = renderer.smallFont },
-      mainMenu.stageBackground)
+      mainMenu.stageBackground, renderer.characterSelectArt)
     renderer:drawUnlockBanner(View.unlockBanner)
     return
   end
@@ -4663,25 +4654,9 @@ View.drawFrame = function()
 
   if gameState == 'floor_transition' then
     drawWorldFramed()
-    local transitionDuration = floorTransitionSoundDuration or floorTransitionDuration
-    local fadeInProgress = math.min(1, (floorTransitionTimer or 0) / floorTransitionFadeDuration)
-    local fadeOutProgress = math.min(
-      1,
-      (transitionDuration - (floorTransitionTimer or 0)) / floorTransitionFadeDuration
-    )
-    local overlayAlpha = 0.96 * fadeInProgress * fadeOutProgress
-    love.graphics.setColor(0.02, 0.025, 0.035, overlayAlpha)
-    love.graphics.rectangle('fill', 0, 0, love.graphics.getWidth(), love.graphics.getHeight())
-    local textAlpha = math.min(1, (floorTransitionTimer or 0) / 0.3) * fadeOutProgress
-    love.graphics.setColor(0.95, 0.92, 0.82, textAlpha)
-    love.graphics.setFont(renderer.floorIntroFont or renderer.bigFont)
-    love.graphics.printf(
-      floorTransitionFloorName or 'ASCENDING',
-      0,
-      love.graphics.getHeight() / 2 - 28,
-      love.graphics.getWidth(),
-      'center'
-    )
+    renderer:drawFloorTransition(floorTransitionTimer,
+      floorTransitionSoundDuration or floorTransitionDuration,
+      floorTransitionFloorName, floorTransitionTargetIndex)
     return
   end
 
@@ -5567,13 +5542,6 @@ function drawWorld()
     love.graphics.setColor(0.95, 0.72, 0.2, 1)
     love.graphics.printf(View.doorHint.text, 0, world.height - 111, world.width, 'center')
   end
-  if (isShop and not currentRoom.shopkeeperGone) or isCultistDeal then
-    love.graphics.setColor(isShop and 0.95 or 0.76, isShop and 0.72 or 0.22, isShop and 0.2 or 0.8, 1)
-    love.graphics.rectangle('fill', world.width / 2 - 110, 76, 220, 44)
-    love.graphics.setColor(0.06, 0.04, 0.03, 1)
-    love.graphics.setFont(renderer.smallFont)
-    love.graphics.printf(isShop and 'SHOPKEEPER' or 'CULTIST DEAL', world.width / 2 - 110, 89, 220, 'center')
-  end
   love.graphics.pop()
   love.graphics.setLineWidth(1)
   love.graphics.setColor(1, 1, 1, 1)
@@ -5757,6 +5725,7 @@ function startBossDeathSequence(boss)
   bossDefeated = true
   isAudioLocked = false
   if boss.kind == 'dummy' and not debugFight then
+    profile.dummyKills = (profile.dummyKills or 0) + 1
     View.unlockOvenMitts() -- saved now, even before the stairs or Victory Chest
   end
   if not debugFight then
@@ -6029,7 +5998,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     end
     shopOffers = currentRoom.shopOffers
     currentRoom.pickupStock = currentRoom.pickupStock
-      or View.Pickups.makeShopStock(world.width / 2, world.height / 2 + 150)
+      or View.Pickups.makeShopStock(world.width / 2, world.height / 2 + 115)
   elseif currentRoom.cultistDeal then
     if not currentRoom.cultistOpenPlayed then -- saved with the room: once per floor
       currentRoom.cultistOpenPlayed = true
@@ -6166,7 +6135,10 @@ function beginRoomTransition(targetIndex, direction)
   activeFireZones = {}
   View.flames:clear()
   View.fx:clearRoom()
+  -- A firing burst stops at the door, but a held Fire Extinguisher charge comes along.
+  local foamCharge, foamAim = fireFoam.chargeTimer, fireFoam.aim
   fireFoam = FireFoam.new()
+  fireFoam.chargeTimer, fireFoam.aim = foamCharge, foamAim
   player.velocityX, player.velocityY = 0, 0 -- no drift carried into the new room
 
   -- Undefeated boss: no slide, no grace period. enterRoom() starts the intro itself.
@@ -6270,6 +6242,8 @@ function love.mousemoved(x, y)
     mainMenu:mousemoved(x, y)
   elseif gameState == 'victory' then
     View.victoryScreen:mousemoved(x, y)
+  elseif gameState == 'paused' then
+    mainMenu:pauseMousemoved(x, y)
   end
 end
 
@@ -6380,6 +6354,7 @@ function startGame(debugBossType)
     return false
   end
 
+  local abandoned = not debugBossType and love.filesystem.getInfo(SAVE_FILE) ~= nil
   local saveCleared, clearError = clearSavedRun()
   if not saveCleared then
     mainMenu.message = clearError
@@ -6387,6 +6362,10 @@ function startGame(debugBossType)
     return false
   end
 
+  if abandoned then
+    View.Progression.abandonRun(profile) -- saved with runsStarted below
+  end
+  View.debugRun = debugBossType ~= nil
   resetPlayerRunState()
   View.applyCharacterStats()
   local debugBoss
@@ -6405,7 +6384,7 @@ function startGame(debugBossType)
   runSeed = love.math.random(1, 2147483646) -- fresh seed every run (never a constant)
   View.runBosses = nil
   math.randomseed(runSeed)
-  -- A character without a sprite sheet yet (Stella) uses Matthew's.
+  -- A character without a sprite sheet yet uses Matthew's.
   renderer:setCharacter(selectedCharacter.spriteSheetPath or characters[1].spriteSheetPath)
   rooms = generateCurrentFloorRooms(runSeed)
   local bossRoomIndex
@@ -6462,7 +6441,8 @@ function drawMenu()
   local width = love.graphics.getWidth()
   local height = love.graphics.getHeight()
   mainMenu:drawCharacterSelectBackground(width, height)
-  renderer:drawCharacterCarousel(characters, characterCarouselPosition, mainMenu.characterSelectBounds)
+  renderer:drawCharacterCarousel(characters, characterCarouselPosition,
+    mainMenu.characterSelectBounds, profile) -- profile: win streak and completion mark
 end
 
 function playFloorTransitionSound()
@@ -7395,8 +7375,8 @@ function chooseCultistPrice()
 end
 
 function drawSpecialRoomContents()
-  -- The stand, contact shadow and item sprite are drawn by items:draw; this adds the
-  -- price and the text underneath.
+  -- The stand and item sprite are drawn by items:draw; this adds the price underneath
+  -- (Shop) or the deal's cost and prompt (Cultist Deal). No name labels, like Isaac.
   local function drawOffer(offer)
     if not offer or offer.purchased then
       return
@@ -7404,20 +7384,17 @@ function drawSpecialRoomContents()
     local definition = offer.definition
     local screenX = math.floor(offer.x - world.camera.x)
     local standBottom = math.floor(offer.baseY - world.camera.y) + items:standDepth()
-    local textY = standBottom + 2
     if currentRoom.shop then
       local price = View.shopPrice(definition.shopPrice)
-      renderer:drawShopPrice(price, screenX, standBottom - 18, price < definition.shopPrice)
-      textY = standBottom + 14
-    end
-    love.graphics.setColor(0.98, 0.88, 0.45, 1)
-    love.graphics.setFont(renderer.smallFont)
-    love.graphics.printf(definition.name, screenX - 100, textY, 200, 'center')
-    if not currentRoom.shop then
+      renderer:drawShopPrice(price, screenX, standBottom + 2, price < definition.shopPrice)
+    else
+      love.graphics.setColor(0.98, 0.88, 0.45, 1)
+      love.graphics.setFont(renderer.smallFont)
       love.graphics.printf(
         View.Cultist.COST_LABELS[offer.costType] or 'UNAVAILABLE',
-        screenX - 110, textY + 18, 220, 'center')
-      love.graphics.printf('E: View deal', screenX - 100, textY + 36, 200, 'center')
+        screenX - 110, standBottom + 2, 220, 'center')
+      love.graphics.printf('E: View deal', screenX - 100, standBottom + 20, 200, 'center')
+      love.graphics.setColor(1, 1, 1, 1)
     end
   end
 
@@ -7457,13 +7434,9 @@ function drawSpecialRoomContents()
         renderer:drawPickupIcon(entry.kind, screenX, screenY, 1)
         renderer:drawShopPrice(entry.price, screenX, screenY + 14,
           entry.price < (entry.basePrice or entry.price))
-        love.graphics.setColor(0.98, 0.88, 0.45, 1)
-        love.graphics.setFont(renderer.smallFont)
-        love.graphics.printf(View.Pickups.label(entry.kind), screenX - 90, screenY + 46, 180, 'center')
       end
     end
     love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.printf(string.format('Dollars: $%d | E to buy', player.stats.dollars), 0, 128, world.camera.width, 'center')
   elseif currentRoom and currentRoom.cultistDeal then
     drawOffer(cultistOffer)
   end

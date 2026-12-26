@@ -213,10 +213,16 @@ end
 Pickups.HOP_TIME, Pickups.BOUNCE_TIME, Pickups.SQUASH_TIME = 0.36, 0.18, 0.10
 Pickups.HOP_HEIGHT, Pickups.BOUNCE_HEIGHT, Pickups.DRIFT = 44, 10, 18
 Pickups.COLLECT_TIME = 0.16
+Pickups.ANIMATION_FPS = 14 -- the same choppy cadence as doors and bosses
+
+local function steppedAge(age)
+  return math.floor(age * Pickups.ANIMATION_FPS) / Pickups.ANIMATION_FPS
+end
 
 -- Returns height above the ground, how much of the sideways drift is left (1 -> 0),
 -- and the sprite's scaleX, scaleY, `age` seconds after the drop.
 function Pickups.spawnPose(age)
+  age = steppedAge(age)
   local hop, bounce = Pickups.HOP_TIME, Pickups.BOUNCE_TIME
   local drift = math.max(0, 1 - age / (hop + bounce))
   if age < hop then
@@ -234,7 +240,7 @@ end
 -- Collected: squishes flat, stretching out and then pinching in as it fades.
 -- Returns scaleX, scaleY, alpha.
 function Pickups.collectPose(age)
-  local t = math.max(0, math.min(1, age / Pickups.COLLECT_TIME))
+  local t = math.max(0, math.min(1, steppedAge(age) / Pickups.COLLECT_TIME))
   local scaleX = t < 0.5 and 1 + 0.9 * t or 1.45 - 1.7 * (t - 0.5)
   return scaleX, 1 - 0.75 * t, t < 0.5 and 1 or 1 - (t - 0.5) * 2
 end

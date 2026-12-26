@@ -3,6 +3,7 @@
 local MainMenu = {}
 MainMenu.__index = MainMenu
 local Player = require('player') -- Player.formatDamage: exact damage, never rounded
+local PixelGrid = require('pixelgrid')
 local drawBackground
 local drawScribble
 local drawCursor
@@ -12,14 +13,11 @@ local drawLogo
 local LOGO_PATH = 'resources/gfx/ui/mainmenu/menu_logo.png'
 local PAPER_PATH = 'resources/gfx/ui/mainmenu/menu_paper.png'
 local OPTIONS_PATH = 'resources/gfx/ui/mainmenu/menu_options.png'
-local CHARACTER_PAPER_PATH = 'resources/gfx/ui/mainmenu/characterselect_paper.png'
+local CHARACTER_SHEET_PATH = 'resources/gfx/ui/mainmenu/character_select_hud.png'
 
--- characterselect_paper.png is 600x360. Where the lit paper sits inside it (sheet
--- pixels): below the pushpin, left of the right-hand shading, above the bottom shading.
-local CHARACTER_PAPER_WIDTH, CHARACTER_PAPER_HEIGHT = 600, 360
-local PAPER_TITLE_TOP = 70 -- "CHOOSE YOUR DWELLER" baseline area, below the pin
-local PAPER_CONTENT_TOP, PAPER_CONTENT_BOTTOM = 100, 300
-local PAPER_CONTENT_HALF_WIDTH = 264 -- around the sheet centre
+-- The top of character_select_hud.png is the paper itself, "WHO'S INSIDE?" included.
+-- It is drawn at 1x (2x would not fit 630 px); renderer.lua draws its contents.
+local CHARACTER_PAPER_WIDTH, CHARACTER_PAPER_HEIGHT = 600, 368
 
 -- menu_options.png: seven 128x32 cells stacked vertically.
 local CELL_WIDTH, CELL_HEIGHT = 128, 32
@@ -31,13 +29,17 @@ local OPTION_INK_LEFT = { 19, 10, 24, 24, 21 }
 -- The cursor art sits mid-cell: its right edge and vertical centre.
 local CURSOR_INK_RIGHT, CURSOR_INK_CENTER_Y = 77, 16
 
--- Main screen layout, in canvas pixels.
-local PAPER_SCALE = 2
+-- Main screen layout, in canvas pixels (1120 x 630). The options and cursor are drawn at
+-- 2x. The paper is 2x too when its art fits below the logo; otherwise it shrinks, down to
+-- PAPER_MIN_SCALE, after its blank margins have been left off the screen.
+local PAPER_SCALES = { 2, 1.85, 1.8, 1.75 }
+local PAPER_MIN_SCALE = 1.75
 local PAPER_BOTTOM_MARGIN = 8
+local PAPER_MIN_TOP = 80 -- highest the paper's art may reach, just under the logo
+local OPTION_SCALE = 2
 local MAIN_LOGO_CENTER_Y, MAIN_LOGO_MAX_HEIGHT = 54, 92
-local OPTION_FIRST_CENTER = 210 -- from the paper's top edge, below the pushpin
-local OPTION_SPACING = 68
-local OPTION_HIT_HALF_HEIGHT = 33
+-- Paper sheet pixels from the paper's top edge (below the pushpin), and between rows.
+local OPTION_FIRST_CENTER, OPTION_SPACING = 105, 34
 local OPTION_HIT_HALF_WIDTH = 180
 local CURSOR_GAP = 10
 
@@ -84,6 +86,14 @@ local function setNearestFilter(resource)
   end
 end
 
+-- Largest whole-number (or 1/n) scale that is not above `scale`.
+local function snapDown(scale)
+  if scale >= 1 then
+    return math.floor(scale)
+  end
+  return 1 / math.ceil(1 / scale - 1e-9)
+end
+
 local function loadSprite(path)
   if not love.filesystem.getInfo(path) then
     return nil
@@ -94,6 +104,29 @@ local function loadSprite(path)
   end
   setNearestFilter(image)
   return image
+end
+
+-- The rows of an image that hold art: first opaque row, and one past the last.
+local function opaqueRows(path, fallbackHeight)
+  local ok, data = pcall(love.image.newImageData, path)
+  if not ok or not data then
+    return 0, fallbackHeight
+  end
+  local width, height = data:getDimensions()
+  local first, last
+  for y = 0, height - 1 do
+    for x = 0, width - 1 do
+      local _, _, _, alpha = data:getPixel(x, y)
+      if alpha > 0 then
+        first, last = first or y, y
+        break
+      end
+    end
+  end
+  if not first then
+    return 0, height
+  end
+  return first, last + 1
 end
 
 -- Loads the title logo and finds the visible (non-transparent, non-white)
@@ -198,7 +231,7 @@ function MainMenu.new(renderer, switchSound, selectSound, cancelSound)
     hoveredSelection = nil,
     paper = loadSprite(PAPER_PATH),
     optionSheet = loadSprite(OPTIONS_PATH),
-    characterPaper = loadSprite(CHARACTER_PAPER_PATH), -- nearest filter via loadSprite
+    characterPaper = loadSprite(CHARACTER_SHEET_PATH), -- nearest filter via loadSprite
     characterSelectBounds = nil,
     optionQuads = {},
   }, MainMenu)
@@ -210,6 +243,13 @@ function MainMenu.new(renderer, switchSound, selectSound, cancelSound)
         CELL_WIDTH, CELL_HEIGHT * CURSOR_ROW
       )
     end
+  end
+
+  menu.paperTop, menu.paperBottom = opaqueRows(PAPER_PATH, 320)
+
+  if menu.characterPaper then
+    menu.characterPaperQuad = love.graphics.newQuad(0, 0,
+      CHARACTER_PAPER_WIDTH, CHARACTER_PAPER_HEIGHT, menu.characterPaper:getDimensions())
   end
 
   setNearestFilter(menu.stageBackground)
@@ -428,13 +468,15 @@ function MainMenu:openPause()
   self.pauseCaptureDirty = true
   self.pendingBinding = nil
   self.itemSelection = 1
+  self.pauseHover = nil -- index of the MY STUFF icon being described
+  self.pauseItemRects = {}
   self.backInputCooldown = 0
 end
 
 function MainMenu:updatePause(dt)
   self.animationTime = self.animationTime + dt
   local height = love.graphics.getHeight()
-  local targetY = height * 0.52 + (self.pauseSelection - 1) * 52
+  local targetY = height / 2 - 120 + (self.pauseSelection - 1) * 34
   if self.cursorY == 0 then
     self.cursorY = targetY
   else
@@ -442,7 +484,7 @@ function MainMenu:updatePause(dt)
   end
 end
 
-local pauseOptions = { 'RESUME', 'ITEMS', 'OPTIONS', 'QUIT TO MAIN MENU' }
+local pauseOptions = { 'RESUME', 'OPTIONS', 'QUIT TO MAIN MENU' }
 local remappableBindings = {
   { key = 'moveUp', label = 'MOVE UP' },
   { key = 'moveDown', label = 'MOVE DOWN' },
@@ -477,7 +519,7 @@ function MainMenu:pauseKeypressed(key, input)
   end
 
   local returningFromPauseSubmenu = (key == 'escape' or key == 'backspace')
-    and (self.pauseScreen == 'options' or self.pauseScreen == 'items')
+    and self.pauseScreen == 'options'
   if returningFromPauseSubmenu and self.backInputCooldown > 0 then
     return
   end
@@ -492,33 +534,16 @@ function MainMenu:pauseKeypressed(key, input)
       playSound(self.switchSound)
     elseif key == 'escape' or key == 'backspace' then
       self.pauseScreen = 'main'
-      self.pauseSelection = 3
+      self.pauseSelection = 2
       self.backInputCooldown = 0.28
       playSound(self.cancelSound or self.switchSound)
     elseif key == 'return' or key == 'space' then
       if self.pauseSelection == selectionCount then
         self.pauseScreen = 'main'
-        self.pauseSelection = 3
+        self.pauseSelection = 2
       else
         self.pendingBinding = remappableBindings[self.pauseSelection].key
       end
-    end
-    return
-  end
-
-  if self.pauseScreen == 'items' then
-    local itemCount = #(self.pauseItems or {})
-    if key == 'up' or key == 'w' then
-      self.itemSelection = itemCount > 0 and (self.itemSelection - 2) % itemCount + 1 or 1
-      playSound(self.switchSound)
-    elseif key == 'down' or key == 's' then
-      self.itemSelection = itemCount > 0 and self.itemSelection % itemCount + 1 or 1
-      playSound(self.switchSound)
-    elseif key == 'escape' or key == 'backspace' then
-      self.pauseScreen = 'main'
-      self.pauseSelection = 2
-      self.backInputCooldown = 0.28
-      playSound(self.cancelSound or self.switchSound)
     end
     return
   end
@@ -529,19 +554,144 @@ function MainMenu:pauseKeypressed(key, input)
   elseif key == 'down' or key == 's' then
     self.pauseSelection = self.pauseSelection % #pauseOptions + 1
     playSound(self.switchSound)
+  elseif key == 'left' or key == 'a' or key == 'right' or key == 'd' then
+    -- Steps through MY STUFF for players without a mouse.
+    local count = #(self.pauseItemRects or {})
+    if count > 0 then
+      local step = (key == 'left' or key == 'a') and -1 or 1
+      local from = self.pauseHover or (step > 0 and 0 or 1)
+      self.pauseHover = (from - 1 + step) % count + 1
+      playSound(self.switchSound)
+    end
   elseif key == 'return' or key == 'space' then
     playSound(self.selectSound)
     if self.pauseSelection == 1 then
       return 'resume'
     elseif self.pauseSelection == 2 then
-      self.pauseScreen = 'items'
-      self.itemSelection = 1
-    elseif self.pauseSelection == 3 then
       self.pauseScreen = 'options'
       self.pauseSelection = 1
     else
       return 'quit_to_title'
     end
+  end
+end
+
+-- A small card over the dimmed, frozen game, so Matthew and the room stay visible.
+local PAUSE_WIDTH = 380 -- about a third of the 1120 px canvas
+local PAUSE_KEY_SPACING = 26
+
+local function drawPauseCard(width, height, panelHeight)
+  local x, y = math.floor((width - PAUSE_WIDTH) / 2), math.floor((height - panelHeight) / 2)
+  drawPanel(x, y, PAUSE_WIDTH, panelHeight)
+  return x, y
+end
+
+-- MY STUFF: collected items as 32 px icons, six to a row.
+local STUFF_COLUMNS, STUFF_ICON, STUFF_CELL, STUFF_MAX_ROWS = 6, 32, 40, 4
+local STUFF_DETAIL_HEIGHT = 124
+
+function MainMenu:pauseMousemoved(x, y)
+  if self.pauseScreen ~= 'main' then
+    return
+  end
+  local previous = self.pauseMouse
+  self.pauseMouse = { x = x, y = y }
+  local hovered
+  for index, rect in pairs(self.pauseItemRects or {}) do
+    if rect.visible and x >= rect.x and x < rect.x + STUFF_CELL
+        and y >= rect.y and y < rect.y + STUFF_CELL then
+      hovered = index
+    end
+  end
+  -- Leaving an icon clears its text; a mouse resting elsewhere leaves a key choice alone.
+  local wasOnIcon = previous and self.pauseMouseIcon
+  if hovered or wasOnIcon then
+    self.pauseHover = hovered
+  end
+  self.pauseMouseIcon = hovered ~= nil
+end
+
+local function collectedItems(items)
+  local list = {}
+  for id, count in pairs(items and items.inventory or {}) do
+    local definition = items.definitions[id]
+    if definition then
+      list[#list + 1] = { definition = definition, count = count }
+    end
+  end
+  table.sort(list, function(first, second)
+    return first.definition.id < second.definition.id
+  end)
+  return list
+end
+
+-- Draws the label, grid and the hovered item's text, starting at `top`.
+function MainMenu:drawMyStuff(list, left, top)
+  local centerX = left + math.floor(PAUSE_WIDTH / 2)
+  local font, small = self.renderer.bigFont, self.renderer.smallFont
+  drawScribble('MY STUFF', centerX, top, small, DIM)
+  local rows = math.max(1, math.min(STUFF_MAX_ROWS, math.ceil(#list / STUFF_COLUMNS)))
+  local gridX = centerX - math.floor(STUFF_COLUMNS * STUFF_CELL / 2)
+  local gridY = top + 26
+  love.graphics.setColor(CARD_SHADE)
+  love.graphics.rectangle('fill', gridX - 6, gridY - 2,
+    STUFF_COLUMNS * STUFF_CELL + 12, rows * STUFF_CELL + 4, 6, 6)
+
+  -- More than four rows: scroll to keep the chosen icon in view.
+  local chosenRow = self.pauseHover and math.floor((self.pauseHover - 1) / STUFF_COLUMNS) or 0
+  local totalRows = math.ceil(#list / STUFF_COLUMNS)
+  local firstRow = self.stuffFirstRow or 0
+  firstRow = math.min(firstRow, chosenRow)
+  firstRow = math.max(firstRow, chosenRow - STUFF_MAX_ROWS + 1)
+  firstRow = math.max(0, math.min(firstRow, totalRows - STUFF_MAX_ROWS))
+  self.stuffFirstRow = firstRow
+
+  self.pauseItemRects = {}
+  for index, entry in ipairs(list) do
+    local row = math.floor((index - 1) / STUFF_COLUMNS) - firstRow
+    local x = gridX + ((index - 1) % STUFF_COLUMNS) * STUFF_CELL
+    local y = gridY + row * STUFF_CELL
+    local visible = row >= 0 and row < STUFF_MAX_ROWS
+    self.pauseItemRects[index] = { x = x, y = y, visible = visible }
+    if visible then
+      if index == self.pauseHover then
+        love.graphics.setColor(CARD)
+        love.graphics.rectangle('fill', x, y, STUFF_CELL, STUFF_CELL, 5, 5)
+      end
+      local imageWidth, imageHeight = getImageDimensions(entry.definition.image)
+      if imageWidth and imageHeight then
+        local scale = snapDown(STUFF_ICON / math.max(imageWidth, imageHeight))
+        love.graphics.setColor(1, 1, 1, 1)
+        love.graphics.draw(entry.definition.image, x + 4, y + 4, 0, scale, scale)
+      end
+      if entry.count > 1 then
+        love.graphics.setColor(WARM)
+        love.graphics.setFont(small)
+        love.graphics.printf('x' .. entry.count, x, y + STUFF_CELL - small:getHeight(), STUFF_CELL, 'right')
+      end
+    end
+  end
+
+  local textY = gridY + rows * STUFF_CELL + 8
+  local entry = self.pauseHover and list[self.pauseHover]
+  local textX, textWidth = left + 16, PAUSE_WIDTH - 32
+  local function paragraph(text, color, textFont)
+    love.graphics.setFont(textFont)
+    love.graphics.setColor(color)
+    love.graphics.printf(text, textX, textY, textWidth, 'center')
+    local _, lines = textFont:getWrap(text, textWidth)
+    textY = textY + math.max(1, #lines) * textFont:getHeight() + 4
+  end
+  if entry then
+    paragraph(entry.definition.name, WARM, font)
+    paragraph(entry.definition.description or '', WARM, small)
+    if entry.definition.activeEffect then
+      paragraph(entry.definition.activeEffect, DIM, small)
+    end
+  elseif #list == 0 then
+    paragraph('Nothing yet.', DIM, small)
+  else
+    paragraph('Point at an item to read it.', DIM, small)
   end
 end
 
@@ -552,164 +702,59 @@ function MainMenu:drawPause(input, items)
   if self.pauseFrameCanvas then
     love.graphics.setColor(1, 1, 1, 1)
     love.graphics.draw(self.pauseFrameCanvas, 0, 0, 0, 1, 1)
-    -- Dim the frozen game; the ink text sits on a paper panel drawn on top.
-    love.graphics.setColor(0.03, 0.025, 0.028, 0.52)
+    -- Dim the frozen game; the ink text sits on a paper card drawn on top.
+    love.graphics.setColor(0.03, 0.025, 0.028, 0.55)
     love.graphics.rectangle('fill', 0, 0, width, height)
   else
     drawBackground(width, height, self.stageBackground)
   end
-  local centerX = width / 2
-  if self.pauseScreen == 'main' then
-    drawPanel(centerX - 300, height * 0.18 - 36, 600, height * 0.60)
-    drawScribble('PAUSED', centerX, height * 0.18, self.titleFont, WARM)
-  elseif self.pauseScreen == 'options' then
-    drawPanel(centerX - 320, height * 0.13 - 30, 640, height * 0.87 + 14)
-  else
-    drawPanel(14, 24, width - 28, height - 36)
-    drawScribble('PAUSED', centerX, 34, self.renderer.bigFont, WARM)
-  end
+  local centerX = math.floor(width / 2)
+  local font, small = self.renderer.bigFont, self.renderer.smallFont
 
-  local optionFont = self.optionFont
-  if self.pauseScreen == 'main' then
+  if self.pauseScreen ~= 'options' then
+    local list = collectedItems(items)
+    local rows = math.max(1, math.min(STUFF_MAX_ROWS, math.ceil(#list / STUFF_COLUMNS)))
+    local panelHeight = 236 + rows * STUFF_CELL + STUFF_DETAIL_HEIGHT
+    local left, top = drawPauseCard(width, height, panelHeight)
+    drawScribble('PAUSED', centerX, top + 16, self.titleFont, WARM)
     for index, option in ipairs(pauseOptions) do
-      local y = height * 0.46 + (index - 1) * 54
+      local y = top + 96 + (index - 1) * 34
       local selected = index == self.pauseSelection
-      drawScribble(option, centerX, y, optionFont, selected and HOT or DIM)
+      drawScribble(option, centerX, y, font, selected and HOT or DIM)
       if selected then
-        drawCursor(self, centerX - optionFont:getWidth(option) / 2 - CURSOR_GAP,
-          y + optionFont:getHeight() / 2, 1)
+        drawCursor(self, centerX - font:getWidth(option) / 2 - CURSOR_GAP,
+          y + font:getHeight() / 2, 1)
       end
     end
-  elseif self.pauseScreen == 'options' then
-    drawScribble('OPTIONS - KEYBINDS', centerX, height * 0.13, self.renderer.bigFont, WARM)
-    local firstY = height * 0.25
+    self:drawMyStuff(list, left, top + 204)
+  else
+    local left, top = drawPauseCard(width, height, 420)
+    drawScribble('KEYBINDS', centerX, top + 16, font, WARM)
+    local firstY = top + 62
     for index, binding in ipairs(remappableBindings) do
-      local y = firstY + (index - 1) * 31
+      local y = firstY + (index - 1) * PAUSE_KEY_SPACING
       local selected = index == self.pauseSelection
       local label = binding.label .. '   ' .. (self.pendingBinding == binding.key
         and '[PRESS A KEY]' or string.upper(input.bindings[binding.key]))
       love.graphics.setColor(selected and HOT or WARM)
-      love.graphics.setFont(self.renderer.smallFont)
-      love.graphics.printf(label, centerX - 210, y, 420, 'center')
+      love.graphics.setFont(small)
+      love.graphics.printf(label, left, y, PAUSE_WIDTH, 'center')
       if selected then
-        drawCursor(self, centerX - self.renderer.smallFont:getWidth(label) / 2 - CURSOR_GAP,
-          y + self.renderer.smallFont:getHeight() / 2, 1)
+        drawCursor(self, centerX - small:getWidth(label) / 2 - CURSOR_GAP,
+          y + small:getHeight() / 2, 1)
       end
     end
-    local backY = firstY + #remappableBindings * 31
+    local backY = firstY + #remappableBindings * PAUSE_KEY_SPACING + 8
     local backSelected = self.pauseSelection == #remappableBindings + 1
-    drawScribble('BACK', centerX, backY, self.renderer.bigFont, backSelected and HOT or DIM)
+    drawScribble('BACK', centerX, backY, font, backSelected and HOT or DIM)
     if backSelected then
-      drawCursor(self, centerX - self.renderer.bigFont:getWidth('BACK') / 2 - CURSOR_GAP,
-        backY + self.renderer.bigFont:getHeight() / 2, 1)
+      drawCursor(self, centerX - font:getWidth('BACK') / 2 - CURSOR_GAP,
+        backY + font:getHeight() / 2, 1)
     end
     love.graphics.setColor(DIM)
-    love.graphics.setFont(self.renderer.smallFont)
-    love.graphics.printf(self.pendingBinding and 'PRESS A KEY TO BIND - ESC TO CANCEL' or 'UP / DOWN SELECT - ENTER REBIND - ESC BACK',
-      0, height - 34, width, 'center')
-  else
-    self.pauseItems = {}
-    for id, count in pairs(items and items.inventory or {}) do
-      local definition = items.definitions[id]
-      if definition then
-        self.pauseItems[#self.pauseItems + 1] = { definition = definition, count = count }
-      end
-    end
-    table.sort(self.pauseItems, function(first, second)
-      return first.definition.id < second.definition.id
-    end)
-    self.itemSelection = math.max(1, math.min(self.itemSelection, #self.pauseItems))
-    drawScribble('ITEMS', centerX, height * 0.12, self.renderer.bigFont, WARM)
-    local listX = 34
-    local listY = height * 0.22
-    local listWidth = width * 0.42
-    local rowHeight = math.min(58, (height * 0.62) / 8)
-    local visibleRows = math.max(1, math.floor(height * 0.62 / rowHeight))
-    local firstIndex = math.max(1, math.min(
-      self.itemSelection - math.floor(visibleRows / 2),
-      #self.pauseItems - visibleRows + 1
-    ))
-    firstIndex = math.max(1, firstIndex)
-    love.graphics.setColor(CARD_SHADE)
-    love.graphics.rectangle('fill', listX, listY, listWidth, visibleRows * rowHeight, 8, 8)
-    for row = 0, visibleRows - 1 do
-      local index = firstIndex + row
-      local entry = self.pauseItems[index]
-      if not entry then break end
-      local rowTop = listY + row * rowHeight
-      if index == self.itemSelection then
-        love.graphics.setColor(CARD)
-        love.graphics.rectangle('fill', listX + 4, rowTop + 2, listWidth - 8, rowHeight - 4, 5, 5)
-      end
-      local imageWidth, imageHeight = getImageDimensions(entry.definition.image)
-      if imageWidth and imageHeight then
-        local iconScale = math.min(36 / imageWidth, 36 / imageHeight)
-        love.graphics.setColor(1, 1, 1, 1)
-        love.graphics.draw(entry.definition.image, listX + 12, rowTop + (rowHeight - 36) / 2, 0, iconScale, iconScale)
-      end
-      love.graphics.setFont(self.renderer.smallFont)
-      love.graphics.setColor(index == self.itemSelection and HOT or WARM)
-      love.graphics.printf(entry.definition.name .. (entry.count > 1 and '  x' .. entry.count or ''),
-        listX + 58, rowTop + (rowHeight - self.renderer.smallFont:getHeight()) / 2,
-        listWidth - 68, 'left')
-    end
-
-    local selected = self.pauseItems[self.itemSelection]
-    local detailX = listX + listWidth + 24
-    local detailWidth = width - detailX - 34
-    love.graphics.setColor(CARD_SHADE)
-    love.graphics.rectangle('fill', detailX, listY, detailWidth, visibleRows * rowHeight, 8, 8)
-    if selected then
-      local definition = selected.definition
-      local imageWidth, imageHeight = getImageDimensions(definition.image)
-      if imageWidth and imageHeight then
-        local iconScale = math.min(112 / imageWidth, 112 / imageHeight)
-        local iconWidth = imageWidth * iconScale
-        love.graphics.setColor(1, 1, 1, 1)
-        love.graphics.draw(definition.image, detailX + (detailWidth - iconWidth) / 2, listY + 16, 0, iconScale, iconScale)
-      end
-      local contentY = listY + 142
-      love.graphics.setFont(self.renderer.bigFont)
-      love.graphics.setColor(WARM)
-      love.graphics.printf(definition.name, detailX + 16, contentY, detailWidth - 32, 'center')
-      contentY = contentY + self.renderer.bigFont:getHeight() + 12
-      local modifiers = {}
-      for stat, amount in pairs(definition.effects or {}) do
-        if stat == 'speed' then
-          modifiers[#modifiers + 1] = string.format('speed %+.2f', amount / 350) -- 1.00 scale
-        elseif stat == 'damage' then
-          modifiers[#modifiers + 1] = 'damage ' .. Player.formatDamage(amount, true)
-        else
-          modifiers[#modifiers + 1] = string.format('%s %+.1f', stat, amount)
-        end
-      end
-      table.sort(modifiers)
-      if definition.activeEffect then
-        modifiers[#modifiers + 1] = string.format('Cooldown: %s s', tostring(definition.cooldown or definition.timedCooldown or 0))
-      end
-      love.graphics.setFont(self.renderer.smallFont)
-      love.graphics.setColor(GOOD)
-      love.graphics.printf(#modifiers > 0 and table.concat(modifiers, '  |  ') or 'No stat modifiers',
-        detailX + 16, contentY, detailWidth - 32, 'center')
-      contentY = contentY + self.renderer.smallFont:getHeight() + 10
-      love.graphics.setColor(WARM)
-      love.graphics.printf(definition.description or '', detailX + 20, contentY, detailWidth - 40, 'center')
-      if definition.activeEffect then
-        local _, descriptionLines = self.renderer.smallFont:getWrap(
-          definition.description or '', detailWidth - 40
-        )
-        contentY = contentY + #descriptionLines * self.renderer.smallFont:getHeight() + 12
-        love.graphics.setColor(DIM)
-        love.graphics.printf(definition.activeEffect, detailX + 20, contentY, detailWidth - 40, 'center')
-      end
-    else
-      love.graphics.setFont(self.renderer.smallFont)
-      love.graphics.setColor(WARM)
-      love.graphics.printf('No items collected yet.', detailX + 16, listY + 80, detailWidth - 32, 'center')
-    end
-    love.graphics.setColor(DIM)
-    love.graphics.setFont(self.renderer.smallFont)
-    love.graphics.printf('UP / DOWN SELECT - ESC BACK', 0, height - 34, width, 'center')
+    love.graphics.setFont(small)
+    love.graphics.printf(self.pendingBinding and 'PRESS A KEY - ESC CANCELS'
+      or 'ENTER REBIND - ESC BACK', left + 12, top + 384, PAUSE_WIDTH - 24, 'center')
   end
 
   love.graphics.setColor(1, 1, 1, 1)
@@ -928,7 +973,7 @@ function MainMenu:mainOptionAt(x, y)
     return nil
   end
   for index, optionY in ipairs(self.optionY) do
-    if math.abs(y - optionY) <= OPTION_HIT_HALF_HEIGHT then
+    if math.abs(y - optionY) <= (self.optionHitHalfHeight or 30) then
       return index
     end
   end
@@ -1020,35 +1065,27 @@ function MainMenu:setExtrasData(data)
   self.extrasPage = math.min(self.extrasPage, self.extrasPageCount)
 end
 
--- Wide pinned notebook sheet, centred on the canvas at a whole-number scale. Sets
--- self.characterSelectBounds (the area the character columns may use), which main.lua
--- hands to renderer:drawCharacterCarousel.
+-- The Character Select paper, centred on the canvas. Sets self.characterSelectBounds
+-- (the paper's rectangle), which main.lua hands to renderer:drawCharacterCarousel.
 function MainMenu:drawCharacterSelectPaper(width, height)
-  local scale = math.max(1, math.floor(math.min(
-    width / CHARACTER_PAPER_WIDTH, height / CHARACTER_PAPER_HEIGHT)))
-  local paperX = math.floor((width - CHARACTER_PAPER_WIDTH * scale) / 2)
-  local paperY = math.floor((height - CHARACTER_PAPER_HEIGHT * scale) / 2)
+  local paperX = math.floor((width - CHARACTER_PAPER_WIDTH) / 2)
+  local paperY = math.floor((height - CHARACTER_PAPER_HEIGHT) / 2)
 
   if self.characterPaper then
     for _, offset in ipairs({ { 3, 4 }, { 6, 7 }, { 9, 10 } }) do
       love.graphics.setColor(0, 0, 0, 0.07)
-      love.graphics.draw(self.characterPaper, paperX + offset[1], paperY + offset[2], 0, scale, scale)
+      love.graphics.draw(self.characterPaper, self.characterPaperQuad,
+        paperX + offset[1], paperY + offset[2])
     end
     love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.draw(self.characterPaper, paperX, paperY, 0, scale, scale)
+    love.graphics.draw(self.characterPaper, self.characterPaperQuad, paperX, paperY)
   else
-    drawPanel(paperX + 15 * scale, paperY + 60 * scale,
-      CHARACTER_PAPER_WIDTH * scale - 30 * scale, 250 * scale)
+    drawPanel(paperX, paperY, CHARACTER_PAPER_WIDTH, CHARACTER_PAPER_HEIGHT)
+    drawScribble("WHO'S INSIDE?", math.floor(width / 2), paperY + 32, self.renderer.bigFont, INK)
   end
 
-  local centerX = math.floor(width / 2)
-  drawScribble('CHOOSE YOUR DWELLER', centerX, paperY + PAPER_TITLE_TOP * scale,
-    self.renderer.bigFont, INK)
   self.characterSelectBounds = {
-    x = centerX - PAPER_CONTENT_HALF_WIDTH * scale,
-    y = paperY + PAPER_CONTENT_TOP * scale,
-    w = PAPER_CONTENT_HALF_WIDTH * 2 * scale,
-    h = (PAPER_CONTENT_BOTTOM - PAPER_CONTENT_TOP) * scale,
+    x = paperX, y = paperY, w = CHARACTER_PAPER_WIDTH, h = CHARACTER_PAPER_HEIGHT,
   }
 end
 
@@ -1060,14 +1097,6 @@ end
 ----------------------------------------------------------------------
 -- Drawing helpers
 ----------------------------------------------------------------------
-
--- Largest whole-number (or 1/n) scale that is not above `scale`.
-local function snapDown(scale)
-  if scale >= 1 then
-    return math.floor(scale)
-  end
-  return 1 / math.ceil(1 / scale - 1e-9)
-end
 
 drawBackground = function(width, height, stageImage)
   -- The page colour sits underneath in case the image is missing.
@@ -1158,42 +1187,61 @@ end
 -- Main draw
 ----------------------------------------------------------------------
 
+-- Scale and top-left corner of the main menu paper: its art ends just above the bottom
+-- of the canvas.
+function MainMenu:mainPaperLayout(width, height)
+  local top, bottom = self.paperTop or 0, self.paperBottom or 320
+  local room = height - PAPER_BOTTOM_MARGIN - PAPER_MIN_TOP
+  local scale = PAPER_MIN_SCALE
+  for _, candidate in ipairs(PAPER_SCALES) do
+    if (bottom - top) * candidate <= room then
+      scale = candidate
+      break
+    end
+  end
+  local paperX = math.floor(width / 2 - 128 * scale)
+  local paperY = math.floor(height - PAPER_BOTTOM_MARGIN - bottom * scale)
+  return scale, paperX, paperY
+end
+
 function MainMenu:drawMainPaper(width, height)
   local centerX = math.floor(width / 2)
-  local paperWidth, paperHeight = 256 * PAPER_SCALE, 320 * PAPER_SCALE
-  local paperX = centerX - math.floor(paperWidth / 2)
-  local paperY = height - paperHeight - PAPER_BOTTOM_MARGIN
+  local scale, paperX, paperY = self:mainPaperLayout(width, height)
 
   if self.paper then
+    -- raw draw: a scale such as 1.75 must not be rounded to a whole number
+    local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
     -- Soft shadow: faint black copies of the paper at growing offsets.
     for _, offset in ipairs({ { 3, 4 }, { 6, 7 }, { 9, 10 } }) do
       love.graphics.setColor(0, 0, 0, 0.07)
-      love.graphics.draw(self.paper, paperX + offset[1], paperY + offset[2], 0, PAPER_SCALE, PAPER_SCALE)
+      draw(self.paper, paperX + offset[1], paperY + offset[2], 0, scale, scale)
     end
     love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.draw(self.paper, paperX, paperY, 0, PAPER_SCALE, PAPER_SCALE)
+    draw(self.paper, paperX, paperY, 0, scale, scale)
   else
-    drawPanel(paperX + 14, paperY + 28, paperWidth - 28, paperHeight - 40)
+    drawPanel(paperX + 14, paperY + 28, 256 * scale - 28, 320 * scale - 40)
   end
 
   self.optionY = {}
-  local cellWidth, cellHeight = CELL_WIDTH * PAPER_SCALE, CELL_HEIGHT * PAPER_SCALE
+  self.optionHitHalfHeight = math.floor(OPTION_SPACING * scale / 2)
+  local cellWidth, cellHeight = CELL_WIDTH * OPTION_SCALE, CELL_HEIGHT * OPTION_SCALE
   for index, option in ipairs(menuOptions) do
-    local rowCenter = paperY + OPTION_FIRST_CENTER + (index - 1) * OPTION_SPACING
+    local rowCenter = math.floor(paperY
+      + (OPTION_FIRST_CENTER + (index - 1) * OPTION_SPACING) * scale)
     self.optionY[index] = rowCenter
     local selected = index == self.selection
     local disabled = index == 2 and not self.hasSave
     -- The selected row nudges right and bobs in whole sheet pixels.
     local nudge = selected
-      and PAPER_SCALE * (2 + math.floor(math.sin(self.animationTime * 6) + 0.5)) or 0
+      and OPTION_SCALE * (2 + math.floor(math.sin(self.animationTime * 6) + 0.5)) or 0
     local cellX = centerX - math.floor(cellWidth / 2) + nudge
     local inkLeft
     if self.optionSheet then
       local row = disabled and CONTINUE_DISABLED_ROW or OPTION_ROWS[index]
       love.graphics.setColor(1, 1, 1, 1)
       love.graphics.draw(self.optionSheet, self.optionQuads[row],
-        cellX, rowCenter - math.floor(cellHeight / 2), 0, PAPER_SCALE, PAPER_SCALE)
-      inkLeft = cellX + OPTION_INK_LEFT[index] * PAPER_SCALE
+        cellX, rowCenter - math.floor(cellHeight / 2), 0, OPTION_SCALE, OPTION_SCALE)
+      inkLeft = cellX + OPTION_INK_LEFT[index] * OPTION_SCALE
     else
       local color = disabled and DISABLED or (selected and HOT or WARM)
       drawScribble(option, centerX + nudge, rowCenter - self.optionFont:getHeight() / 2,
@@ -1201,7 +1249,7 @@ function MainMenu:drawMainPaper(width, height)
       inkLeft = centerX + nudge - self.optionFont:getWidth(option) / 2
     end
     if selected then
-      drawCursor(self, inkLeft - CURSOR_GAP, rowCenter, PAPER_SCALE)
+      drawCursor(self, inkLeft - CURSOR_GAP, rowCenter, OPTION_SCALE)
     end
   end
 end
@@ -1222,15 +1270,9 @@ function MainMenu:draw(input)
     if not drewLogo then
       drawScribble('HEAT DWELLER', centerX, logoY - 30, self.titleFont, WARM)
     end
-  elseif self.screen == 'main' then
-    -- A shorter banner leaves room for the full-size paper underneath.
-    local drewLogo = drawLogo(self, centerX, MAIN_LOGO_CENTER_Y, width * 0.38, MAIN_LOGO_MAX_HEIGHT, true)
-    if not drewLogo then
-      drawScribble('HEAT DWELLER', centerX, MAIN_LOGO_CENTER_Y - 16, self.renderer.bigFont, WARM)
-    end
   elseif self.screen == 'character_select' then
     self:drawCharacterSelectPaper(width, height) -- the sheet replaces the logo banner
-  else
+  elseif self.screen ~= 'main' then
     -- TBoI-style clean fixed logo banner at top, leaving room for the menu below
     local headerY = height * 0.16
     local drewLogo = drawLogo(self, centerX, headerY, width * 0.38, height * 0.14)
@@ -1241,6 +1283,11 @@ function MainMenu:draw(input)
 
   if self.screen == 'main' then
     self:drawMainPaper(width, height)
+    -- Drawn after the paper, so a tall paper can never cover the banner.
+    local drewLogo = drawLogo(self, centerX, MAIN_LOGO_CENTER_Y, width * 0.38, MAIN_LOGO_MAX_HEIGHT, true)
+    if not drewLogo then
+      drawScribble('HEAT DWELLER', centerX, MAIN_LOGO_CENTER_Y - 16, self.renderer.bigFont, WARM)
+    end
   elseif self.screen == 'options' then
     drawScribble('OPTIONS / SETTINGS', centerX, height * 0.285, self.renderer.bigFont, WARM)
     self.optionRects = {}
@@ -1346,7 +1393,7 @@ function MainMenu:draw(input)
     love.graphics.setFont(self.renderer.smallFont)
     if self.screen == 'main' then
       -- Bottom-right corner, clear of the paper.
-      local messageX = math.floor(width / 2) + 128 * PAPER_SCALE + 24
+      local messageX = math.floor(width / 2) + 128 * self:mainPaperLayout(width, height) + 24
       love.graphics.printf(self.message, messageX, height - 96, width - messageX - 24, 'left')
     else
       love.graphics.printf(self.message, 24, height - 28, width - 48, 'center')

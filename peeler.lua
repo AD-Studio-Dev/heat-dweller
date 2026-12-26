@@ -3,7 +3,7 @@
 -- Phase 1 (100% -> 50%): fights like Mom's Foot. It leaps off-screen, a shadow chases
 -- Matthew, locks, and the banana slams down (ring of sweat shots), squishes (punish
 -- window), then curls up and fires an aimed spread before leaping again.
--- Phase 2 (< 50%): it bursts into three peeled cores (Smiling, Droopy, Angry), 9 HP
+-- Phase 2 (< 50%): it bursts into three peeled cores (Smiling, Droopy, Angry), 15 HP
 -- each, that move like Dips from The Binding of Isaac: pause, quick dash, repeat.
 --
 -- Standard boss interface: new, update, takeDamage, getTargets, touchesPlayer,
@@ -13,8 +13,8 @@
 local Peeler = {}
 Peeler.__index = Peeler
 
-Peeler.MAX_HEALTH = 54            -- phase 1 body HP; the split happens at half of this
-Peeler.CORE_HEALTH = 9
+Peeler.MAX_HEALTH = 84            -- phase 1 body HP; the split happens at half of this
+Peeler.CORE_HEALTH = 15
 Peeler.BODY_RADIUS = 52
 Peeler.CORE_RADIUS = 22
 Peeler.SLAM_RADIUS = 84

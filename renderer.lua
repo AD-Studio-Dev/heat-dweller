@@ -76,9 +76,6 @@ end
 
 -- Speed is shown on the 1.00 scale: Matthew's 350 px/s is 1.00, Stella's 390 is 1.11.
 local SPEED_SCALE = 350
-local function formatSpeed(pixelsPerSecond)
-  return string.format('%.2f', (tonumber(pixelsPerSecond) or SPEED_SCALE) / SPEED_SCALE)
-end
 
 -- The HUD floats directly on the angled stone wall frame (no sidebars), so it
 -- hugs the canvas edge. HUD_ALPHA lets the brick texture show through it.
@@ -365,6 +362,72 @@ local STELLA_HAIR_BY_HEAD = {
   -- Front-facing poses with no hair frame of their own.
   pickup_head = 1, hurt_head = 1, death_head = 1,
 }
+
+-- Character Select, laid out like Rebirth's sheet. Everything comes from
+-- character_select_hud.png (600 x 464): the paper with "WHO'S INSIDE?" baked in (drawn
+-- by mainmenu.lua), and the arrows, name, tally streaks and portrait drawn here.
+local CHARACTER_SHEET_PATH = 'resources/gfx/ui/mainmenu/character_select_hud.png'
+local CHARACTER_ART_SCALE = 2 -- portrait, name and arrows
+-- Offsets from the paper's top edge, in canvas px.
+local CHARACTER_PORTRAIT_TOP, CHARACTER_NAME_TOP, CHARACTER_STATS_TOP = 110, 204, 282
+local CHARACTER_TALLY_WIDTH, CHARACTER_TALLY_HEIGHT = 16, 32
+
+-- Win streak glyphs: { x, y, width, inkLeft, inkWidth, inkMiddle }. The glyphs sit at
+-- different heights in their 32 px cells, so each is placed by its measured ink.
+-- The minus and faces use boxes measured on the sheet, around each whole drawing.
+local STREAK = { -- one table: this file is at Lua's 200-local limit
+  glyphs = {
+
+    ['1'] = { 464, 376, 16, 6, 3, 22 }, ['2'] = { 480, 376, 16, 3, 11, 22 },
+    ['3'] = { 496, 376, 16, 3, 10, 22 }, ['4'] = { 512, 376, 16, 1, 14, 22 },
+    ['5'] = { 528, 376, 16, 3, 9, 22 }, ['6'] = { 544, 376, 16, 2, 12, 22 },
+    ['7'] = { 560, 376, 16, 3, 10, 22 }, ['8'] = { 576, 376, 16, 3, 12, 22 },
+    ['9'] = { 464, 416, 16, 3, 9, 15 }, ['0'] = { 480, 416, 16, 2, 11, 15 },
+    ['-'] = { 501, 416, 20, 0, 20, 15 },
+    happy = { 537, 416, 15, 0, 15, 17 }, angry = { 564, 416, 20, 0, 20, 14 },
+  },
+  width = 286, height = 80, -- the banner
+  gap = -4, -- the banner tucks up under the paper
+  textMiddle = 52, -- in the banner's open lower half
+  winTint = { 0.22, 0.50, 0.24 }, lossTint = { 0.68, 0.20, 0.18 },
+  paper = { 0.871, 0.847, 0.839 }, -- post-it #ded8d6
+  shadow = { 0.722, 0.690, 0.682 }, -- #b8b0ae
+  ink = { 0.216, 0.169, 0.176 }, -- #372b2d
+  -- A crumpled square: slightly uneven corners and edges, 64 px across.
+  shape = { 3, 4, 22, 1, 44, 3, 62, 0, 64, 24, 61, 44, 63, 61,
+    40, 64, 20, 61, 1, 63, 0, 40, 2, 20 },
+}
+local function loadCharacterSheet(renderer)
+  if not love.filesystem.getInfo(CHARACTER_SHEET_PATH) then
+    print('Missing character select sheet: ' .. CHARACTER_SHEET_PATH)
+    return
+  end
+  local image = love.graphics.newImage(CHARACTER_SHEET_PATH)
+  image:setFilter('nearest', 'nearest')
+  local width, height = image:getDimensions()
+  local function quad(x, y, w, h)
+    return love.graphics.newQuad(x, y, w, h, width, height)
+  end
+  local art = {
+    image = image,
+    leftArrow = quad(0, 368, 32, 16),
+    rightArrow = quad(32, 368, 32, 16),
+    name = quad(0, 384, 96, 32),
+    portrait = quad(0, 416, 48, 48),
+    banner = quad(176, 384, STREAK.width, STREAK.height),
+    dummyMarks = { quad(464, 448, 16, 16), quad(480, 448, 16, 16) },
+    glyphs = {},
+    tallies = {},
+  }
+  for name, glyph in pairs(STREAK.glyphs) do
+    art.glyphs[name] = quad(glyph[1], glyph[2], glyph[3], 32)
+  end
+  for index = 1, 5 do
+    art.tallies[index] = quad(96 + (index - 1) * CHARACTER_TALLY_WIDTH, 384,
+      CHARACTER_TALLY_WIDTH, CHARACTER_TALLY_HEIGHT)
+  end
+  renderer.characterSelectArt = art
+end
 
 function Renderer.new(atlas)
   Viper.load()
@@ -696,6 +759,7 @@ function Renderer.new(atlas)
   renderer.coinsIcon = love.graphics.newImage('resources/gfx/ui/hud/coins_icon.png')
   renderer.coinsIcon:setFilter('nearest', 'nearest')
   renderer.heartQuads = buildHeartQuads(renderer.heartsImage)
+  loadCharacterSheet(renderer)
   renderer.pickupImage = love.graphics.newImage(PICKUP_HUD_PATH)
   renderer.pickupImage:setFilter('nearest', 'nearest')
   renderer.pickupQuads = {}
@@ -903,7 +967,7 @@ function Renderer:drawBossHealthBarSprite(boss)
   local labelY = y - self.smallFont:getHeight() - 2
   if (boss.kind == 'clump' or boss.kind == 'crawler') and self.clumpNameImage then
     local nameWidth, nameHeight = self.clumpNameImage:getDimensions()
-    local scale = math.min(2, 200 / nameWidth, 28 / nameHeight)
+    local scale = math.max(1, math.floor(math.min(2, 200 / nameWidth, 28 / nameHeight)))
     love.graphics.setColor(1, 1, 1, 1)
     love.graphics.draw(self.clumpNameImage,
       math.floor((love.graphics.getWidth() - nameWidth * scale) / 2),
@@ -911,7 +975,7 @@ function Renderer:drawBossHealthBarSprite(boss)
       0, scale, scale)
   elseif boss.kind == 'lilsnake' and self.viperNameImage then
     local nameWidth, nameHeight = self.viperNameImage:getDimensions()
-    local scale = math.min(2, 200 / nameWidth, 28 / nameHeight)
+    local scale = math.max(1, math.floor(math.min(2, 200 / nameWidth, 28 / nameHeight)))
     love.graphics.setColor(1, 1, 1, 1)
     love.graphics.draw(self.viperNameImage,
       math.floor((love.graphics.getWidth() - nameWidth * scale) / 2),
@@ -928,7 +992,7 @@ function Renderer:drawBossHealthBarSprite(boss)
   love.graphics.draw(image, quads.empty, x, y, 0, scale, scale)
   if boss.kind == 'lilsnake' then
     local portrait = self.viperPortrait
-    local portraitSize = 40
+    local portraitSize = 48 -- the Viper art's own cell, so it draws at 1x
     local portraitX = x - portraitSize - 8
     local portraitY = y - 4
     love.graphics.setColor(1, 1, 1, 1)
@@ -1065,139 +1129,128 @@ function Renderer:setCharacter(imagePath)
   self.atlas:load()
 end
 
--- Character Select: every character stands directly on the pinned notebook sheet
--- (no card boxes). Portrait, then name, title, quote and stats, in crisp dark ink.
--- The selection arrow slides between columns with carouselPosition.
--- `bounds` ({x, y, w, h}) is the paper's usable area from mainmenu.lua.
-local CHARACTER_INK = { 0.122, 0.098, 0.086 } -- #1f1916
-local CHARACTER_INK_SOFT = { 0.31, 0.26, 0.23 }
-local CHARACTER_HOT = { 0.82, 0.14, 0.12 } -- #d1241f, the menu's selection colour
-local CHARACTER_PORTRAIT_SCALE = 0.5 -- 256 px art -> 128 px; PixelGrid only allows 1/n below 1
-local CHARACTER_COLUMN_WIDTH = 360
+-- One glyph with its ink's left edge at `x` and its ink centred on `middle`.
+function STREAK.draw(art, name, x, middle)
+  local glyph = STREAK.glyphs[name]
+  love.graphics.draw(art.image, art.glyphs[name], x - glyph[4], middle - glyph[6])
+end
 
-function Renderer:drawCharacterCarousel(characters, carouselPosition, bounds)
-  local width, height = love.graphics.getDimensions()
-  bounds = bounds or { x = 0, y = height * 0.2, w = width, h = height * 0.62 }
-  local count = #characters
-  if count == 0 then
+-- The torn WIN STREAK banner under the paper: the number centred, green or red, with a
+-- happy or angry face beside it (no face at 0).
+function Renderer:drawWinStreak(centerX, top, streak)
+  local art = self.characterSelectArt
+  love.graphics.setColor(1, 1, 1, 1)
+  love.graphics.draw(art.image, art.banner, centerX - math.floor(STREAK.width / 2), top)
+  local text = tostring(streak)
+  local spacing = 3
+  local width = -spacing
+  for character in text:gmatch('.') do
+    width = width + STREAK.glyphs[character][5] + spacing
+  end
+  local x, middle = centerX - math.floor(width / 2), top + STREAK.textMiddle
+  local tint = streak > 0 and STREAK.winTint or streak < 0 and STREAK.lossTint or nil
+  local previousShader = love.graphics.getShader()
+  if tint and self.playerFlashShader then
+    -- The ink is nearly black, so it is recoloured: a colour multiply would not show.
+    self.playerFlashShader:send('flashColor', tint)
+    self.playerFlashShader:send('flashAmount', 1)
+    love.graphics.setShader(self.playerFlashShader)
+  end
+  for character in text:gmatch('.') do
+    STREAK.draw(art, character, x, middle)
+    x = x + STREAK.glyphs[character][5] + spacing
+  end
+  love.graphics.setShader(previousShader)
+  if streak ~= 0 then
+    STREAK.draw(art, streak > 0 and 'happy' or 'angry', x + 7, middle)
+  end
+end
+
+-- The completion mark: a pinned post-it showing what has been beaten. `kills` is the
+-- number of times Dummy has been defeated.
+function Renderer:drawCompletionNote(x, y, kills)
+  local art = self.characterSelectArt
+  local function shape(offsetX, offsetY)
+    local points = {}
+    for index = 1, #STREAK.shape, 2 do
+      points[index] = x + offsetX + STREAK.shape[index]
+      points[index + 1] = y + offsetY + STREAK.shape[index + 1]
+    end
+    return points
+  end
+  love.graphics.setColor(STREAK.shadow)
+  love.graphics.polygon('fill', shape(4, 5))
+  love.graphics.setColor(STREAK.paper)
+  love.graphics.polygon('fill', shape(0, 0))
+  love.graphics.setColor(STREAK.ink)
+  love.graphics.setLineWidth(2)
+  love.graphics.polygon('line', shape(0, 0))
+  love.graphics.setLineWidth(1)
+  love.graphics.rectangle('fill', x + 28, y + 4, 8, 8) -- the pin
+  if kills >= 1 then
+    love.graphics.setColor(1, 1, 1, 1)
+  else
+    love.graphics.setColor(0.2, 0.17, 0.18, 0.18) -- a faint silhouette
+  end
+  love.graphics.draw(art.image, art.dummyMarks[kills >= 2 and 2 or 1], x + 16, y + 20, 0, 2, 2)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- `bounds` is the paper's rectangle from mainmenu.lua. The name and portrait art are
+-- Matthew's, the only character in v1.0. `record` = { winStreak, dummyKills }.
+function Renderer:drawCharacterCarousel(characters, carouselPosition, bounds, record)
+  local art = self.characterSelectArt
+  local character = characters[math.max(1, math.min(#characters,
+    math.floor((carouselPosition or 1) + 0.5)))]
+  if not art or not bounds or not character then
     return
   end
-
-  local columnWidth = math.min(CHARACTER_COLUMN_WIDTH, bounds.w / count)
-  local centerX = bounds.x + bounds.w / 2
-  local function columnCenter(position)
-    return centerX + (position - (count + 1) / 2) * columnWidth
-  end
-  local selectedIndex = math.max(1, math.min(count, math.floor((carouselPosition or 1) + 0.5)))
-
-  -- Stack height: arrow, portrait, name, title, quote, divider gap, 2 rows of stats.
-  local portraitSize = math.floor(256 * CHARACTER_PORTRAIT_SCALE + 0.5)
-  local statRowHeight = STAT_ICON_SIZE + 6
-  local stackHeight = 22 + portraitSize + 10 + self.bigFont:getHeight() + 6
-    + self.smallFont:getHeight() * 2 + 18 + statRowHeight * 2
-  local top = snap(bounds.y + math.max(0, (bounds.h - stackHeight) / 2))
-
-  for index, character in ipairs(characters) do
-    local focused = index == selectedIndex
-    local cx = columnCenter(index)
-    local alpha = focused and 1 or 0.6
-    local isLocked = character.isUnlocked == false
-    local displayName = isLocked and '???' or (character.name or '?')
-    local displaySubtitle = isLocked and '???' or (character.title or character.subtitle or '???')
-    local portrait = isLocked and self.missingUnknownImage or (character.image or self.missingUnknownImage)
-
-    -- Portrait (the locked "?" tile is 32 px, so it is sized to fit the same slot).
-    if portrait then
-      portrait:setFilter('nearest', 'nearest')
-      local imageWidth, imageHeight = portrait:getDimensions()
-      local portraitScale = imageWidth >= 128 and CHARACTER_PORTRAIT_SCALE
-        or math.max(1, math.floor(portraitSize / imageWidth))
-      love.graphics.setColor(1, 1, 1, alpha)
-      love.graphics.draw(portrait, math.floor(cx - imageWidth * portraitScale / 2),
-        top + 22 + math.floor((portraitSize - imageHeight * portraitScale) / 2),
-        0, portraitScale, portraitScale)
-    end
-
-    local y = top + 22 + portraitSize + 10
-    love.graphics.setFont(self.bigFont)
-    local nameColor = CHARACTER_INK
-    love.graphics.setColor(nameColor[1], nameColor[2], nameColor[3], alpha)
-    love.graphics.printf(displayName, math.floor(cx - columnWidth / 2), y, math.floor(columnWidth), 'center')
-    y = y + self.bigFont:getHeight() + 6
-
-    love.graphics.setFont(self.smallFont)
-    love.graphics.setColor(CHARACTER_INK_SOFT[1], CHARACTER_INK_SOFT[2], CHARACTER_INK_SOFT[3], alpha)
-    love.graphics.printf(displaySubtitle, math.floor(cx - columnWidth / 2 + 12), y, math.floor(columnWidth - 24), 'center')
-    y = y + self.smallFont:getHeight()
-    love.graphics.printf(isLocked and '???' or (character.quote or ''), math.floor(cx - columnWidth / 2 + 12), y,
-      math.floor(columnWidth - 24), 'center')
-    y = y + self.smallFont:getHeight() + 18
-
-    -- Stats: character.stats overrides the defaults, so every character shows its own.
-    local info = character.stats or {}
-    local function value(key, fallback)
-      if isLocked then return '?' end
-      local v = info[key]
-      if v == nil then v = fallback end
-      return tostring(v)
-    end
-    local entries = {
-      { value = value('hearts', 3), image = self.heartsImage, quad = self.heartQuads.full },
-      { value = isLocked and '?' or formatSpeed(info.speed or 350), image = self.statImages.speed },
-      { value = isLocked and '?' or Player.formatDamage(info.damage or 3), image = self.statImages.damage },
-      { value = value('range', 380), image = self.statImages.range },
-      { value = value('attackSpeed', '2.75'), image = self.statImages.attackSpeed },
-      { value = value('luck', 0), image = self.statImages.luck, label = (not self.statImages.luck) and 'LUCK' or nil },
-    }
-    local statGap, textGap = 14, 8
-    local widest = 0
-    for _, entry in ipairs(entries) do
-      entry.iconWidth = entry.label and self.smallFont:getWidth(entry.label) or STAT_ICON_SIZE
-      entry.width = entry.iconWidth + textGap + self.smallFont:getWidth(entry.value)
-      widest = math.max(widest, entry.width)
-    end
-    local columns = math.max(1, math.min(3, math.floor((columnWidth - 20 + statGap) / (widest + statGap))))
-    local gridWidth = columns * widest + (columns - 1) * statGap
-    for entryIndex, entry in ipairs(entries) do
-      local column = (entryIndex - 1) % columns
-      local row = math.floor((entryIndex - 1) / columns)
-      local x = math.floor(cx - gridWidth / 2 + column * (widest + statGap))
-      local sy = math.floor(y + row * statRowHeight)
-      if entry.label then
-        love.graphics.setColor(CHARACTER_INK_SOFT[1], CHARACTER_INK_SOFT[2], CHARACTER_INK_SOFT[3], alpha)
-        love.graphics.setFont(self.smallFont)
-        love.graphics.print(entry.label, x, sy + math.floor((STAT_ICON_SIZE - self.smallFont:getHeight()) / 2))
-      elseif entry.quad then
-        love.graphics.setColor(1, 1, 1, alpha)
-        love.graphics.draw(entry.image, entry.quad, x, sy, 0, STAT_ICON_SCALE * 2, STAT_ICON_SCALE * 2)
-      else
-        love.graphics.setColor(1, 1, 1, alpha)
-        love.graphics.draw(entry.image, x, sy, 0, STAT_ICON_SCALE, STAT_ICON_SCALE)
-      end
-      love.graphics.setFont(self.smallFont)
-      love.graphics.setColor(CHARACTER_INK[1], CHARACTER_INK[2], CHARACTER_INK[3], alpha)
-      love.graphics.print(entry.value, x + entry.iconWidth + textGap,
-        sy + math.floor((STAT_ICON_SIZE - self.smallFont:getHeight()) / 2))
-    end
-  end
-
-  -- Selection: a crimson arrow over the chosen portrait and a crimson underline under
-  -- the name. Both follow carouselPosition, so they glide while the carousel turns.
-  local position = math.max(1, math.min(count, carouselPosition or 1))
-  local arrowX = math.floor(columnCenter(position))
-  local bob = math.floor(math.sin(love.timer.getTime() * 6) * 2 + 0.5)
-  local arrowY = top + 2 + bob
-  love.graphics.setColor(CHARACTER_INK)
-  love.graphics.polygon('fill', arrowX - 12, arrowY - 1, arrowX + 12, arrowY - 1, arrowX, arrowY + 17)
-  love.graphics.setColor(CHARACTER_HOT)
-  love.graphics.polygon('fill', arrowX - 8, arrowY + 2, arrowX + 8, arrowY + 2, arrowX, arrowY + 13)
-  local nameWidth = self.bigFont:getWidth(
-    characters[selectedIndex].isUnlocked == false and '???' or (characters[selectedIndex].name or '?'))
-  local underlineY = top + 22 + portraitSize + 10 + self.bigFont:getHeight() + 1
-  love.graphics.setColor(CHARACTER_HOT)
-  love.graphics.rectangle('fill', math.floor(columnCenter(position) - nameWidth / 2), underlineY, nameWidth, 3)
-
+  local scale = CHARACTER_ART_SCALE
+  local centerX = math.floor(bounds.x + bounds.w / 2)
   love.graphics.setColor(1, 1, 1, 1)
+
+  love.graphics.draw(art.image, art.portrait, centerX - 24 * scale,
+    bounds.y + CHARACTER_PORTRAIT_TOP, 0, scale, scale)
+
+  local nameX, nameY = centerX - 48 * scale, bounds.y + CHARACTER_NAME_TOP
+  love.graphics.draw(art.image, art.name, nameX, nameY, 0, scale, scale)
+  local arrowY = nameY + 8 * scale -- centred on the 32 px tall name
+  love.graphics.draw(art.image, art.leftArrow, nameX - 32 * scale, arrowY, 0, scale, scale)
+  love.graphics.draw(art.image, art.rightArrow, nameX + 96 * scale, arrowY, 0, scale, scale)
+
+  -- One row: icon then tally streaks, for Hearts, Speed and Damage. No text.
+  local tallies = character.tallies or {}
+  local stats = {
+    { image = self.heartsImage, quad = self.heartQuads.full, scale = 2,
+      count = tallies.hearts or 0 },
+    { image = self.statImages.speed, scale = 1, count = tallies.speed or 0 },
+    { image = self.statImages.damage, scale = 1, count = tallies.damage or 0 },
+  }
+  local iconWidth, iconGap, groupGap = 32, 6, 32
+  local rowWidth = groupGap * (#stats - 1)
+  for _, stat in ipairs(stats) do
+    rowWidth = rowWidth + iconWidth + iconGap + stat.count * CHARACTER_TALLY_WIDTH
+  end
+  local x, y = centerX - math.floor(rowWidth / 2), bounds.y + CHARACTER_STATS_TOP
+  local tick = 0 -- the five streak drawings take turns across the whole row
+  for _, stat in ipairs(stats) do
+    if stat.quad then
+      love.graphics.draw(stat.image, stat.quad, x, y, 0, stat.scale, stat.scale)
+    elseif stat.image then
+      love.graphics.draw(stat.image, x, y, 0, stat.scale, stat.scale)
+    end
+    x = x + iconWidth + iconGap
+    for _ = 1, stat.count do
+      love.graphics.draw(art.image, art.tallies[tick % #art.tallies + 1], x, y)
+      tick = tick + 1
+      x = x + CHARACTER_TALLY_WIDTH
+    end
+    x = x + groupGap
+  end
+
+  self:drawWinStreak(centerX, bounds.y + bounds.h + STREAK.gap,
+    record and record.winStreak or 0)
+  self:drawCompletionNote(bounds.x - 76, bounds.y + 30, record and record.dummyKills or 0)
 end
 
 -- Victory Chest sprite, centred on the exit's position (room coordinates minus camera).
@@ -1879,7 +1932,7 @@ function Renderer:drawPeeler(boss, camera)
     if state == 'track' or state == 'lock' or state == 'slam' then
       local sx, sy = math.floor(boss.shadowX - camera.x), math.floor(boss.shadowY - camera.y)
       local grow = boss.shadowGrow or 0
-      local scale = grow >= 0.6 and 3 or 2
+      local scale = 2 -- same pixel size as the body
       local alpha = 0.35 + 0.5 * math.floor(grow * 5) / 5
       if state == 'lock' and step % 2 == 0 then
         alpha = 1
@@ -2961,8 +3014,8 @@ function Renderer:drawPickupIcon(kind, centerX, centerY, alpha, tint)
 end
 
 -- Everything here floats on the stone walls: hearts top-left with the Dollar, Flame
--- and Screwdriver counters below them, stats hugging the left wall, inventory along
--- the bottom wall (the minimap, top-right, is drawMinimap). Each element is slightly
+-- and Screwdriver counters below them, stats hugging the left wall (the minimap,
+-- top-right, is drawMinimap; collected items are listed in the pause menu). Each element is slightly
 -- transparent so the bricks stay faintly visible beneath it.
 local function hudStatKey(notification)
   local statKey = notification and notification.statKey
@@ -3123,29 +3176,6 @@ function Renderer:drawHud(player, items)
   end
   self:drawHudStatPopups(items, popupRows)
 
-  -- Collected items: bottom-left, over the bottom wall, growing upward.
-  local inventory = items:getInventoryItems()
-  local iconSize = 28
-  local iconSpacing = 34
-  local columns = 7
-  local inventoryX = 112 -- right of the stat column, left of the bottom door
-  local inventoryY = screenHeight - HUD_MARGIN - iconSize
-  for index, item in ipairs(inventory) do
-    if item.image then
-      local column = (index - 1) % columns
-      local row = math.floor((index - 1) / columns)
-      local scale = snapScale(iconSize / math.max(item.image:getWidth(), item.image:getHeight()))
-      love.graphics.setColor(1, 1, 1, HUD_ALPHA)
-      love.graphics.draw(
-        item.image,
-        inventoryX + column * iconSpacing,
-        inventoryY - row * iconSpacing,
-        0,
-        scale,
-        scale
-      )
-    end
-  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -4457,6 +4487,104 @@ function Renderer:drawScreenFlash(flash, width, height)
   local color = flash.color
   love.graphics.setColor(color[1], color[2], color[3], math.max(0, alpha))
   love.graphics.rectangle('fill', 0, 0, width, height)
+  love.graphics.setColor(1, 1, 1, 1)
+end
+
+-- Floor transition, like Isaac's: black, a warm spotlight where Matthew walks in place,
+-- and a five-floor strip where his head hops on to the next floor.
+local TRANSITION_FLOORS = 5
+local TRANSITION_NODE_SPACING, TRANSITION_STRIP_Y = 120, 130
+local TRANSITION_WALK_FPS = 8
+local TRANSITION_WALKER_SCALE = 4
+
+function Renderer:drawTransitionWalker(centerX, feetY, time, alpha)
+  local atlas = self.atlas
+  local frames = {}
+  for index = 1, 8 do
+    local name = 'walk_right_' .. index
+    if atlas:getFrame(name) then
+      frames[#frames + 1] = name
+    end
+  end
+  local bodyFrame = frames[math.floor(time * TRANSITION_WALK_FPS) % math.max(1, #frames) + 1]
+    or 'walk_right_0'
+  local scale = TRANSITION_WALKER_SCALE
+  local size = atlas.frameSize * scale
+  local x = math.floor(centerX - size / 2)
+  local y = math.floor(feetY - PLAYER_FEET_ROW * scale)
+  love.graphics.setColor(0, 0, 0, 0.55 * alpha)
+  love.graphics.ellipse('fill', centerX, feetY, 44, 10)
+  love.graphics.setColor(1, 1, 1, alpha)
+  self:drawFrame(bodyFrame, x, y, scale, scale)
+  self:drawFrame('head_right', x, y + snap(steadyHeadOffset(atlas, bodyFrame) * scale),
+    scale, scale)
+end
+
+-- The head_forward cell at 2x, its bottom edge resting at `bottomY`.
+function Renderer:drawTransitionHead(centerX, bottomY, alpha)
+  local frame = self.atlas:getFrame('head_forward')
+  if not frame then
+    return
+  end
+  local _, _, cellWidth, cellHeight = frame.quad:getViewport()
+  love.graphics.setColor(1, 1, 1, alpha)
+  self:drawFrame('head_forward', centerX - cellWidth, bottomY - cellHeight * 2, 2, 2)
+end
+
+function Renderer:drawFloorTransition(timer, duration, floorName, targetIndex)
+  local width, height = love.graphics.getDimensions()
+  timer = timer or 0
+  duration = math.max(0.5, duration or 2.4)
+  local fade = math.min(0.45, duration * 0.25)
+  local cover = math.min(1, timer / fade)
+  love.graphics.setColor(0, 0, 0, cover)
+  love.graphics.rectangle('fill', 0, 0, width, height)
+  -- The scene appears once the room is gone, and leaves before the new floor cuts in.
+  local alpha = math.max(0, math.min(1, (timer - fade) / 0.2, (duration - timer) / 0.25))
+  if alpha <= 0 then
+    love.graphics.setColor(1, 1, 1, 1)
+    return
+  end
+
+  -- Spotlight: stacked faint circles, brightest in the middle.
+  local centerX = math.floor(width / 2)
+  local feetY = math.floor(height * 0.76)
+  local lightY = feetY - 56
+  for ring = 12, 1, -1 do
+    love.graphics.setColor(1, 0.72, 0.38, 0.028 * alpha)
+    love.graphics.circle('fill', centerX, lightY, 20 + ring * 13)
+  end
+  self:drawTransitionWalker(centerX, feetY, timer, alpha)
+
+  -- Floor strip.
+  local target = math.max(1, math.min(TRANSITION_FLOORS, targetIndex or 1))
+  local previous = math.max(1, target - 1)
+  local function nodeX(index)
+    return centerX + (index - (TRANSITION_FLOORS + 1) / 2) * TRANSITION_NODE_SPACING
+  end
+  local stripY = TRANSITION_STRIP_Y
+  love.graphics.setColor(0.42, 0.34, 0.26, alpha)
+  love.graphics.rectangle('fill', nodeX(1), stripY - 2,
+    nodeX(TRANSITION_FLOORS) - nodeX(1), 4)
+  for index = 1, TRANSITION_FLOORS do
+    if index <= target then
+      love.graphics.setColor(0.95, 0.82, 0.55, alpha)
+    else
+      love.graphics.setColor(0.42, 0.34, 0.26, alpha)
+    end
+    love.graphics.rectangle('fill', nodeX(index) - 8, stripY - 8, 16, 16)
+  end
+
+  local hopStart = fade + 0.25
+  local hopTime = math.max(0.3, math.min(0.8, duration - hopStart - 0.5))
+  local progress = math.max(0, math.min(1, (timer - hopStart) / hopTime))
+  local headX = nodeX(previous) + (nodeX(target) - nodeX(previous)) * progress
+  local arc = 4 * progress * (1 - progress) * 48
+  self:drawTransitionHead(math.floor(headX + 0.5), math.floor(stripY - 10 - arc + 0.5), alpha)
+
+  love.graphics.setColor(0.95, 0.92, 0.82, alpha)
+  love.graphics.setFont(self.floorIntroFont or self.bigFont)
+  love.graphics.printf(floorName or 'ASCENDING', 0, stripY + 30, width, 'center')
   love.graphics.setColor(1, 1, 1, 1)
 end
 

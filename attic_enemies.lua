@@ -163,7 +163,7 @@ end
 -- Dummy
 ----------------------------------------------------------------------
 
-local DUMMY_HEALTH = 620
+local DUMMY_HEALTH = 500
 local CONTACT_RADIUS = 46
 local CONTACT_GRACE = 1.0
 local SAFE_START = 260 -- he never starts closer than this to the player
@@ -174,15 +174,15 @@ local FIRST_FLY, FLY_LOW, FLY_HIGH = 1.4, 1.4, 2.2
 
 local BURST_CHANCE = 0.75
 local WIND_TIME, BURST_TIME = 0.45, 0.7
-local BURST_LOW, BURST_HIGH = 10, 13
-local BURST_LARGE = 4 -- this many of each burst are large shots
+local BURST_LOW, BURST_HIGH = 8, 10
+local BURST_LARGE = 3 -- this many of each burst are large shots
 local BURST_SPREAD = math.rad(38) -- either side of the aim
 
-local AIM_TIME = 0.9
+local AIM_TIME = 1.05
 local AIM_GLIDE_SPEED = 620
 local DASH_PASSES = 3
 local HORIZONTAL_CHANCE = 0.75
-local DASH_SPEED_X, DASH_SPEED_Y = 1150, 900
+local DASH_SPEED_X, DASH_SPEED_Y = 780, 640
 local DASH_MARGIN = 170 -- how far past the room he flies before wrapping
 local CURVE_MIN, CURVE_MAX = 20, 70 -- sideways bow of the dash line, px
 
@@ -195,7 +195,7 @@ local SHOT_KINDS = {
   large = { radius = 18, life = 5 },
   homing = { radius = 11, life = 3.8 },
 }
-local DRIP_INTERVAL = 0.24
+local DRIP_INTERVAL = 0.34
 local DRIP_SPEED = 260
 local DRIP_MIN_DISTANCE = 130 -- no drips point blank
 local HOMING_CHANCE, HOMING_LIMIT = 0.2, 2

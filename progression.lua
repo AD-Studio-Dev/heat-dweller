@@ -15,7 +15,7 @@ Progression.XML_PATHS = {
 -- Only these achievements have triggers so far. Their items stay out of the item
 -- pools until earned; every other achievement's items are left available, since
 -- nothing could unlock them yet.
-Progression.AWARDABLE = { 4, 5, 6, 8, 13, 14, 18 }
+Progression.AWARDABLE = { 4, 6, 13, 14 }
 
 local WIN_COUNTERS = { [5] = 'atticWins', [6] = 'roofWins', [7] = 'skyWins' }
 
@@ -81,6 +81,12 @@ function Progression.restore(profile, saved)
     or profile.atticWins >= Progression.ROOF_UNLOCK_WINS
   profile.skyUnlocked = saved.skyUnlocked == true
     or profile.roofWins >= Progression.SKY_UNLOCK_WINS
+  -- Positive: wins in a row. Negative: losses in a row.
+  local streak = tonumber(saved.winStreak) or 0
+  profile.winStreak = streak >= 0 and math.floor(streak) or math.ceil(streak)
+  -- Times Dummy has been beaten. Older profiles start from their Attic wins.
+  profile.dummyKills = saved.dummyKills ~= nil and count(saved.dummyKills)
+    or math.min(2, profile.atticWins)
   local earned = {}
   for _, id in ipairs(type(saved.achievements) == 'table' and saved.achievements or {}) do
     if tonumber(id) then
@@ -103,6 +109,22 @@ end
 -- the Attic, whatever an older profile has unlocked.
 function Progression.finalFloor()
   return Progression.ATTIC
+end
+
+-- The win streak, as in The Binding of Isaac.
+function Progression.recordRunWin(profile)
+  profile.winStreak = math.max(1, (profile.winStreak or 0) + 1)
+end
+
+function Progression.recordDeath(profile)
+  profile.winStreak = math.min(-1, (profile.winStreak or 0) - 1)
+end
+
+-- A new run started over an unfinished one: a winning streak is lost.
+function Progression.abandonRun(profile)
+  if (profile.winStreak or 0) > 0 then
+    profile.winStreak = -1
+  end
 end
 
 function Progression.newUnlocks()
@@ -129,11 +151,8 @@ function Progression.recordWin(profile, run, unlocks)
   end
   local attic = profile.atticWins or 0
   award(4, attic >= 1)
-  award(5, attic >= 1)
   award(6, attic >= 2)
-  award(18, attic >= Progression.ROOF_UNLOCK_WINS)
   award(14, attic >= 10)
-  award(8, run.floorIndex == Progression.ATTIC and run.characterName == 'Stella')
   award(13, run.finished and (run.itemCount or 0) >= 10)
   return awarded
 end

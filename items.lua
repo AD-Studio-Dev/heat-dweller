@@ -27,10 +27,11 @@ Items.FALLBACK_ITEM_ID = 33 -- Mom's Jam
 -- 350 px/s). Items.SPEED_SCALE turns an XML speed bonus into real px/s.
 Items.SPEED_SCALE = Player.SPEED_SCALE
 
--- Item stand: two 32 x 32 cells (stand, contact shadow), drawn at 2x under every collectible.
+-- Item stand: the first 32 x 32 cell of item_stand.png, drawn at 2x under every collectible
+-- (its pixel drop shadow is part of the art). Collectibles themselves are drawn at 1x.
 local STAND_PATH = 'resources/gfx/grid/item_stand.png'
 local STAND_CELL, STAND_SCALE = 32, 2
-Items.STAND_TOP_OFFSET = 18 -- px below the item's centre where the stand art's top row sits
+Items.STAND_TOP_OFFSET = 14 -- px below the item's centre where the stand art's top row sits
 -- Hop cycle shared by every collectible (seconds): up, hang, drop, rest.
 Items.HOP_RISE, Items.HOP_HANG, Items.HOP_FALL, Items.HOP_REST = 0.34, 0.14, 0.28, 0.34
 Items.HOP_HEIGHT = 12 -- px
@@ -234,8 +235,7 @@ function Items:loadStandArt()
   local art = {
     image = image,
     stand = love.graphics.newQuad(0, 0, STAND_CELL, STAND_CELL, width, height),
-    shadow = love.graphics.newQuad(STAND_CELL, 0, STAND_CELL, STAND_CELL, width, height),
-    top = 16, bottom = STAND_CELL, shadowX = 16, shadowY = 16,
+    top = 16, bottom = STAND_CELL,
   }
   local measured, data = pcall(love.image.newImageData, STAND_PATH)
   if measured and data then
@@ -255,11 +255,6 @@ function Items:loadStandArt()
     local _, top, _, bottom = bounds(0)
     if top then
       art.top, art.bottom = top, bottom + 1
-    end
-    local left, shadowTop, right, shadowBottom = bounds(STAND_CELL)
-    if left then
-      art.shadowX = math.floor((left + right + 1) / 2)
-      art.shadowY = math.floor((shadowTop + shadowBottom + 1) / 2)
     end
   end
   self.standArt = art
@@ -805,27 +800,47 @@ function Items:drawStand(x, y)
   end
 end
 
+-- Rows from the top of the sprite down to its lowest opaque pixel, so transparent padding
+-- in a cell never leaves an item floating above its stand. Measured once per item.
+local function opaqueBottom(definition, image)
+  if definition.opaqueBottom then
+    return definition.opaqueBottom
+  end
+  local bottom = image:getHeight()
+  local measured, data = pcall(love.image.newImageData, definition.imagePath)
+  if measured and data then
+    local width, height = data:getDimensions()
+    for y = height - 1, 0, -1 do
+      local opaque = false
+      for x = 0, width - 1 do
+        local _, _, _, alpha = data:getPixel(x, y)
+        if alpha > 0 then
+          opaque = true
+          break
+        end
+      end
+      if opaque then
+        bottom = y + 1
+        break
+      end
+    end
+  end
+  definition.opaqueBottom = bottom
+  return bottom
+end
+
 local function drawHovering(self, definition, x, y, hop)
   local image = definition and definition.image
   if not image then
     error('Cannot draw item: missing sprite for '
       .. tostring(definition and definition.name or 'unknown item'))
   end
-  local art = self.standArt
-  if art then
-    -- The contact shadow shrinks and fades as the item rises.
-    local PixelGrid = require('pixelgrid')
-    local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
-    local scale = STAND_SCALE * (1 - 0.2 * hop)
-    love.graphics.setColor(1, 1, 1, 1 - 0.35 * hop)
-    draw(art.image, art.shadow, x - STAND_CELL + art.shadowX * STAND_SCALE,
-      y + Items.STAND_TOP_OFFSET + (art.shadowY - art.top) * STAND_SCALE,
-      0, scale, scale, art.shadowX, art.shadowY)
-  end
   love.graphics.setColor(1, 1, 1, 1)
-  -- whole art pixels (2 px steps), so the sprite never shimmers
-  local lift = math.floor(hop * Items.HOP_HEIGHT / 2 + 0.5) * 2
-  Renderer.drawCollectible(image, x, y - lift, 2)
+  -- At the bottom of the hop the lowest opaque pixel rests on the stand's top row.
+  local restY = y + Items.STAND_TOP_OFFSET - opaqueBottom(definition, image)
+    + image:getHeight() / 2
+  local lift = math.floor(hop * Items.HOP_HEIGHT + 0.5) -- whole art pixels
+  Renderer.drawCollectible(image, x, math.floor(restY) - lift, 1)
 end
 
 -- `offers` (optional) are the room's Shop / Cultist Deal offers. They stand on the same
