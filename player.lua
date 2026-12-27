@@ -23,6 +23,9 @@ Player.EVOLUTIONS = {
   },
 }
 
+-- Costume-only items: no stat changes here, renderer.lua just reads the flag.
+local COLD_SWEAT = { itemId = 31, itemName = 'Cold Sweat' }
+
 -- Matthew fires 2.75 sweat shots a second before fire-rate items.
 Player.BASE_SHOTS_PER_SECOND = 2.75
 Player.MAX_SHOTS_PER_SECOND = 5.25
@@ -106,6 +109,7 @@ function Player.new(config)
     pickupTime = 0,
     pickupBounceDuration = config.pickupBounceDuration or 0.15, -- pickup_1, then hold pickup_2
     hasCyborg = false,
+    hasColdSweat = false,
     hasMomsMug = false,
     hasVitaminGummies = false,
 
@@ -209,6 +213,8 @@ function Player:syncEvolutions(inventory)
   for name, evolution in pairs(Player.EVOLUTIONS) do
     self.evolutions[name] = ownsEvolutionItem(inventory, evolution)
   end
+  -- Set here so loaded saves, rerolls and lost items all stay correct.
+  self.hasColdSweat = ownsEvolutionItem(inventory, COLD_SWEAT)
 end
 
 function Player:hasEvolution(name)

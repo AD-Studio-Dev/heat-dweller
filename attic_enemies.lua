@@ -502,6 +502,15 @@ function Dummy:update(dt, player, world)
   self.squashTime = (self.squashTime or 0) + dt
   self.stateTimer = (self.stateTimer or 0) - dt
 
+  -- A resumed save keeps the state but not the charge's progress: start the charge again.
+  if not self.stopAlong then
+    if self.state == 'enter' then
+      self:beginEntrance(player, world)
+    elseif self.state == 'return' then
+      self:beginReturn(world)
+    end
+  end
+
   if self.state == 'enter' then
     if self:charge(dt, world, self.stopAlong) then
       self.age = 0 -- contact grace counts from when he has arrived
