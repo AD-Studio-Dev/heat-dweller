@@ -297,19 +297,9 @@ end
 -- while a burst fires and follows its pressure taper (beam.widthScale), so it fades out
 -- over the burst's last 0.15 s. If the burst stops updating (room change, pause, death,
 -- pickup) it fades out in 0.08 s instead of cutting off with a click.
--- The direction the extinguisher is being aimed: attack keys, else the held mouse.
+-- The direction the extinguisher is being aimed: the attack keys only (no mouse aim).
 function View.foamAim()
-  local key = input:getHeldAttackDirection()
-  if key or not love.mouse.isDown(1) then
-    return key
-  end
-  local mouseX, mouseY = love.mouse.getPosition()
-  local dx = mouseX + world.camera.x - View.ROOM_OFFSET_X - player.x
-  local dy = mouseY + world.camera.y - View.ROOM_OFFSET_Y - (player.y - 22)
-  if math.abs(dx) > math.abs(dy) then
-    return dx > 0 and 'right' or 'left'
-  end
-  return dy > 0 and 'down' or 'up'
+  return input:getHeldAttackDirection()
 end
 
 -- Item synergies shared by the extinguisher and the Remote.
@@ -591,6 +581,9 @@ end
 -- While Matthew holds a picked-up item overhead (0.8 s) he can walk. true: enemies,
 -- bosses and projectiles keep going, like Isaac; false: they freeze until the pose ends.
 View.PICKUP_ENEMIES_ACTIVE = true
+-- Enemies and bosses hold still this long after Matthew enters a room.
+View.ENTRY_FREEZE_SECONDS = 0.5
+View.entryFreeze = 0
 View.BOSS_INTRO_DURATION = 4.0 -- seconds on the "versus" splash; Enter skips it
 View.Victory = require('victory')         -- Victory Chest and "You escaped!" screen
 View.achievements = {}
@@ -854,9 +847,10 @@ local function registerSfxSource(source)
   return source
 end
 
--- Holding Tab expands the minimap (and only while playing).
+-- Holding Tab expands the minimap (while playing, including door transitions).
 function View.tabHeld()
-  return love.keyboard.isDown('tab') == true and gameState == 'playing'
+  return love.keyboard.isDown('tab') == true
+    and (gameState == 'playing' or gameState == 'room_transition')
 end
 
 -- One shared buzz while any enemy fly is alive in the room being played.
@@ -1296,6 +1290,12 @@ function View.present()
     end
     love.graphics.setColor(1, 1, 1, 1)
   end
+  -- Hold-R quick restart: the whole window darkens as the key is held.
+  if gameState == 'playing' and (View.restartHold or 0) > 0 then
+    love.graphics.setColor(0, 0, 0, math.min(1, View.restartHold / View.RESTART_HOLD_SECONDS))
+    love.graphics.rectangle('fill', 0, 0, pixelWidth, pixelHeight)
+    love.graphics.setColor(1, 1, 1, 1)
+  end
   love.graphics.pop()
 end
 
@@ -1536,7 +1536,9 @@ local function resetPlayer()
     -- lethal hit makes no hurt sound: death has its own.
     if hurt and self.stats.health > 0 and matthewHurtSounds and #matthewHurtSounds > 0 then
       local hurtSound = matthewHurtSounds[math.random(#matthewHurtSounds)]
-      hurtSound:setPitch(love.math.random(92, 108) / 100)
+      hurtSound:stop()
+      hurtSound:setPitch(love.math.random(90, 110) / 100)
+      hurtSound:setVolume(audioSfxVolume * (0.90 + math.random() * 0.20))
       hurtSound:play()
     end
     if hurt and View.owns(View.ITEM.PLAYDOUGH_SHIELD) then
@@ -1935,6 +1937,7 @@ function View.restartFromDeath()
   end
   if restartRunAfterDeath() then
     View.death = nil
+    View.restartNeedsRelease = true
     return true
   end
   return false
@@ -2020,7 +2023,6 @@ local function initializeAudio()
     registerSfxSource(love.audio.newSource('resources/sfx/matthew_hurt_1.wav', 'static')),
     registerSfxSource(love.audio.newSource('resources/sfx/matthew_hurt_2.wav', 'static')),
     registerSfxSource(love.audio.newSource('resources/sfx/matthew_hurt_3.wav', 'static')),
-    registerSfxSource(love.audio.newSource('resources/sfx/matthew_hurt_4.wav', 'static')),
   }
   -- Optional sfx: a missing file just means no sound instead of a crash.
   local function loadOptionalSfx(path)
@@ -3269,8 +3271,7 @@ function View.fireRemoteShots(directionX, directionY)
 end
 
 -- Keyboard attack keys: one swing per key press (or per change of direction while
--- another is held). Holding a key does not auto-repeat; mouse clicks are handled in
--- love.mousepressed.
+-- another is held). Holding a key does not auto-repeat.
 function View.pollRemoteAttack()
   local direction = input:getHeldAttackDirection()
   if direction and direction ~= View.remoteLastAttack then
@@ -3475,6 +3476,42 @@ function View.updateRunStart(dt)
   end
 end
 
+-- Hold R to restart. R has to be released between restarts (including the death
+-- screen's R), so a key that stays down can't restart again.
+View.RESTART_HOLD_SECONDS = 0.85
+View.restartHold = 0
+
+function View.updateRestartHold(dt)
+  if not love.keyboard.isDown('r') then
+    View.restartHold, View.restartNeedsRelease = 0, false
+    return
+  end
+  if gameState ~= 'playing' or View.restartNeedsRelease then
+    View.restartHold = 0
+    return
+  end
+  View.restartHold = View.restartHold + dt
+  if View.restartHold < View.RESTART_HOLD_SECONDS then
+    return
+  end
+  View.restartHold, View.restartNeedsRelease = 0, true
+  -- startGame() doesn't silence boss / deal music or reset these leftovers itself.
+  hardStopMusicSources()
+  currentFloorDisplayName, currentFloorBannerTimer = 'BASEMENT', 0
+  View.collecting, View.bonusPopups, View.doorHint = {}, {}, nil
+  startGame()
+end
+
+function View.updatePickupBanner(dt)
+  if pickupNotification then
+    pickupNotificationElapsed = pickupNotificationElapsed + dt
+    if pickupNotificationElapsed >= pickupNotificationDuration then
+      pickupNotification = nil
+      pickupNotificationElapsed = 0
+    end
+  end
+end
+
 function love.update(dt)
   View.updateFrameExtras(dt)
   View.updateMusicDuck(dt)
@@ -3493,6 +3530,7 @@ function love.update(dt)
     View.victoryScreen:update(dt)
     return
   end
+  View.updateRestartHold(dt)
   View.updateRunStart(dt)
   if gameState == 'run_start' then
     return -- black screen while startrun.wav plays: no gameplay, entities or timers
@@ -3553,6 +3591,7 @@ function love.update(dt)
   -- Room transition: slide, then the 0.4 s grace period. Returning here is what locks
   -- everything: no input, no player/enemy/boss updates, no projectiles, no pickups.
   if gameState == 'room_transition' then
+    View.updatePickupBanner(dt)
     updateRoomTransition(dt)
     return
   end
@@ -3569,13 +3608,7 @@ function love.update(dt)
     return
   end
 
-  if pickupNotification then
-    pickupNotificationElapsed = pickupNotificationElapsed + dt
-    if pickupNotificationElapsed >= pickupNotificationDuration then
-      pickupNotification = nil
-      pickupNotificationElapsed = 0
-    end
-  end
+  View.updatePickupBanner(dt)
 
   -- Holding the item overhead no longer freezes the game: Matthew keeps walking
   -- (in the pickup pose) while attacks, item pickups / swaps, purchases, doors and
@@ -3617,17 +3650,8 @@ function love.update(dt)
   if isPickingUpItem then
     -- no attacks while the item is held up
   elseif View.hasRemote() then
-    -- Remote: no cooldown, one swing per click / key press (see View.pollRemoteAttack
-    -- and love.mousepressed), so the held-fire path below is skipped.
+    -- Remote: no cooldown, one swing per key press (see View.pollRemoteAttack).
     View.pollRemoteAttack()
-  elseif love.mouse.isDown(1) then
-    local mouseX, mouseY = love.mouse.getPosition()
-    local screenWidth, screenHeight = love.graphics.getDimensions()
-    local letterboxX = View.ROOM_OFFSET_X
-    local letterboxY = View.ROOM_OFFSET_Y
-    local targetX = mouseX + world.camera.x - letterboxX
-    local targetY = mouseY + world.camera.y - letterboxY
-    player:shootSweat(targetX - player.x, targetY - (player.y - 22))
   else
     local attackDirection = input:getHeldAttackDirection()
     if attackDirection then
@@ -3692,7 +3716,11 @@ function love.update(dt)
     end
     player.shootBlinkTimer = 0
   end
-  if clump and (clump.stunTimer or 0) <= 0 then
+  local frozen = View.entryFreeze > 0 -- room entry: Matthew acts, enemies wait
+  if frozen then
+    View.entryFreeze = View.entryFreeze - dt
+  end
+  if not frozen and clump and (clump.stunTimer or 0) <= 0 then
     local spawnedProjectiles, spawnedSpiders =
       clump:update(dt * View.fx:timeScale(clump), player, world, enemies)
     for _, projectile in ipairs(spawnedProjectiles) do
@@ -3702,16 +3730,16 @@ function love.update(dt)
       enemies[#enemies + 1] = spider
     end
   end
-  if lilSnake and (lilSnake.stunTimer or 0) <= 0 then
+  if not frozen and lilSnake and (lilSnake.stunTimer or 0) <= 0 then
     lilSnake:update(dt * View.fx:timeScale(lilSnake), player, world)
   end
-  if geometric and (geometric.stunTimer or 0) <= 0 then
+  if not frozen and geometric and (geometric.stunTimer or 0) <= 0 then
     geometric:update(dt * View.fx:timeScale(geometric), player, world.solidObstacles)
   end
-  if stuffing and (stuffing.stunTimer or 0) <= 0 then
+  if not frozen and stuffing and (stuffing.stunTimer or 0) <= 0 then
     stuffing:update(dt * View.fx:timeScale(stuffing), player, world.solidObstacles)
   end
-  if peeler and (peeler.stunTimer or 0) <= 0 then
+  if not frozen and peeler and (peeler.stunTimer or 0) <= 0 then
     peeler:update(dt * View.fx:timeScale(peeler), player, world, View.flames)
     -- Stomps can pop MiniBananas; they join the room like any other enemy (and its saved
     -- definition list, so save/load brings them back).
@@ -3728,16 +3756,18 @@ function love.update(dt)
     end
     peeler.spawnRequests = nil
   end
-  if View.sogface and (View.sogface.stunTimer or 0) <= 0 then
+  if not frozen and View.sogface and (View.sogface.stunTimer or 0) <= 0 then
     View.sogface:update(dt * View.fx:timeScale(View.sogface), player, world.solidObstacles)
   end
-  if View.big_boned and (View.big_boned.stunTimer or 0) <= 0 then
+  if not frozen and View.big_boned and (View.big_boned.stunTimer or 0) <= 0 then
     View.big_boned:update(dt * View.fx:timeScale(View.big_boned), player, world)
   end
-  if View.dummy and (View.dummy.stunTimer or 0) <= 0 then
+  if not frozen and View.dummy and (View.dummy.stunTimer or 0) <= 0 then
     View.dummy:update(dt * View.fx:timeScale(View.dummy), player, world)
   end
-  applyBossContactDamage()
+  if not frozen then
+    applyBossContactDamage()
+  end
   if player.stats.health <= 0 then
     gameState = 'game_over'
     isPickingUpItem, pickupTimer = false, 0 -- died holding an item: drop the pose
@@ -3760,6 +3790,12 @@ function love.update(dt)
       enemy.zapTimer = math.max(0, enemy.zapTimer - dt)
     elseif enemy and (enemy.stunTimer or 0) > 0 and enemy.alive then
       -- Earthquake Slam freezes AI; ItemEffects.update advances stunTimer.
+    elseif frozen and enemy and enemy.alive then
+      -- Room-entry freeze: no AI, but a hit still shoves them.
+      if not enemy.handlesKnockback then
+        require('knockback').update(enemy, dt, world)
+        View.pushOutOfSolids(enemy, world.solidObstacles)
+      end
     elseif enemy and type(enemy.update) == 'function' and enemy.alive then
       local spawned = enemy:update(dt * View.fx:timeScale(enemy), player, world)
       if not enemy.handlesKnockback then
@@ -4582,6 +4618,10 @@ function View.drawRoomSlide()
   renderer:drawActiveItem(items.heldActive, items.cooldownRemaining)
   renderer:drawMinimap(rooms, roomIndex, seenRooms, exploredRooms,
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
+  if pickupNotification then
+    renderer:drawPickupNotification(
+      pickupNotification, pickupNotificationElapsed, pickupNotificationDuration)
+  end
   love.graphics.setColor(1, 1, 1, 1)
 end
 
@@ -5691,7 +5731,8 @@ function View.restartFloorMusic()
       or backgroundMusic
   end
   if track then
-    View.Music:restartCurrentTrack(track, false)
+    track:stop()
+    track:seek(0) -- the floor song starts over after a boss, never mid-song
   end
   startFloorMusic()
   setFloorMusicVolume()
@@ -6068,6 +6109,11 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
     startY = View.ENTRY_OFFSET
   end
   player.x, player.y = startX, startY
+  View.fx:snapFamiliars(player, {
+    left = (world.wall or 0) + 16, right = world.width - (world.wall or 0) - 16,
+    top = (world.wall or 0) + 16, bottom = world.height - (world.wall or 0) - 16,
+  })
+  View.entryFreeze = View.ENTRY_FREEZE_SECONDS
   if clump then
     world.solidObstacles = Rooms.solidRects(currentRoom.layout)
     world.floorHoles = currentRoom.layout.floorHoles or {}
@@ -6289,14 +6335,6 @@ function love.mousepressed(x, y, button)
 
   if gameState == 'victory' then
     View.leaveVictory(View.victoryScreen:mousepressed(x, y))
-    return
-  end
-
-  -- Remote: every click swings immediately toward the cursor (no cooldown).
-  if gameState == 'playing' and View.hasRemote() then
-    local targetX = x + world.camera.x - View.ROOM_OFFSET_X
-    local targetY = y + world.camera.y - View.ROOM_OFFSET_Y
-    View.remoteSwing(targetX - player.x, targetY - (player.y - 22))
     return
   end
 

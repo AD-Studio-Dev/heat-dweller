@@ -14,7 +14,7 @@ local RoomTransition = {}
 RoomTransition.__index = RoomTransition
 
 RoomTransition.SLIDE_DURATION = 0.35
-RoomTransition.GRACE_DURATION = 0.2
+RoomTransition.GRACE_DURATION = 0
 
 -- Unit vector the camera travels in when leaving through a given door.
 local TRAVEL = {

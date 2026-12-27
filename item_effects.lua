@@ -652,6 +652,43 @@ local function updateBuh(self, dt, ctx)
 end
 
 ----------------------------------------------------------------------
+-- Room entry
+----------------------------------------------------------------------
+
+-- Puts every follower straight beside Matthew's new doorway position, so none of them
+-- flies across the room from where he stood in the last one.
+function ItemEffects:snapFamiliars(player, bounds)
+  local buh = self.buh
+  if buh then
+    buh.x, buh.y = buhHome(player)
+    clampToBounds(buh, bounds)
+    buh.facingUp = player.facing == 'up'
+    buh.snap = nil
+  end
+  local bear = self.teddyBear
+  if bear then
+    local orbitY = player.y + math.sin(bear.angle) * TEDDY_BEAR_ORBIT_RADIUS
+    bear.x = player.x + math.cos(bear.angle) * TEDDY_BEAR_ORBIT_RADIUS
+    bear.y = orbitY + math.sin(bear.time * 5) * 4
+    bear.shadowY = orbitY + 21
+  end
+  local mirror = self.mirror
+  if mirror then
+    mirror.x, mirror.y = player.x + MIRROR_OFFSET_X, player.y
+    clampToBounds(mirror, bounds)
+    mirror.proxy.x, mirror.proxy.y = mirror.x, mirror.y
+    mirror.proxy.facing = player.facing
+    mirror.proxy.headDirection = player.headDirection
+  end
+  for _, fly in ipairs(self.flies) do
+    fly.x = player.x + math.cos(fly.angle) * FLY_ORBIT_RADIUS
+    fly.y = player.y - 10 + math.sin(fly.angle) * FLY_ORBIT_RADIUS * 0.7
+    fly.vx, fly.vy, fly.target = 0, 0, nil
+  end
+  self.bursts = {} -- fly pops belong to the room left behind
+end
+
+----------------------------------------------------------------------
 -- Unlit Candle homing
 ----------------------------------------------------------------------
 
