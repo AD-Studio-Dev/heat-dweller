@@ -793,7 +793,7 @@ local function addShopBros(random, shopRoom)
     local corners = {}
     for _, spot in ipairs({ { 176, 152 }, { Rooms.WIDTH - 176, 152 },
         { 176, Rooms.HEIGHT - 152 }, { Rooms.WIDTH - 176, Rooms.HEIGHT - 152 } }) do
-      -- Furniture stays in Shops, so only corners clear of it count.
+      -- Skip any corner something is standing in.
       if not touchesRect(spot[1], spot[2], 64, shopRoom.layout.obstacles) then
         corners[#corners + 1] = spot
       end
@@ -949,8 +949,11 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   shopRoom.roomType = 'shop'
   shopRoom.name = 'Shop'
   shopRoom.cleared = true
-  -- No box blocks in shops: they could cover an item or a pickup for sale.
+  -- A bare floor in Shops: no box blocks, furniture or decorations.
   shopRoom.layout.walls = {}
+  shopRoom.layout.obstacles = {}
+  shopRoom.layout.floorHoles = {}
+  shopRoom.layout.decorations = {}
 
   local itemRoom = rooms[itemId]
   itemRoom.itemRoom = true

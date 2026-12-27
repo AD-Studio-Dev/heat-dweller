@@ -1465,11 +1465,11 @@ function Renderer:drawEnemy(enemy, camera)
 
   if enemy.kind == 'spider' then
     -- Frame 1 when stationary; 1 -> 2 -> 3 -> 4 every 0.1 s while walking (spider.lua).
-    local spiderFrame = enemy.moving and (math.floor((enemy.walkTime or 0) / 0.1) % 4 + 1) or 1
+    local spiderFrame = enemy.moving and (math.floor((enemy.walkTime or 0) / 0.06) % 4 + 1) or 1
     love.graphics.setColor(1, 1, 1, 1)
     local previousShader, flashing = beginEntityRedFlash(enemy)
-    -- 16 px art at 4x = 64 px, the spider's hitbox size.
-    love.graphics.draw(self.spiderImage, self.spiderQuads[spiderFrame], math.floor(enemy.x - camera.x), math.floor(enemy.y - camera.y), 0, 4, 4, 8, 8)
+    -- 16 px art at 2x = 32 px, just inside the spider's 36 px hitbox.
+    love.graphics.draw(self.spiderImage, self.spiderQuads[spiderFrame], math.floor(enemy.x - camera.x), math.floor(enemy.y - camera.y), 0, 2, 2, 8, 8)
     endEntityRedFlash(previousShader, flashing)
     return
   end

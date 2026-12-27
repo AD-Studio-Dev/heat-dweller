@@ -1,4 +1,5 @@
--- Breathless: walks straight at the player. Every few seconds
+-- Breathless: walks at the player like a Gaper, pathing around boxes and pits on the
+-- 64 px tile grid. Every few seconds
 -- it stops dead, its head bounces Brimstone-style, and it either coughs up a
 -- plain fly or spits an aimed sweat tear. One phase: it stays intact until it dies.
 --
@@ -33,10 +34,18 @@ local CONTACT_COOLDOWN = 0.75
 local CHASE_SPEED = 210    -- pixels/s; 0.60 of Matthew's 1.00 (350 px/s)
 local ANIMATE_SPEED = 12   -- slower than this shows the standing frame
 
-local ATTACK_INTERVAL = 3.2
-local FLY_CHANCE = 0.5     -- otherwise it spits sweat
+local ATTACK_INTERVAL = 4.2
+local FLY_CHANCE = 0.35    -- otherwise it spits sweat
 local FLY_LAUNCH_SPEED = 260
 local SPAWN_PAUSE = 0.4
+
+local TILE = 64
+local BODY_RADIUS = 32
+local SIGHT_RADIUS = BODY_RADIUS - 6 -- clearance a straight walk needs
+local TILE_CLEARANCE = BODY_RADIUS - 2 -- so a one-tile gap still counts as open
+local HOLE_CLEARANCE = BODY_RADIUS * 0.6
+local SEPARATION_DISTANCE = 60
+local SEPARATION_SPEED = 90
 
 -- Head bounce: a decaying sine wave (up, down, up, down...), ending at neutral.
 local HEAD_POP_DURATION = 0.45
@@ -57,8 +66,6 @@ local SFX_PATHS = {
   cough = 'resources/sfx/breathless_cough.wav',
   shoot = 'resources/sfx/breathless_shoot.wav',
   roar = 'resources/sfx/breathless_roar.wav',
-  death = 'resources/sfx/breathless_death.wav',
-  death2 = 'resources/sfx/breathless_death_2.wav',
 }
 local sounds = {}
 local soundsLoaded = false
@@ -89,6 +96,10 @@ local function loadSounds()
 end
 
 local function playSound(name)
+  -- One roar at a time, however many Breathless are in the room (the source is shared).
+  if name == 'roar' and sounds.roar and sounds.roar:isPlaying() then
+    return
+  end
   local source = sounds[name]
   if source then
     source:stop()
@@ -192,12 +203,11 @@ local function playDeath(self, health)
     self.deathPlayed = true
     self.splitIntoAimless = (health or 0) > OVERKILL_HEALTH
       and love.math.random() < AIMLESS_CHANCE
-    playSound(love.math.random() < 0.5 and 'death' or 'death2')
   end
 end
 
--- `health` is stored as `_health` and routed through here, so the death sound
--- plays the moment anything drops it to 0, even if the room removes the enemy
+-- `health` is stored as `_health` and routed through here, so the Aimless split is
+-- rolled the moment anything drops it to 0, even if the room removes the enemy
 -- before its next update.
 local instanceMeta = {
   __index = function(self, key)
@@ -256,15 +266,239 @@ end
 Breathless.newPanicker = Breathless.new
 Breathless.newPuffer = Breathless.new
 
-local function chase(self, player)
+-- Navigation -----------------------------------------------------------------
+
+local function segmentHitsRect(x1, y1, x2, y2, left, top, right, bottom)
+  local tMin, tMax = 0, 1
+  local dx, dy = x2 - x1, y2 - y1
+  if dx == 0 then
+    if x1 <= left or x1 >= right then return false end
+  else
+    local a, b = (left - x1) / dx, (right - x1) / dx
+    if a > b then a, b = b, a end
+    tMin, tMax = math.max(tMin, a), math.min(tMax, b)
+  end
+  if dy == 0 then
+    if y1 <= top or y1 >= bottom then return false end
+  else
+    local a, b = (top - y1) / dy, (bottom - y1) / dy
+    if a > b then a, b = b, a end
+    tMin, tMax = math.max(tMin, a), math.min(tMax, b)
+  end
+  return tMin < tMax
+end
+
+local function segmentHitsCircle(x1, y1, x2, y2, cx, cy, radius)
+  local dx, dy = x2 - x1, y2 - y1
+  local lengthSquared = dx * dx + dy * dy
+  local t = 0
+  if lengthSquared > 0 then
+    t = math.max(0, math.min(1, ((cx - x1) * dx + (cy - y1) * dy) / lengthSquared))
+  end
+  local ox, oy = x1 + dx * t - cx, y1 + dy * t - cy
+  return ox * ox + oy * oy < radius * radius
+end
+
+local function clearLine(x1, y1, x2, y2, world)
+  for _, rect in ipairs(world.solidObstacles or {}) do
+    if segmentHitsRect(x1, y1, x2, y2, rect.x - SIGHT_RADIUS, rect.y - SIGHT_RADIUS,
+        rect.x + rect.width + SIGHT_RADIUS, rect.y + rect.height + SIGHT_RADIUS) then
+      return false
+    end
+  end
+  for _, hole in ipairs(world.floorHoles or {}) do
+    if segmentHitsCircle(x1, y1, x2, y2, hole.x, hole.y,
+        (hole.radius or 0) + HOLE_CLEARANCE) then
+      return false
+    end
+  end
+  return true
+end
+
+-- Tiles inside the wall frame are numbered row * columns + column.
+local function tileCenter(index, columns)
+  return (index % columns + 0.5) * TILE, (math.floor(index / columns) + 0.5) * TILE
+end
+
+local function buildGrid(world)
+  local columns, rows = math.floor(world.width / TILE), math.floor(world.height / TILE)
+  local open = {}
+  for row = 1, rows - 2 do
+    for column = 1, columns - 2 do
+      local x, y = (column + 0.5) * TILE, (row + 0.5) * TILE
+      local free = true
+      for _, rect in ipairs(world.solidObstacles or {}) do
+        local dx = x - math.max(rect.x, math.min(x, rect.x + rect.width))
+        local dy = y - math.max(rect.y, math.min(y, rect.y + rect.height))
+        if dx * dx + dy * dy < TILE_CLEARANCE ^ 2 then free = false break end
+      end
+      for _, hole in ipairs(world.floorHoles or {}) do
+        if not free then break end
+        local dx, dy = x - hole.x, y - hole.y
+        if dx * dx + dy * dy < ((hole.radius or 0) + HOLE_CLEARANCE) ^ 2 then free = false end
+      end
+      if free then open[row * columns + column] = true end
+    end
+  end
+  return open, columns
+end
+
+local function nearestOpenTile(open, columns, x, y)
+  local best, bestDistance
+  for index in pairs(open) do
+    local cx, cy = tileCenter(index, columns)
+    local distance = (cx - x) ^ 2 + (cy - y) ^ 2
+    if not best or distance < bestDistance or (distance == bestDistance and index < best) then
+      best, bestDistance = index, distance
+    end
+  end
+  return best
+end
+
+local STEPS = {
+  { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 },
+  { 1, 1 }, { 1, -1 }, { -1, 1 }, { -1, -1 },
+}
+
+-- Breadth-first search over open tiles. Returns the tile list from start to goal.
+local function findPath(open, columns, start, goal)
+  local cameFrom = { [start] = start }
+  local queue, head = { start }, 1
+  while queue[head] and not cameFrom[goal] do
+    local current = queue[head]
+    head = head + 1
+    for _, step in ipairs(STEPS) do
+      local nextTile = current + step[1] + step[2] * columns
+      -- Diagonals only when both sides are open, so corners are never clipped.
+      if open[nextTile] and not cameFrom[nextTile]
+          and (step[1] == 0 or step[2] == 0
+            or (open[current + step[1]] and open[current + step[2] * columns])) then
+        cameFrom[nextTile] = current
+        queue[#queue + 1] = nextTile
+      end
+    end
+  end
+  if not cameFrom[goal] then
+    return nil
+  end
+  local path = { goal }
+  while path[1] ~= start do
+    table.insert(path, 1, cameFrom[path[1]])
+  end
+  return path
+end
+
+-- The point to walk toward: Matthew when the way is clear, else the furthest tile on
+-- the path that can be reached in a straight line.
+local function steerTarget(self, player, world)
+  if clearLine(self.x, self.y, player.x, player.y, world) then
+    return player.x, player.y
+  end
+  local open, columns = buildGrid(world)
+  local start = nearestOpenTile(open, columns, self.x, self.y)
+  local goal = nearestOpenTile(open, columns, player.x, player.y)
+  local path = start and goal and findPath(open, columns, start, goal)
+  if not path then
+    return player.x, player.y
+  end
+  for index = #path, 1, -1 do
+    local x, y = tileCenter(path[index], columns)
+    if clearLine(self.x, self.y, x, y, world) then
+      if (x - self.x) ^ 2 + (y - self.y) ^ 2 > 36 then
+        return x, y
+      end
+      break
+    end
+  end
+  -- Hugging a corner: head for the first tile we aren't already standing on.
+  for _, tile in ipairs(path) do
+    local x, y = tileCenter(tile, columns)
+    if (x - self.x) ^ 2 + (y - self.y) ^ 2 > 36 then
+      return x, y
+    end
+  end
+  return player.x, player.y
+end
+
+-- Push away from enemies that are crowding this one (world.roomEnemies, set by main.lua).
+local function separation(self, world, headingX, headingY)
+  local pushX, pushY = 0, 0
+  local passedSelf = false
+  for _, other in ipairs(world.roomEnemies or {}) do
+    if other == self then
+      passedSelf = true
+    elseif other.alive ~= false and other.x and other.y then
+      local dx, dy = self.x - other.x, self.y - other.y
+      local distance = math.sqrt(dx * dx + dy * dy)
+      if distance < SEPARATION_DISTANCE then
+        local strength = 1 - distance / SEPARATION_DISTANCE
+        if distance < 6 then -- nearly stacked: split sideways, across the way we're going
+          local side = passedSelf and -1 or 1
+          dx, dy = -headingY * side, headingX * side
+          if dx == 0 and dy == 0 then dx = side end
+        end
+        local length = math.sqrt(dx * dx + dy * dy)
+        pushX = pushX + dx / length * strength
+        pushY = pushY + dy / length * strength
+      end
+    end
+  end
+  return pushX, pushY
+end
+
+local function chase(self, player, world)
   local dx, dy = player.x - self.x, player.y - self.y
-  local distance = math.sqrt(dx * dx + dy * dy)
-  if distance < 4 then -- on top of the player: hold still instead of jittering
+  if dx * dx + dy * dy < 16 then -- on top of the player: hold still instead of jittering
     self.vx, self.vy = 0, 0
     return
   end
-  self.vx = dx / distance * CHASE_SPEED
-  self.vy = dy / distance * CHASE_SPEED
+  local targetX, targetY = steerTarget(self, player, world)
+  dx, dy = targetX - self.x, targetY - self.y
+  local distance = math.sqrt(dx * dx + dy * dy)
+  local vx, vy = 0, 0
+  if distance > 0 then
+    vx, vy = dx / distance * CHASE_SPEED, dy / distance * CHASE_SPEED
+  end
+  local pushX, pushY = separation(self, world, vx, vy)
+  vx, vy = vx + pushX * SEPARATION_SPEED, vy + pushY * SEPARATION_SPEED
+  local speed = math.sqrt(vx * vx + vy * vy)
+  if speed > CHASE_SPEED then
+    vx, vy = vx / speed * CHASE_SPEED, vy / speed * CHASE_SPEED
+  end
+  self.vx, self.vy = vx, vy
+end
+
+local function pushOutOfTerrain(self, world)
+  for _ = 1, 2 do
+    for _, rect in ipairs(world.solidObstacles or {}) do
+      local closestX = math.max(rect.x, math.min(self.x, rect.x + rect.width))
+      local closestY = math.max(rect.y, math.min(self.y, rect.y + rect.height))
+      local dx, dy = self.x - closestX, self.y - closestY
+      local distance = math.sqrt(dx * dx + dy * dy)
+      if distance > 0 and distance < BODY_RADIUS then
+        self.x = closestX + dx / distance * BODY_RADIUS
+        self.y = closestY + dy / distance * BODY_RADIUS
+      elseif distance == 0 then -- centre inside: leave through the nearest side
+        local left, right = self.x - rect.x, rect.x + rect.width - self.x
+        local top, bottom = self.y - rect.y, rect.y + rect.height - self.y
+        local least = math.min(left, right, top, bottom)
+        if least == left then self.x = rect.x - BODY_RADIUS
+        elseif least == right then self.x = rect.x + rect.width + BODY_RADIUS
+        elseif least == top then self.y = rect.y - BODY_RADIUS
+        else self.y = rect.y + rect.height + BODY_RADIUS end
+      end
+    end
+    for _, hole in ipairs(world.floorHoles or {}) do
+      local dx, dy = self.x - hole.x, self.y - hole.y
+      local distance = math.sqrt(dx * dx + dy * dy)
+      local reach = (hole.radius or 0) + HOLE_CLEARANCE
+      if distance < reach then
+        if distance == 0 then dx, dy, distance = 1, 0, 1 end
+        self.x = hole.x + dx / distance * reach
+        self.y = hole.y + dy / distance * reach
+      end
+    end
+  end
 end
 
 local function move(self, dt, world)
@@ -274,6 +508,7 @@ local function move(self, dt, world)
   -- No walk animation into a wall.
   if self.x ~= x then self.vx = 0 end
   if self.y ~= y then self.vy = 0 end
+  pushOutOfTerrain(self, world)
 end
 
 local function spitSweat(self, player)
@@ -345,7 +580,7 @@ function Breathless:update(dt, player, world)
 
   local spawned
   if self.state == 'chasing' then
-    chase(self, player)
+    chase(self, player, world)
 
     self.roarTimer = self.roarTimer - dt
     if self.roarTimer <= 0 then

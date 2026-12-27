@@ -3596,11 +3596,6 @@ function love.update(dt)
   -- walked straight through the box blocks.) Sweat shots and fire foam are unchanged:
   -- they still get layout.walls only.
   world.solidObstacles = currentRoom and Rooms.solidRects(currentRoom.layout) or {}
-  if currentRoom and currentRoom.shop and not currentRoom.shopkeeperGone then
-    local keeper = View.shopkeeperRect(currentRoom)
-    View.pushOutOfSolids(player, { keeper }) -- e.g. an older save made on this spot
-    world.solidObstacles[#world.solidObstacles + 1] = keeper
-  end
   if not lilSnake and currentRoom then
     for index = #world.floorHoles, 1, -1 do
       local hole = world.floorHoles[index]
@@ -3611,6 +3606,7 @@ function love.update(dt)
     end
   end
   player:update(dt, input, world)
+  View.flames:collide(player, world, world.solidObstacles) -- lit bombs are solid
   if isPickingUpItem and not View.PICKUP_ENEMIES_ACTIVE then
     -- picking something up drops a Fire Extinguisher charge instead of firing it later
     fireFoam.chargeTimer, fireFoam.aim, player.foamCharge = 0, nil, nil
@@ -3757,6 +3753,7 @@ function love.update(dt)
       table.remove(acidProjectiles, index)
     end
   end
+  world.roomEnemies = enemies -- Breathless keeps its distance from its neighbours
   for _, enemy in ipairs(enemies) do
     if enemy and (enemy.zapTimer or 0) > 0 and enemy.alive then
       -- Zapped by the Remote: frozen in place (no AI, no attacks, no knockback drift).
@@ -5988,6 +5985,10 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   roomIndex = index
   currentRoom = rooms[roomIndex]
   currentRoom.explored = true
+  if currentRoom.shop then -- Shop floors are bare, including rooms built before this rule
+    local layout = currentRoom.layout
+    layout.walls, layout.obstacles, layout.decorations, layout.floorHoles = {}, {}, {}, {}
+  end
   exploredRooms[roomIndex] = true
   seenRooms[roomIndex] = true
   for _, connectedId in pairs(currentRoom.connections) do

@@ -13,6 +13,8 @@ FlameBombs.__index = FlameBombs
 FlameBombs.FUSE_TIME = 1.35 -- seconds from placing to the blast (1.2 - 1.5)
 FlameBombs.BLAST_RADIUS = 130 -- px; matches the 256 px burst art (scale 8)
 FlameBombs.BLAST_DAMAGE = 50
+FlameBombs.SELF_DAMAGE = 20 -- one full heart to Matthew, as in Isaac
+FlameBombs.BODY_RADIUS = 18 -- a lit bomb is solid and can be shoved around
 FlameBombs.PUSH_DISTANCE = 56 -- px at point-blank range, falling off with distance
 FlameBombs.BIG_TARGET_HEALTH = 120 -- bosses at or above this much max health are not shoved
 FlameBombs.BURST_FRAMES = 6
@@ -40,6 +42,7 @@ function FlameBombs:place(player)
     fuse = FlameBombs.FUSE_TIME,
     age = 0,
     burstAge = 0,
+    solid = false, -- until Matthew steps off it
   }
   Sfx.play('flame_place')
   return true
@@ -79,10 +82,10 @@ function FlameBombs:explode(bomb, ctx)
       end
     end
   end
-  if bomb.hostile and ctx.player then
+  if ctx.player then
     local dx, dy = ctx.player.x - bomb.x, ctx.player.y - bomb.y
     if dx * dx + dy * dy <= radius * radius then
-      ctx.player:takeDamage(bomb.damage or FlameBombs.BLAST_DAMAGE, 'boss')
+      ctx.player:takeDamage(FlameBombs.SELF_DAMAGE, 'boss')
     end
   end
 
@@ -103,6 +106,68 @@ function FlameBombs:explode(bomb, ctx)
 
   if ctx.onExplode then
     ctx.onExplode(bomb.x, bomb.y)
+  end
+end
+
+-- Push a circle out of the solids, then keep it inside the room.
+local function settle(x, y, radius, bounds, solids)
+  for _ = 1, 2 do
+    x = clamp(x, bounds.left, bounds.right)
+    y = clamp(y, bounds.top, bounds.bottom)
+    for _, rect in ipairs(solids) do
+      local closestX = clamp(x, rect.x, rect.x + rect.width)
+      local closestY = clamp(y, rect.y, rect.y + rect.height)
+      local dx, dy = x - closestX, y - closestY
+      local distance = math.sqrt(dx * dx + dy * dy)
+      if distance > 0 and distance < radius then
+        x = closestX + dx / distance * radius
+        y = closestY + dy / distance * radius
+      elseif distance == 0 then
+        local left, right = x - rect.x, rect.x + rect.width - x
+        local top, bottom = y - rect.y, rect.y + rect.height - y
+        local least = math.min(left, right, top, bottom)
+        if least == left then x = rect.x - radius
+        elseif least == right then x = rect.x + rect.width + radius
+        elseif least == top then y = rect.y - radius
+        else y = rect.y + rect.height + radius end
+      end
+    end
+  end
+  return clamp(x, bounds.left, bounds.right), clamp(y, bounds.top, bounds.bottom)
+end
+
+-- Call right after Matthew moves. Walking into a lit bomb shoves it along; when a wall
+-- or box stops the bomb, it stops him instead. `room` is the wall-frame thickness and
+-- size, `solids` the rectangles a bomb can't enter.
+function FlameBombs:collide(player, room, solids)
+  local radius = FlameBombs.BODY_RADIUS
+  local wall = room.wall or 0
+  local bounds = {
+    left = wall + radius, right = room.width - wall - radius,
+    top = wall + radius, bottom = room.height - wall - radius,
+  }
+  local playerRadius = math.min(player.width or 64, player.height or 64) / 2
+  local reach = radius + playerRadius
+  for _, bomb in ipairs(self.list) do
+    if bomb.state == 'fuse' then
+      local dx, dy = bomb.x - player.x, bomb.y - player.y
+      local distance = math.sqrt(dx * dx + dy * dy)
+      if not bomb.solid then
+        bomb.solid = distance >= reach
+      elseif distance < reach then
+        if distance == 0 then dx, dy, distance = 0, 1, 1 end
+        local nx, ny = dx / distance, dy / distance
+        bomb.x, bomb.y = settle(player.x + nx * reach, player.y + ny * reach,
+          radius, bounds, solids or {})
+        local ox, oy = player.x - bomb.x, player.y - bomb.y
+        local gap = math.sqrt(ox * ox + oy * oy)
+        if gap < reach - 0.001 then -- the bomb couldn't give way
+          if gap == 0 then ox, oy, gap = -nx, -ny, 1 end
+          player.x = bomb.x + ox / gap * reach
+          player.y = bomb.y + oy / gap * reach
+        end
+      end
+    end
   end
 end
 
