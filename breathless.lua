@@ -1,10 +1,7 @@
 -- Breathless: walks at the player like a Gaper, pathing around boxes and pits on the
 -- 64 px tile grid. Every few seconds
--- it stops dead, its head bounces Brimstone-style, and it either coughs up a
--- plain fly or spits an aimed sweat tear. One phase: it stays intact until it dies.
---
--- Sweat tears are drawn with resources/gfx/effects/sweat_attack_enemy.png (white,
--- untinted), falling back to blue circles if the file is missing.
+-- it stops dead, its head bounces Brimstone-style, and it coughs up a plain fly.
+-- One phase: it stays intact until it dies.
 ---@diagnostic disable: undefined-global
 local Breathless = {}
 Breathless.__index = Breathless
@@ -35,7 +32,6 @@ local CHASE_SPEED = 210    -- pixels/s; 0.60 of Matthew's 1.00 (350 px/s)
 local ANIMATE_SPEED = 12   -- slower than this shows the standing frame
 
 local ATTACK_INTERVAL = 4.2
-local FLY_CHANCE = 0.35    -- otherwise it spits sweat
 local FLY_LAUNCH_SPEED = 260
 local SPAWN_PAUSE = 0.4
 
@@ -55,12 +51,7 @@ local BOUNCE_LIFT = 8         -- pixels; peaks near 5, inside the 8 px shoulder 
 local BOUNCE_STRETCH_Y = 0.40
 local BOUNCE_STRETCH_X = 0.28
 
-local TEAR_RADIUS = 7
-local TEAR_DAMAGE = 0.5
-local TEAR_SPEED = 215
-local TEAR_LIFETIME = 3
-
-local ROAR_MIN, ROAR_MAX = 3.5, 6.0
+local ROAR_MIN, ROAR_MAX = 1.4, 2.6
 local PITCH_VARIATION = 0.04
 local SFX_PATHS = {
   cough = 'resources/sfx/breathless_cough.wav',
@@ -110,26 +101,6 @@ end
 
 local function nextRoarDelay()
   return ROAR_MIN + love.math.random() * (ROAR_MAX - ROAR_MIN)
-end
-
--- Enemy sweat sprite for the head's tears; false once a load has failed.
-local TEAR_SPRITE_PATH = 'resources/gfx/effects/sweat_attack_enemy.png'
-local tearSprite
-
-local function getTearSprite()
-  if tearSprite == nil then
-    tearSprite = false
-    if love.filesystem.getInfo(TEAR_SPRITE_PATH) then
-      local ok, image = pcall(love.graphics.newImage, TEAR_SPRITE_PATH)
-      if ok and image then
-        image:setFilter('nearest', 'nearest')
-        tearSprite = image
-      end
-    else
-      print('Enemy sweat sprite missing: ' .. TEAR_SPRITE_PATH)
-    end
-  end
-  return tearSprite or nil
 end
 
 local sheet -- loaded on first use
@@ -189,7 +160,6 @@ end
 function Breathless.load()
   buildQuads()
   getImage()
-  getTearSprite()
 end
 
 -- `health` is the value the hit left it at: a hit that takes it to -15 or lower is an
@@ -255,7 +225,7 @@ function Breathless.new(config)
     pauseTimer = 0,
     roarTimer = nextRoarDelay(),
     deathPlayed = false,
-    tears = {},
+    tears = {}, -- always empty; kept in case other code reads it
     attackCooldown = 0,
     damage = config.damage or CONTACT_DAMAGE,
     contactRadius = config.contactRadius or CONTACT_RADIUS,
@@ -511,19 +481,6 @@ local function move(self, dt, world)
   pushOutOfTerrain(self, world)
 end
 
-local function spitSweat(self, player)
-  local x, y = self.x, math.max(64, self.y - HEAD_OFFSET_Y + 8)
-  local angle = math.atan2(player.y - y, player.x - x)
-  self.tears[#self.tears + 1] = {
-    x = x,
-    y = y,
-    vx = math.cos(angle) * TEAR_SPEED,
-    vy = math.sin(angle) * TEAR_SPEED,
-    life = TEAR_LIFETIME,
-  }
-  playSound('shoot')
-end
-
 local function coughFly(self, player)
   local FlyClass = require('fly')
   local fly = FlyClass:new(self.x, self.y - HEAD_OFFSET_Y)
@@ -532,31 +489,8 @@ local function coughFly(self, player)
   if length > 0 then
     fly:launch(launchX / length, launchY / length, FLY_LAUNCH_SPEED)
   end
-  playSound('cough')
+  playSound(love.math.random() < 0.5 and 'cough' or 'shoot')
   return fly
-end
-
-local function updateTears(self, dt, player, world)
-  for index = #self.tears, 1, -1 do
-    local tear = self.tears[index]
-    tear.x = tear.x + tear.vx * dt
-    tear.y = tear.y + tear.vy * dt
-    tear.life = tear.life - dt
-
-    local remove = tear.life <= 0
-      or tear.x < 64 or tear.x > world.width - 64
-      or tear.y < 64 or tear.y > world.height - 64
-    if not remove then
-      local dx, dy = player.x - tear.x, player.y - tear.y
-      if dx * dx + dy * dy <= (TEAR_RADIUS + 20) ^ 2 then
-        player:takeDamage(TEAR_DAMAGE)
-        remove = true
-      end
-    end
-    if remove then
-      table.remove(self.tears, index)
-    end
-  end
 end
 
 -- Returns a list of spawned enemies (main.lua appends them to the room).
@@ -594,11 +528,7 @@ function Breathless:update(dt, player, world)
       self.pauseTimer = SPAWN_PAUSE
       self.vx, self.vy = 0, 0
       self.headPopTimer = HEAD_POP_DURATION
-      if love.math.random() < FLY_CHANCE then
-        spawned = { coughFly(self, player) }
-      else
-        spitSweat(self, player)
-      end
+      spawned = { coughFly(self, player) }
     end
   else -- spawning: stand still
     self.pauseTimer = self.pauseTimer - dt
@@ -622,8 +552,6 @@ function Breathless:update(dt, player, world)
     player:takeDamage(self.damage)
     self.attackCooldown = CONTACT_COOLDOWN
   end
-
-  updateTears(self, dt, player, world)
 
   return spawned
 end
@@ -683,23 +611,6 @@ function Breathless:draw(camera)
   )
   if self.hitFlashTimer > 0 then
     Renderer.endRedFlash(previousShader)
-  end
-
-  local sprite = getTearSprite()
-  for _, tear in ipairs(self.tears) do
-    local tearX, tearY = math.floor(tear.x - camera.x), math.floor(tear.y - camera.y)
-    if sprite then
-      -- Whole-number scale that best fits the tear's diameter (keeps the pixel grid).
-      local width, height = sprite:getDimensions()
-      local scale = math.max(1, math.floor(TEAR_RADIUS * 2 / math.max(width, height) + 0.5))
-      love.graphics.setColor(1, 1, 1, 1)
-      love.graphics.draw(sprite, tearX, tearY, 0, scale, scale, math.floor(width / 2), math.floor(height / 2))
-    else
-      love.graphics.setColor(0.45, 0.75, 1, 0.95)
-      love.graphics.circle('fill', tearX, tearY, TEAR_RADIUS)
-      love.graphics.setColor(0.85, 0.95, 1, 0.9)
-      love.graphics.circle('fill', tearX - 2, tearY - 2, 2)
-    end
   end
   love.graphics.setColor(1, 1, 1, 1)
 end

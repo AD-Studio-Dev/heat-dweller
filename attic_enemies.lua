@@ -3,7 +3,9 @@
 -- Dummy is a boss held in View.dummy. His sweat shots live in `dummy.projectiles`, which
 -- Mr. Buh already knows how to block.
 --
--- Cycle: fly -> (usually) wind -> burst -> aim -> dash (three wrapping passes) ->
+-- Spawn: enter (charges in from off-screen) -> fly.
+-- Cycle: fly -> (usually) wind -> burst -> aim -> dash (two wrapping passes, then off the
+-- screen a third time) -> offscreen -> return (charges back in and brakes) ->
 -- dizzy -> recoil -> fly ...
 ---@diagnostic disable: undefined-global
 local Attic = {}
@@ -30,14 +32,14 @@ local LAYOUT = {
   body = { -2, 20 },
   head = { 2, -22 },
   hat = { -2, -56 },
-  sideHat = { -14, -46 },
+  sideHat = { -4, -56 }, -- profile: brim sits above the purple eye
 }
 local SQUASH_PIVOT_Y = 52 -- squash and stretch keep his feet still, like a door's threshold
 
 -- Stepping matches the doors. Attic.load() reads the real values from renderer.lua.
-local STEP_FPS = 14
+local STEP_FPS = 15
 local DOOR_SQUASH = { { 1.16, 0.80 }, { 0.90, 1.14 }, { 1.03, 0.96 }, { 0.99, 1.02 } }
--- { scaleX, scaleY } per 14 FPS step.
+-- { scaleX, scaleY } per 15 FPS step.
 local SQUASH = {
   windup = { { 1.04, 0.96 }, { 1.09, 0.91 }, { 1.14, 0.86 }, { 1.18, 0.82 } }, -- holds
   launch = { { 0.80, 1.14 }, { 1.30, 0.76 }, { 1.22, 0.84 }, { 1.16, 0.88 } }, -- holds
@@ -45,6 +47,7 @@ local SQUASH = {
   stop = nil, -- ending a dash, and the burst: the door's own squash (set in Attic.load)
   recover = { { 1.12, 0.86 }, { 0.88, 1.14 }, { 1.05, 0.95 }, { 0.98, 1.02 } },
   hit = { { 1.06, 0.95 }, { 0.97, 1.03 } },
+  brake = { { 0.86, 1.12 }, { 0.82, 1.15 }, { 0.90, 1.08 } }, -- leaning back, holds
 }
 SQUASH.stop = DOOR_SQUASH
 
@@ -166,7 +169,6 @@ end
 local DUMMY_HEALTH = 500
 local CONTACT_RADIUS = 46
 local CONTACT_GRACE = 1.0
-local SAFE_START = 260 -- he never starts closer than this to the player
 local HIT_HALF_WIDTH, HIT_HALF_HEIGHT = 64, 92
 
 local FLY_SPEED = 150
@@ -185,6 +187,11 @@ local HORIZONTAL_CHANCE = 0.75
 local DASH_SPEED_X, DASH_SPEED_Y = 780, 640
 local DASH_MARGIN = 170 -- how far past the room he flies before wrapping
 local CURVE_MIN, CURVE_MAX = 20, 70 -- sideways bow of the dash line, px
+
+local OFFSCREEN_TIME = 0.5 -- wait before charging back in; the warning line shows
+local BRAKE_DISTANCE = 260 -- he starts screeching to a halt this far from the stop
+local BRAKE_MIN_SPEED = 90
+local RETURN_STOP = 0.3 -- where the last charge stops, as a fraction in from its edge
 
 local DIZZY_TIME, RECOIL_TIME = 1.8, 0.9
 local RECOIL_SPEED = 170
@@ -209,11 +216,11 @@ function Dummy.new(world)
   Attic.load()
   return setmetatable({
     kind = 'dummy',
-    x = world.width / 2, y = world.height * 0.4,
+    x = -DASH_MARGIN, y = world.height * 0.4, -- off-screen until the entrance
     health = DUMMY_HEALTH, maxHealth = DUMMY_HEALTH, alive = true,
     radius = CONTACT_RADIUS, width = HIT_HALF_WIDTH * 2, height = HIT_HALF_HEIGHT * 2,
     ignoresObstacles = true, -- he flies
-    state = 'fly', stateTimer = FIRST_FLY,
+    state = 'enter', stateTimer = 0, along = -DASH_MARGIN, braking = false,
     animationTime = 0, age = 0, hitFlashTimer = 0, facingLeft = false,
     targetX = world.width / 2, targetY = world.height * 0.4,
     axis = 'x', direction = 1, lineCross = world.height / 2, curve = 0,
@@ -298,6 +305,56 @@ function Dummy:beginAim(player, world)
   self.travelled, self.pass, self.shotTimer = 0, 0, DRIP_INTERVAL
   self.state, self.stateTimer = 'aim', AIM_TIME
   self:squash('windup')
+end
+
+-- One frame of a charge along the line towards `stopAlong`: full speed, then braking.
+-- Returns true once he has stopped there.
+function Dummy:charge(dt, world, stopAlong)
+  local speed = self.axis == 'x' and DASH_SPEED_X or DASH_SPEED_Y
+  local remaining = (stopAlong - self.along) * self.direction
+  if remaining < BRAKE_DISTANCE then
+    if not self.braking then
+      self.braking = true
+      self:squash('brake')
+    end
+    speed = math.max(BRAKE_MIN_SPEED,
+      speed * math.sqrt(math.max(0, remaining) / BRAKE_DISTANCE))
+  end
+  local arrived = remaining <= speed * dt
+  self.along = arrived and stopAlong or self.along + self.direction * speed * dt
+  self.x, self.y = self:linePoint(self.along, world)
+  return arrived
+end
+
+-- The off-screen point he charges in from.
+function Dummy:entryAlong(world)
+  local low, period = dashSpan(self, world)
+  return self.direction > 0 and low or low + period
+end
+
+-- First appearance: a flat charge in from the side away from the player.
+function Dummy:beginEntrance(player, world)
+  local fromLeft = player.x >= world.width / 2
+  self.axis, self.curve = 'x', 0
+  self.direction = fromLeft and 1 or -1
+  self.lineCross = world.height * (player.y < world.height / 2 and 0.62 or 0.38)
+  self.stopAlong = fromLeft and self.roomLeft + 120 or self.roomRight - 120
+  self.along = self:entryAlong(world)
+  self.x, self.y = self:linePoint(self.along, world)
+  self.braking = false
+  self.state = 'enter'
+  self:squash('launch')
+end
+
+-- After the third exit: back in along the same line, to stop inside the room.
+function Dummy:beginReturn(world)
+  local size = self.axis == 'x' and world.width or world.height
+  self.stopAlong = size * (self.direction > 0 and RETURN_STOP or 1 - RETURN_STOP)
+  self.along = self:entryAlong(world)
+  self.x, self.y = self:linePoint(self.along, world)
+  self.braking, self.shotTimer = false, DRIP_INTERVAL
+  self.state = 'return'
+  self:squash('launch')
 end
 
 ----------------------------------------------------------------------
@@ -409,10 +466,13 @@ function Dummy:beginFly(duration)
   self.state, self.stateTimer = 'fly', duration or randomBetween(FLY_LOW, FLY_HIGH)
 end
 
+-- States in profile, on the dash line.
+local CHARGING = { aim = true, dash = true, offscreen = true, ['return'] = true, enter = true }
+
 -- He watches Matthew, except while lining up and flying a sideways dash, when he looks
 -- where he is going.
 function Dummy:updateFacing(player)
-  if (self.state == 'aim' or self.state == 'dash') and self.axis == 'x' then
+  if CHARGING[self.state] and self.axis == 'x' then
     self.facingLeft = self.direction < 0
   else
     self.facingLeft = player.x < self.x
@@ -433,10 +493,7 @@ function Dummy:update(dt, player, world)
 
   if not self.started then
     self.started = true
-    if (player.x - self.x) ^ 2 + (player.y - self.y) ^ 2 < SAFE_START ^ 2 then
-      self.x = player.x < world.width / 2 and self.roomRight - 120 or self.roomLeft + 120
-    end
-    self.targetX, self.targetY = self.x, self.y
+    self:beginEntrance(player, world)
   end
 
   self.age = self.age + dt
@@ -445,7 +502,30 @@ function Dummy:update(dt, player, world)
   self.squashTime = (self.squashTime or 0) + dt
   self.stateTimer = (self.stateTimer or 0) - dt
 
-  if self.state == 'aim' then
+  if self.state == 'enter' then
+    if self:charge(dt, world, self.stopAlong) then
+      self.age = 0 -- contact grace counts from when he has arrived
+      self.targetX, self.targetY = self.x, self.y
+      self:beginFly(FIRST_FLY)
+      self:squash('stop')
+    end
+  elseif self.state == 'offscreen' then
+    if self.stateTimer <= 0 then
+      self:beginReturn(world)
+    end
+  elseif self.state == 'return' then
+    local arrived = self:charge(dt, world, self.stopAlong)
+    if arrived then
+      self.state, self.stateTimer = 'dizzy', DIZZY_TIME
+      self:squash('stop')
+    elseif not self.braking then
+      self.shotTimer = self.shotTimer - dt
+      if self.shotTimer <= 0 then
+        self.shotTimer = DRIP_INTERVAL
+        self:drip(player, world)
+      end
+    end
+  elseif self.state == 'aim' then
     local x, y = self:linePoint(self.startAlong, world)
     local arrived = self:glide(dt, x, y, AIM_GLIDE_SPEED)
     if self.stateTimer <= 0 and arrived then
@@ -455,26 +535,29 @@ function Dummy:update(dt, player, world)
   elseif self.state == 'dash' then
     local low, period = dashSpan(self, world)
     local speed = self.axis == 'x' and DASH_SPEED_X or DASH_SPEED_Y
-    self.travelled = math.min(period * DASH_PASSES, self.travelled + speed * dt)
-    local raw = self.startAlong + self.direction * self.travelled
-    local along = low + (raw - low) % period
-    self.x, self.y = self:linePoint(along, world)
-    -- Count wraps: each time he reappears on the far side.
+    -- Distance to the first exit; the last pass ends off-screen instead of wrapping.
     local first = self.direction > 0 and (low + period - self.startAlong)
       or (self.startAlong - low)
-    local wraps = math.max(0, math.floor((self.travelled - first) / period) + 1)
-    if wraps > self.pass then
-      self.pass = wraps
-      self:squash('wrap')
-    end
-    self.shotTimer = self.shotTimer - dt
-    if self.shotTimer <= 0 then
-      self.shotTimer = DRIP_INTERVAL
-      self:drip(player, world)
-    end
-    if self.travelled >= period * DASH_PASSES then
-      self.state, self.stateTimer = 'dizzy', DIZZY_TIME
-      self:squash('stop')
+    local exit = first + period * (DASH_PASSES - 1)
+    self.travelled = math.min(exit, self.travelled + speed * dt)
+    if self.travelled >= exit then
+      self.x, self.y = self:linePoint(
+        self.direction > 0 and low + period or low, world)
+      self.state, self.stateTimer = 'offscreen', OFFSCREEN_TIME
+    else
+      local raw = self.startAlong + self.direction * self.travelled
+      self.x, self.y = self:linePoint(low + (raw - low) % period, world)
+      -- Count wraps: each time he reappears on the far side.
+      local wraps = math.max(0, math.floor((self.travelled - first) / period) + 1)
+      if wraps > self.pass then
+        self.pass = wraps
+        self:squash('wrap')
+      end
+      self.shotTimer = self.shotTimer - dt
+      if self.shotTimer <= 0 then
+        self.shotTimer = DRIP_INTERVAL
+        self:drip(player, world)
+      end
     end
   elseif self.state == 'dizzy' then
     if self.stateTimer <= 0 then
@@ -526,7 +609,8 @@ function Dummy:update(dt, player, world)
 
   self:updateFacing(player)
   self:updateShots(dt, player, world)
-  if self.age > CONTACT_GRACE and touching(self, player, CONTACT_RADIUS) then
+  -- The entrance never hurts; the return charge does, like any dash.
+  if self.state ~= 'enter' and self.age > CONTACT_GRACE and touching(self, player, CONTACT_RADIUS) then
     player:takeDamage(nil, 'boss')
   end
 end
@@ -541,7 +625,7 @@ local function snapArt(value)
 end
 
 local function stepOf(time)
-  return math.floor(time * STEP_FPS)
+  return math.floor(time * STEP_FPS + 1e-6)
 end
 
 function Dummy:squashScale()
@@ -549,7 +633,9 @@ function Dummy:squashScale()
   if steps then
     local index = stepOf(self.squashTime or 0) + 1
     local holds = self.squashName == 'windup' and (self.state == 'aim' or self.state == 'wind')
-      or self.squashName == 'launch' and self.state == 'dash'
+      or self.squashName == 'launch'
+        and (self.state == 'dash' or self.state == 'return' or self.state == 'enter')
+      or self.squashName == 'brake' and (self.state == 'return' or self.state == 'enter')
     if steps[index] then
       return steps[index][1], steps[index][2]
     elseif holds then
@@ -562,7 +648,7 @@ function Dummy:squashScale()
 end
 
 function Dummy:bobOffset()
-  if self.state == 'dash' then
+  if CHARGING[self.state] and self.state ~= 'aim' then
     return 0 -- stays on the warned line
   end
   return math.floor(math.sin(stepOf(self.animationTime) / STEP_FPS * 4) * 4 + 0.5) * SCALE
@@ -570,7 +656,7 @@ end
 
 local function drawWarningLine(self, camera)
   local world = self.world
-  if self.state ~= 'aim' or not world then
+  if (self.state ~= 'aim' and self.state ~= 'offscreen') or not world then
     return
   end
   local low, period = dashSpan(self, world)
@@ -617,7 +703,7 @@ function Dummy:drawBody(x, y, scaleX, scaleY)
   local scale = raw and raw.scale or love.graphics.scale
   local mirror = self.facingLeft and -1 or 1
   local head = 'frown'
-  if self.state == 'dash' or self.state == 'aim' then
+  if CHARGING[self.state] then
     head = 'side'
   elseif self.state == 'wind' or self.state == 'burst' then
     head = 'laugh'
@@ -644,11 +730,11 @@ function Dummy:drawBody(x, y, scaleX, scaleY)
   piece('stick', LAYOUT.stick)
   piece('bristles', LAYOUT.bristles)
   piece('body', LAYOUT.body)
-  if head == 'side' then -- the hat sits back, so the profile's purple eye still shows
+  piece(head, LAYOUT.head)
+  -- The hat always goes on after the head, so its brim sits on top.
+  if head == 'side' then
     piece('hat', LAYOUT.sideHat)
-    piece(head, LAYOUT.head)
   else
-    piece(head, LAYOUT.head)
     piece('hat', LAYOUT.hat)
   end
   love.graphics.pop()

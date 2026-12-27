@@ -211,9 +211,9 @@ local DOOR_CELL = 48
 local DOOR_THRESHOLD_ROW = 42
 local DOOR_OPENING_LEFT, DOOR_HALF_WIDTH = 8, 16
 -- Opening animation runs on a fixed low frame rate (TBOI-style choppy pixel art):
--- 4 steps at 14 fps = ~0.29s. The halves slide whole source pixels per step, and the
+-- 4 steps at 15 fps = ~0.27s. The halves slide whole source pixels per step, and the
 -- door squashes down first, then stretches up, then settles at 1.0.
-local DOOR_STEP_FPS = 14
+local DOOR_STEP_FPS = 15 -- divides 60 FPS evenly: 4 frames per step
 local DOOR_SLIDE_STEPS = 4
 local DOOR_SLIDE_SECONDS = DOOR_SLIDE_STEPS / DOOR_STEP_FPS
 local DOOR_SQUASH_STEPS = { -- { scaleX, scaleY } per step
@@ -277,7 +277,7 @@ local SHOP_FONT_PATH = 'resources/font/shop_font.png'
 local SHOP_GLYPH, SHOP_FONT_SCALE = 16, 2
 local FOAM_CELL, FOAM_BODY_HEIGHT, FOAM_CAP_HEIGHT = 32, 64, 16
 local FOAM_BODY_FRAMES, FOAM_FRAME_TIME, FOAM_SCALE = 4, 0.06, 2
--- { scaleX, scaleY } of Matthew for each 14 fps step after firing: squashed wide,
+-- { scaleX, scaleY } of Matthew for each 15 fps step after firing: squashed wide,
 -- stretched tall, rebound, settle.
 local FOAM_RECOIL = { { 1.22, 0.78 }, { 0.84, 1.2 }, { 1.08, 0.93 }, { 0.97, 1.03 } }
 -- rotate() turns the sheet's "down" (+y) to face each way.
@@ -355,6 +355,9 @@ local PLAYER_FLASH_SHADER_SOURCE = [[
     return vec4(mix(pixel.rgb, flashColor, flashAmount), pixel.a) * color;
   }
 ]]
+-- Cold Sweat (item 31): 192x32, six 32x32 heads in the STELLA_HAIR_BY_HEAD order.
+-- (On Renderer: this file is at Lua's limit of 200 top-level locals.)
+Renderer.COLD_SWEAT_PATH = 'resources/gfx/characters/costumes/costume_031_coldsweat.png'
 local STELLA_HAIR_BY_HEAD = {
   head_forward = 1, head_forward_blink = 2,
   head_right = 3, head_right_blink = 4,
@@ -511,6 +514,14 @@ function Renderer.new(atlas)
       renderer.stellaHairQuads[frame] = love.graphics.newQuad(
         (frame - 1) * STELLA_HAIR_CELL, 0, STELLA_HAIR_CELL, STELLA_HAIR_CELL,
         renderer.stellaHairImage:getDimensions())
+    end
+  end
+  renderer.coldSweatImage = loadOptionalImage(Renderer.COLD_SWEAT_PATH)
+  renderer.coldSweatQuads = {}
+  if renderer.coldSweatImage then
+    for frame = 1, 6 do
+      renderer.coldSweatQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * 32, 0, 32, 32, renderer.coldSweatImage:getDimensions())
     end
   end
   renderer.bloodHornsImage = loadOptionalImage(
@@ -1571,6 +1582,13 @@ function Renderer:drawStationaryAngel(angel, camera)
   love.graphics.setColor(1, 1, 1, 1)
 end
 
+-- Clump's telegraphs: { scaleX, scaleY } per DOOR_STEP_FPS step, looping, about 4%.
+Renderer.CLUMP_SQUASH_STEPS = {
+  { 1.02, 0.98 }, { 1.04, 0.96 }, { 1.04, 0.96 }, { 1.02, 0.98 },
+  { 1.00, 1.00 }, { 0.98, 1.02 }, { 0.96, 1.04 }, { 0.98, 1.02 },
+}
+Renderer.CLUMP_FEET_OFFSET = 34 -- screen px below centre, where his shadow sits
+
 function Renderer:drawClump(clump, camera)
   if not clump or not clump.alive then
     return
@@ -1599,12 +1617,13 @@ function Renderer:drawClump(clump, camera)
     if (clump.facingX or 1) < 0 then
       scaleX = -scaleX
     end
-    if clump.phaseState == 'dash_telegraph' then
-      local squash = 1 + math.sin(clump.animationTime * 42) * 0.08
-      scaleX = scaleX * squash
-      scaleY = scaleY / squash
-    elseif clump.phaseState == 'brood_telegraph' then
-      x = x + math.sin(clump.animationTime * 48) * 2
+    if clump.phaseState == 'dash_telegraph' or clump.phaseState == 'brood_telegraph' then
+      local steps = Renderer.CLUMP_SQUASH_STEPS
+      local step = math.floor((clump.animationTime or 0) * DOOR_STEP_FPS + 1e-6)
+      local pose = steps[step % #steps + 1]
+      scaleX = scaleX * pose[1]
+      scaleY = scaleY * pose[2]
+      y = y + Renderer.CLUMP_FEET_OFFSET * (1 - pose[2]) -- feet stay planted
     end
   end
   local flash = clump.phaseState == 'transition'
@@ -1719,18 +1738,19 @@ end
 
 
 -- Big Boned (Bedroom boss). Sheet resources/gfx/bosses/big_boned.png (256x224), drawn with
--- PixelGrid.raw.draw at 2x, nearest filtering. Every visual timer is quantised to 14 steps
+-- PixelGrid.raw.draw at 2x, nearest filtering. Every visual timer is quantised to 15 steps
 -- per second (the doors' DOOR_STEP_FPS), so breathing, hops, the sink and the skull's roll
 -- all animate in choppy TBOI steps.
-local BB_STEP_FPS = 14
+local BB_STEP_FPS = 15
 local BB_BODY_FEET = 94       -- body cell row of the feet (cell is 96x96)
 local BB_NECK_X, BB_NECK_Y = 45, 14 -- the neck stump's hole inside the body cell
 
 local function bbStepTime(time)
-  return math.floor(time * BB_STEP_FPS) / BB_STEP_FPS
+  -- The epsilon stops summed 1/60 s frames landing just short of a step.
+  return math.floor(time * BB_STEP_FPS + 1e-6) / BB_STEP_FPS
 end
 
--- Progress (0-1) of a timed state, held in 14 fps steps.
+-- Progress (0-1) of a timed state, held in 15 fps steps.
 local function bbStepProgress(timer, duration)
   if not duration or duration <= 0 then
     return 1
@@ -1792,7 +1812,7 @@ function Renderer:drawBigBoned(boss, camera)
   local step = bbStepTime(boss.animationTime or 0)
   if boss.alive or boss.deathSequence then
     if boss.phase == 1 and state ~= 'hidden' then
-      -- Torso + head. Fast heavy panting: ~3 breaths per second, in 14 fps steps.
+      -- Torso + head. Fast heavy panting: ~3 breaths per second, in 15 fps steps.
       local breath = math.sin(step * math.pi * 2 * 3.0)
       local scaleX, scaleY = 2 * (1 + 0.045 * breath), 2 * (1 - 0.04 * breath)
       local lift = 0
@@ -1837,7 +1857,7 @@ function Renderer:drawBigBoned(boss, camera)
       endEntityRedFlash(previousShader, flashing)
     elseif boss.phase == 2 then
       -- The skull alone: rolls with its ground travel, snaps upright to spit bones.
-      local stepIndex = math.floor((boss.animationTime or 0) * BB_STEP_FPS)
+      local stepIndex = math.floor((boss.animationTime or 0) * BB_STEP_FPS + 1e-6)
       if boss.visStep ~= stepIndex then
         boss.visStep, boss.visAngle = stepIndex, boss.rollAngle or 0
       end
@@ -1849,7 +1869,7 @@ function Renderer:drawBigBoned(boss, camera)
       love.graphics.setColor(1, 1, 1, alpha)
       local previousShader, flashing = beginEntityRedFlash(boss)
       local quad = (state == 'upright') and quads.skull[2] or quads.skull[1]
-      -- Bone spit: subtle damped squash and stretch around the skull's centre (14 fps).
+      -- Bone spit: subtle damped squash and stretch around the skull's centre (15 fps).
       local bounce = boss:getSpitBounce()
       local bounceLift = -math.floor(4 * bounce + 0.5)
       draw(self.bigBonedImage, quad, x, y - math.floor(lift) + bounceLift, angle,
@@ -1877,7 +1897,7 @@ end
 
 -- Peeler (Kitchen boss). Drawn with PixelGrid.raw.draw at integer 2x, nearest filtering,
 -- with every animation value stepped at PEELER_STEP_FPS (TBOI style, a little smoother
--- than the doors' 14 fps). Sheet: top row = four 48x64 frames (1 curved idle, 2 squished,
+-- than the doors' 15 fps). Sheet: top row = four 48x64 frames (1 curved idle, 2 squished,
 -- 3 vertical, 4 floor shadow), bottom row = six 32x32 core frames (Smiling, Droopy,
 -- Angry, two dash frames each).
 local PEELER_STEP_FPS = 22
@@ -4034,6 +4054,14 @@ function Renderer:drawPlayer(player, camera)
       self:drawCostumeOverlays(player, headFrame, headX, headY, headScaleX, scale)
     end
   end
+  if costumable and player.hasColdSweat then -- over the head, under the horns
+    local head = self.atlas:getFrame(headFrame)
+    if head then
+      local _, _, _, cellHeight = head.quad:getViewport()
+      self:drawColdSweat(headFrame, drawX + spriteSize / 2 + shakeHeadX,
+        headY + cellHeight * scale / 2, headScaleX < 0, sizeMultiplier)
+    end
+  end
   if self.atlas.imagePath
       and string.find(self.atlas.imagePath, 'stella', 1, true) then -- hair stays on her angel form
     local head = self.atlas:getFrame(headFrame)
@@ -4500,6 +4528,18 @@ function Renderer:drawStellaHair(headFrame, centerX, centerY, mirrored, sizeMult
     snap(centerX), snap(centerY), 0,
     mirrored and -scale or scale, scale,
     STELLA_HAIR_CELL / 2, STELLA_HAIR_CELL / 2)
+end
+
+-- Same frame mapping and centre as Stella's hair; 32 px cells at 2x.
+function Renderer:drawColdSweat(headFrame, centerX, centerY, mirrored, sizeMultiplier)
+  local frame = STELLA_HAIR_BY_HEAD[headFrame]
+  if not frame or not self.coldSweatImage then
+    return
+  end
+  local scale = PLAYER_SPRITE_SCALE * (sizeMultiplier or 1)
+  local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
+  draw(self.coldSweatImage, self.coldSweatQuads[frame],
+    snap(centerX), snap(centerY), 0, mirrored and -scale or scale, scale, 16, 16)
 end
 
 function Renderer:drawBloodHorns(activated, headFrame, centerX, centerY, mirrored, sizeMultiplier)
