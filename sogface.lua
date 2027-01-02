@@ -2,13 +2,13 @@
 -- its cheeks and spits a burst of water.
 --
 -- Sprite sheet: resources/gfx/bosses/sogface.png, a horizontal strip
--- of six equal frames (frameW = width / 6, frameH = height), nearest filtering:
---   1 idle squished (wide grin)      2 idle stretched (tall grin)
---   3 puffed-cheek wind-up           4 small "O" transition
---   5 wide-open "O" spit             6 post-spit exhausted hold
+-- of five 80x64 frames (frameW = width / 5, frameH = height), nearest filtering:
+--   1 idle                           2 puffed-cheek wind-up
+--   3 deflating cheeks               4 wide-open spit
+--   5 follow-through (exhausted / dead)
 --
--- Variant: 25% of spawns are the Sewer Champion (resources/gfx/bosses/sogface_sewer.png,
--- same six-frame layout): +25% max HP, murky olive tears, and one guaranteed bonus
+-- Variant: 25% of spawns are the Sewer Champion (same sheet,
+-- tinted olive when drawn): +25% max HP, murky olive tears, and one guaranteed bonus
 -- pickup on defeat (main.lua reads `bonusPickup`).
 --
 -- Soggies: every other spit ejects 2 Soggy minions from its mouth (at most
@@ -20,8 +20,8 @@
 -- resources/gfx/effects/sweat_attack_enemy.png, falling back to water blobs.
 --
 -- Sound effects (resources/sfx/, loaded once when this module is first required):
---   sogface_inhale.wav / sogface_inhale_2.wav  cheek-puff telegraph (frames 3-4)
---   sogface_spit.wav / sogface_spit_2.wav      the spit burst (frames 5-6)
+--   sogface_inhale.wav / sogface_inhale_2.wav  cheek-puff telegraph (frames 2-3)
+--   sogface_spit.wav / sogface_spit_2.wav      the spit burst (frames 4-5)
 --
 -- Everything lives in this module (state, projectiles, puddles, drawing) so
 -- main.lua only needs one reference (View.sogface) and no new top-level locals.
@@ -30,19 +30,15 @@ local PixelGrid = require('pixelgrid')
 local Sogface = {}
 Sogface.__index = Sogface
 
-Sogface.SHEET_PATHS = {
-  normal = 'resources/gfx/bosses/sogface.png',
-  sewer = 'resources/gfx/bosses/sogface_sewer.png',
-}
-Sogface.SHEET_PATH = Sogface.SHEET_PATHS.normal
+Sogface.SHEET_PATH = 'resources/gfx/bosses/sogface.png'
 Sogface.VARIANT_NORMAL, Sogface.VARIANT_SEWER = 'normal', 'sewer'
+local VARIANTS = { normal = true, sewer = true }
 
-local FRAME_COUNT = 6
-local FRAME_IDLE_WIDE, FRAME_IDLE_TALL = 1, 2
-local FRAME_WINDUP, FRAME_POP, FRAME_SPIT, FRAME_EXHAUSTED = 3, 4, 5, 6
+local FRAME_COUNT = 5
+local FRAME_IDLE, FRAME_WINDUP, FRAME_POP, FRAME_SPIT, FRAME_EXHAUSTED = 1, 2, 3, 4, 5
 
 -- Tuning ---------------------------------------------------------------------
-local DRAW_SCALE = 3              -- 64 px frame -> 192 px on screen
+local DRAW_SCALE = 3              -- 80x64 px frame -> 240x192 px on screen
 local RADIUS = 68                 -- body hitbox (circle)
 local BASE_HEALTH = 115           -- Basement (Sewer Champion: 144)
 local FLOOR_TWO_HEALTH = 145      -- Living Room (Sewer Champion: 181)
@@ -114,7 +110,7 @@ local SOGGY_FLASH_TIME = 0.11
 local SOGGY_TWEEN_RATE = math.pi / 0.65 -- frame 1 / frame 2 swap every 0.65 s
 local SOGGY_SQUASH = 0.06
 local SOGGY_BOB = 2.5
-local SEWER_TINT = { 0.72, 0.85, 0.62, 1 } -- Sewer Champion's soggies and shots
+local SEWER_TINT = { 0.72, 0.85, 0.62, 1 } -- Sewer Champion's body, soggies and shots
 
 -- Enemy sweat sprite for Sogface's shots.
 local SHOT_SPRITE_PATH = 'resources/gfx/effects/sweat_attack_enemy.png'
@@ -184,35 +180,23 @@ end
 
 -- Assets ---------------------------------------------------------------------
 
--- Loads (once) and returns the sprite sheet for a variant:
--- { image, frameW, frameH, quads }. A missing Sewer Champion sheet falls back to the
--- normal sheet, so the variant stays playable. Returns nil if no sheet loads at all.
-function Sogface.loadAssets(variant)
-  if not Sogface.SHEET_PATHS[variant] then
-    variant = Sogface.VARIANT_NORMAL
+-- Loads (once) and returns the sprite sheet shared by both variants:
+-- { image, frameW, frameH, quads }. Returns nil if it cannot be loaded.
+function Sogface.loadAssets()
+  if Sogface.sheet ~= nil then
+    return Sogface.sheet or nil
   end
-  Sogface.sheets = Sogface.sheets or {}
-  local cached = Sogface.sheets[variant]
-  if cached ~= nil then
-    return cached or nil
-  end
-  Sogface.sheets[variant] = false -- remember a failed load so we do not retry every spawn
+  Sogface.sheet = false -- remember a failed load so we do not retry every spawn
 
-  local path = Sogface.SHEET_PATHS[variant]
+  local path = Sogface.SHEET_PATH
   if not love.filesystem.getInfo(path) then
     print('Sogface sprite sheet missing: ' .. path)
-    if variant ~= Sogface.VARIANT_NORMAL then
-      Sogface.sheets[variant] = Sogface.loadAssets(Sogface.VARIANT_NORMAL) or false
-    end
-    return Sogface.sheets[variant] or nil
+    return nil
   end
   local ok, image = pcall(love.graphics.newImage, path)
   if not ok or not image then
     print('Sogface sprite sheet could not be loaded: ' .. tostring(image))
-    if variant ~= Sogface.VARIANT_NORMAL then
-      Sogface.sheets[variant] = Sogface.loadAssets(Sogface.VARIANT_NORMAL) or false
-    end
-    return Sogface.sheets[variant] or nil
+    return nil
   end
   image:setFilter('nearest', 'nearest')
   local imageWidth, imageHeight = image:getWidth(), image:getHeight()
@@ -229,24 +213,19 @@ function Sogface.loadAssets(variant)
       imageWidth, imageHeight
     )
   end
-  Sogface.sheets[variant] = sheet
-  if variant == Sogface.VARIANT_NORMAL then -- keep the old single-sheet fields
-    Sogface.image, Sogface.frameW, Sogface.frameH, Sogface.quads = image, sheet.frameW, sheet.frameH, sheet.quads
-  end
+  Sogface.sheet = sheet
+  -- keep the old single-sheet fields
+  Sogface.image, Sogface.frameW, Sogface.frameH, Sogface.quads = image, sheet.frameW, sheet.frameH, sheet.quads
   return sheet
 end
 
 -- Frame 1 as a standalone image, for the boss HP bar and the boss intro card.
-function Sogface.getPortrait(variant)
-  if not Sogface.SHEET_PATHS[variant] then
-    variant = Sogface.VARIANT_NORMAL
+function Sogface.getPortrait()
+  if Sogface.portrait ~= nil then
+    return Sogface.portrait or nil
   end
-  Sogface.portraits = Sogface.portraits or {}
-  if Sogface.portraits[variant] ~= nil then
-    return Sogface.portraits[variant] or nil
-  end
-  Sogface.portraits[variant] = false
-  local sheet = Sogface.loadAssets(variant)
+  Sogface.portrait = false
+  local sheet = Sogface.loadAssets()
   if not sheet then
     return nil
   end
@@ -260,7 +239,7 @@ function Sogface.getPortrait(variant)
     return image
   end)
   if ok then
-    Sogface.portraits[variant] = portrait
+    Sogface.portrait = portrait
     return portrait
   end
   return nil
@@ -315,11 +294,11 @@ end
 -- otherwise there is a 25% chance of the Sewer Champion.
 function Sogface.new(world, options)
   local variant = options and options.variant
-  if not Sogface.SHEET_PATHS[variant] then
+  if not VARIANTS[variant] then
     variant = math.random() < SEWER_CHANCE and Sogface.VARIANT_SEWER or Sogface.VARIANT_NORMAL
   end
   local sewer = variant == Sogface.VARIANT_SEWER
-  Sogface.loadAssets(variant)
+  Sogface.loadAssets()
   Sogface.loadSoggySheet()
   loadOptionalImage(SHOT_SPRITE_PATH)
   local health = BASE_HEALTH
@@ -619,9 +598,9 @@ function Sogface:setState(state, duration)
   self.stateDuration = duration
   self.stateTimer = duration
   if state == 'windup' then
-    playRandomSfx(Sogface.sfx.inhale) -- cheek-puff telegraph (frames 3-4)
+    playRandomSfx(Sogface.sfx.inhale) -- cheek-puff telegraph (frames 2-3)
   elseif state == 'spit' then
-    playRandomSfx(Sogface.sfx.spit) -- the burst (frames 5-6)
+    playRandomSfx(Sogface.sfx.spit) -- the burst (frames 4-5)
     -- Recoil pop: snap narrow and tall, then ease back to normal.
     self.sx, self.sy = 0.91, 1.11
     if self.onScreenShake then
@@ -861,7 +840,7 @@ end
 -- Pose ------------------------------------------------------------------------
 
 -- Idle tween: scaleX = 1 + s*0.055, scaleY = 1 - s*0.055 with s = sin(t*2.6).
--- s >= 0 is squished wide (frame 1), s < 0 is stretched tall (frame 2).
+-- s >= 0 is squished wide, s < 0 is stretched tall (both drawn with frame 1).
 function Sogface:getIdleScale()
   local wave = math.sin(self.animationTime * IDLE_FREQ)
   return 1 + wave * IDLE_AMPLITUDE, 1 - wave * IDLE_AMPLITUDE
@@ -885,7 +864,7 @@ function Sogface:getTargetScale()
   return 1, 1
 end
 
--- 1-based index into the six-frame strip.
+-- 1-based index into the five-frame strip.
 function Sogface:getFrameIndex()
   if not self.alive then
     return FRAME_EXHAUSTED
@@ -900,13 +879,7 @@ function Sogface:getFrameIndex()
   elseif state == 'exhausted' then
     return FRAME_EXHAUSTED
   end
-  local scaleX, scaleY = self:getIdleScale()
-  if scaleX >= 1 then
-    return FRAME_IDLE_WIDE
-  elseif scaleY > 1 then
-    return FRAME_IDLE_TALL
-  end
-  return FRAME_IDLE_WIDE
+  return FRAME_IDLE
 end
 
 -- Drawing ----------------------------------------------------------------------
@@ -955,7 +928,7 @@ function Sogface:draw(camera)
       puddle.radius, puddle.radius * 0.5)
   end
 
-  local sheet = Sogface.loadAssets(self.variant)
+  local sheet = Sogface.loadAssets()
   local image = sheet and sheet.image
   local screenX = math.floor(self.x - cameraX)
   local screenY = math.floor(self.y - cameraY)
@@ -992,7 +965,11 @@ function Sogface:draw(camera)
       local quad = sheet.quads[self:getFrameIndex()]
       local originX, originY = sheet.frameW / 2, sheet.frameH / 2
       local drawX = screenX + shakeX
-      love.graphics.setColor(1, 1, 1, alpha)
+      if self.variant == Sogface.VARIANT_SEWER then
+        love.graphics.setColor(SEWER_TINT[1], SEWER_TINT[2], SEWER_TINT[3], alpha)
+      else
+        love.graphics.setColor(1, 1, 1, alpha)
+      end
       local draw = PixelGrid.raw and PixelGrid.raw.draw or love.graphics.draw
       draw(image, quad, drawX, bodyY, 0,
         scaleX * DRAW_SCALE, scaleY * DRAW_SCALE, originX, originY)
