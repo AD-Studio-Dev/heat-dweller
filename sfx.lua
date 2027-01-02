@@ -6,13 +6,22 @@ local Sfx = {}
 local FOLDER = 'resources/sfx/'
 local EXTENSIONS = { '.wav', '.ogg' }
 local COPIES = 3 -- taken in turn, so quick repeats overlap instead of cutting off
+local sfxVolume = 1
 
 -- sound name -> file names (without extension) that are variants of it
 local FILES = {
   dollar_pickup = { 'dollar_pickup' },
-  cultist_confirm = { 'cultist_confirm' },
   flame_place = { 'flame_place' },
   flame_explode = { 'flame_explode' },
+  pop = { 'pop' },
+  sweat_shoot = { 'sweat_shoot' },
+  sweat_shoot_2 = { 'sweat_shoot_2' },
+  sweat_shoot_3 = { 'sweat_shoot_3' },
+  enemy_death_1 = { 'enemy_death_1' },
+  enemy_death_2 = { 'enemy_death_2' },
+  boss_death = { 'boss_death' },
+  enter_item_room = { 'enter_item_room' },
+  enter_secret_room = { 'enter_secret_room' },
   oven_mitts_hiss = { 'moms_oven_mitts_hiss' },
   mr_buh_pop = { 'mr_buh_pop' },
   fart = { 'fart', 'fart_2', 'fart_3', 'fart_4', 'fart_5' },
@@ -56,10 +65,11 @@ function Sfx.load(register)
       print('Optional sound effect not found: ' .. FOLDER .. name)
     end
   end
+  Sfx.setVolume(sfxVolume)
 end
 
 -- Plays a random variant of `name`. With lowPitch/highPitch the pitch is randomized.
-function Sfx.play(name, lowPitch, highPitch)
+function Sfx.play(name, lowPitch, highPitch, lowVolume, highVolume)
   local variants = sounds[name]
   if not variants then
     return false
@@ -71,8 +81,33 @@ function Sfx.play(name, lowPitch, highPitch)
   if lowPitch then
     source:setPitch(lowPitch + math.random() * ((highPitch or lowPitch) - lowPitch))
   end
+  local volume = lowVolume and lowVolume + math.random()
+      * ((highVolume or lowVolume) - lowVolume) or 1
+  source:setVolume(sfxVolume * volume)
   source:play()
   return true
+end
+
+function Sfx.setVolume(volume)
+  sfxVolume = math.max(0, math.min(1, tonumber(volume) or 1))
+  for _, variants in pairs(sounds) do
+    for _, variant in ipairs(variants) do
+      for _, source in ipairs(variant.copies) do
+        source:setVolume(sfxVolume)
+      end
+    end
+  end
+end
+
+function Sfx.isPlaying(name)
+  for _, variant in ipairs(sounds[name] or {}) do
+    for _, source in ipairs(variant.copies) do
+      if source:isPlaying() then
+        return true
+      end
+    end
+  end
+  return false
 end
 
 -- Ambient loops: one shared source each, so they never stack. They aren't registered

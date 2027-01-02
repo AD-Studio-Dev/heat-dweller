@@ -131,7 +131,7 @@ local pickupNotification
 local pickupNotificationElapsed
 local pickupNotificationDuration = 3.2
 local matthewHurtSounds
-local extraSfx = { sweatIndex = 0 } -- deathSound, matthewDeathSound, sweatSounds
+local extraSfx = {} -- deathSound, matthewDeathSound
 local bossDefeatSound
 local shopOffers
 local cultistOffer
@@ -209,6 +209,85 @@ View.flames = require('flame_bombs').new() -- E key; replaces the bomb manager f
 View.fx = require('item_effects').new() -- Lollipop, Hand Mirror, Can of Beans, Caramel Apple
 View.Music = require('music')
 View.Sfx = require('sfx') -- optional sound effects (missing files are skipped)
+View.TrashBag = {}
+View.TrashBag.__index = View.TrashBag
+function View.TrashBag:breakOpen(source)
+  self.health, self.alive, self.solid, self.frame = 0, false, false, 4
+  self.wobbleAge = nil
+  View.Sfx.play('pop', 0.98, 1.02, 0.95, 1.05)
+  if source == 'bomb' then
+    return
+  end
+  local luck = player and math.max(0, player.stats.luck or 0) or 0
+  if math.random() < math.min(0.5, 0.12 + luck * 0.02) then
+    local kind = math.random() < 0.5 and 'dollar' or 'heart'
+    View.addFloorPickup(kind, self.x, self.y)
+    if kind == 'heart' then
+      currentRoom.bonusPickups[#currentRoom.bonusPickups].heal = 10
+    end
+  end
+end
+function View.TrashBag:takeDamage(amount, source)
+  if not self.alive then
+    return false
+  end
+  self.health = math.max(0, self.health - (amount or 0))
+  self.wobbleAge = 0
+  if self.health <= 0 then
+    self:breakOpen(source)
+    return true
+  end
+  return false
+end
+function View.bindTrashBags(room)
+  for _, bag in ipairs(room and room.layout and room.layout.trashBags or {}) do
+    setmetatable(bag, View.TrashBag)
+    bag.width, bag.height = bag.width or 32, bag.height or 32
+    if bag.solid == false then
+      bag.frame, bag.alive = 4, false
+    else
+      bag.frame, bag.alive = bag.frame or 1, bag.alive ~= false
+    end
+  end
+end
+function View.updateTrashBags(dt)
+  for _, bag in ipairs(currentRoom and currentRoom.layout.trashBags or {}) do
+    if bag.alive and bag.wobbleAge then
+      bag.wobbleAge = bag.wobbleAge + dt
+      if bag.wobbleAge >= 0.2 then
+        bag.wobbleAge, bag.frame = nil, 1
+      else
+        bag.frame = math.min(3, math.floor(bag.wobbleAge * 15) + 1)
+      end
+    end
+  end
+end
+function View.drawTrashBags(room)
+  local bags = room and room.layout.trashBags
+  if not bags or #bags == 0 then
+    return
+  end
+  if not View.trashBagImage then
+    local path = 'resources/gfx/grid/trash_bag.png'
+    View.trashBagImage = love.graphics.newImage(path)
+    View.trashBagImage:setFilter('nearest', 'nearest')
+    local width, height = View.trashBagImage:getDimensions()
+    assert(width >= 128 and height >= 32, 'Trash bag sprite sheet is smaller than expected')
+    View.trashBagQuads = {}
+    for frame = 1, 4 do
+      View.trashBagQuads[frame] = love.graphics.newQuad(
+        (frame - 1) * 32, 0, 32, 32, width, height)
+    end
+  end
+  for _, bag in ipairs(bags) do
+    local frame = bag.solid and bag.frame or 4
+    local wobble = frame == 2 and 1 or frame == 3 and 0.5 or 0
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.draw(View.trashBagImage, View.trashBagQuads[frame],
+      bag.x, bag.y, 0, 1 + wobble * 0.11, 1 - wobble * 0.10, 16, 16)
+  end
+  love.graphics.setColor(1, 1, 1, 1)
+end
 View.Outdoors = require('outdoors') -- Roof / Sky: brick floor, wind, open-air walls
 View.Cultist = require('cultist') -- Cultist Deal chance and Cultist Oath
 View.cult = View.Cultist.new()
@@ -244,9 +323,7 @@ end
 -- Playdough Shotgun: one shot is a 5-pellet cone. Each pellet deals 0.5x damage, with a
 -- little spread jitter and speed / range variance so the blast feels loose.
 -- Sweat size tier (1..5, sweat_atlas.png row 1) for one shot. 3 is the default at 3.0 damage;
--- each threshold above/below moves one tier. `damage` is the per-hit damage WITHOUT Mom's
--- Mug's 0.35x (Player:getDamageIgnoringMug), times the shot's damageMultiplier. Mom's Mug
--- then lowers the tier by 2 (minimum 1).
+-- each threshold above/below moves one tier.
 function View.sweatTierForDamage(damage)
   local tier = 3
   if damage >= 5.0 then
@@ -264,16 +341,10 @@ end
 -- Also sets sizeMultiplier, which scales the drawn drop and its hit radius with every
 -- damage up or down.
 function View.assignSweatTier(shot)
-  local damage = player:getDamageIgnoringMug() * (shot.damageMultiplier or 1)
+  local damage = player:getDamage() * (shot.damageMultiplier or 1)
   local tier = View.sweatTierForDamage(damage)
-  if player.hasMomsMug then
-    tier = math.max(1, tier - 2)
-  end
   shot.tier = tier
   local size = math.max(0.55, math.min(2.2, math.sqrt(math.max(0, damage) / 3.0)))
-  if player.hasMomsMug then
-    size = size * 0.75
-  end
   shot.sizeMultiplier = size
   return tier
 end
@@ -288,7 +359,7 @@ function View.fireShotgun(spawn, dirX, dirY, sticky)
     if shot then
       local speed = 0.9 + math.random() * 0.2
       shot.vx, shot.vy = shot.vx * speed, shot.vy * speed
-      shot.maxRange = (player.stats.range or Player.BASE_RANGE) * (0.75 + math.random() * 0.15)
+      shot.maxRange = player:getRange() * (0.75 + math.random() * 0.15)
       shot.damageMultiplier = (shot.damageMultiplier or 1) * pelletDamage
       View.assignSweatTier(shot) -- after the pellet multiplier, so pellets read smaller
     end
@@ -455,6 +526,11 @@ end
 -- wait on the floor until Matthew needs them. Monsters never drop Dollars, Flames or
 -- Screwdrivers.
 function View.onEnemyKilled(enemy)
+  if enemy and not enemy.deathSoundPlayed and not enemy.deathSound
+      and type(enemy.playDeathSound) ~= 'function' then
+    local sound = math.random() < 0.5 and 'enemy_death_1' or 'enemy_death_2'
+    View.Sfx.play(sound, 0.92, 1.08)
+  end
   if enemy and enemy.kind ~= 'stationaryangel'
       and type(enemy.x) == 'number' and type(enemy.y) == 'number' then
     View.addBloodBurst(enemy.x, enemy.y)
@@ -1075,6 +1151,7 @@ local function setAudioSettings(musicVolume, sfxVolume, shakeEnabled)
   for source in pairs(audioSfxSources) do
     source:setVolume(audioSfxVolume)
   end
+  View.Sfx.setVolume(audioSfxVolume)
   if menuMusic then
     menuMusic:setVolume(audioMusicVolume)
     if menuMusicFade and gameState == 'title' then
@@ -1433,7 +1510,7 @@ local function resetPlayer()
         local function spawnSweat(x, y, dirX, dirY, sticky)
           local shot = SweatProjectile.new(x, y, dirX, dirY, player.velocityX, player.velocityY)
           if shot then
-            shot.maxRange = player.stats.range
+            shot.maxRange = player:getRange()
             shot.fire = fireShots -- fire-themed art, see renderer.lua
             shot.homing = View.owns(View.ITEM.UNLIT_CANDLE) or nil -- purple, curves
             shot.sticky = sticky or nil -- Caramel Apple art, slows on hit
@@ -1460,7 +1537,7 @@ local function resetPlayer()
               shot.scythe, shot.pierce = true, true
               shot.spin, shot.spinRate = 0, 14
             end
-            View.assignSweatTier(shot) -- Mom's Mug's smaller drop is now tier -2
+            View.assignSweatTier(shot)
             if shot.sticky or shot.knife or shot.metal then -- called on every hit, piercing or not
               local onHit = shot.onHit
               shot.onHit = function(target)
@@ -1491,14 +1568,11 @@ local function resetPlayer()
             and math.random() < 0.08 + 0.02 * math.max(0, (world.floorIndex or 1) - 1) then
           View.fx:spawnFart(player.x, player.y, View.fxContext())
         end
-        local pool = extraSfx.sweatSounds
-        if pool then
-          extraSfx.sweatIndex = extraSfx.sweatIndex % #pool + 1
-          local sweatSound = pool[extraSfx.sweatIndex]
-          sweatSound:stop()
-          sweatSound:setPitch(love.math.random(94, 106) / 100)
-          sweatSound:play()
-        end
+        local roll = math.random()
+        local sound = roll < 0.6 and 'sweat_shoot_2'
+          or roll < 0.8 and 'sweat_shoot'
+          or 'sweat_shoot_3'
+        View.Sfx.play(sound, 0.94, 1.06)
       end
     end,
   })
@@ -1508,9 +1582,6 @@ local function resetPlayer()
     local characterDamageBonus = selectedCharacter and selectedCharacter.damageBonus or 0
     if self.hasVitaminGummies then
       characterDamageBonus = characterDamageBonus * 1.35
-    end
-    if self.hasMomsMug then
-      characterDamageBonus = characterDamageBonus * 0.35
     end
     return baseGetDamage(self, ...) + characterDamageBonus
   end
@@ -2051,16 +2122,6 @@ local function initializeAudio()
   extraSfx.metalSweat = loadOptionalSfx('resources/sfx/metal_sweat.wav')
   extraSfx.doorOpen = loadOptionalSfx('resources/sfx/door_open.wav') -- screwdriver doors
   extraSfx.cultistOpen = loadOptionalSfx('resources/sfx/cultist_open.wav') -- first Deal entry per floor
-  local sweatSource = loadOptionalSfx('resources/sfx/sweat_shoot.wav')
-  extraSfx.sweatSounds, extraSfx.sweatIndex = nil, 0
-  if sweatSource then
-    -- A few copies taken in turn so fast shots overlap instead of cutting off.
-    local pool = { sweatSource }
-    for index = 2, 4 do
-      pool[index] = registerSfxSource(sweatSource:clone())
-    end
-    extraSfx.sweatSounds = pool
-  end
   -- Living Room track (renamed from background_music.ogg). It is also the fallback
   -- for any floor whose own track is missing, so the old names stay as last resorts.
   backgroundMusic = View.loadMusicStream({
@@ -2140,6 +2201,7 @@ local function initializeAudio()
   end
   extraSfx.bonusPickup = createMenuTone(660, 990, 0.14)
   View.Sfx.load(registerSfxSource)
+  View.Sfx.setVolume(audioSfxVolume)
 
   -- Looping 'stream' tracks for floors with their own song. A missing file falls back
   -- to the shared background track.
@@ -3013,8 +3075,10 @@ View.BONUS_HEART_HEAL = 20 -- one heart (20 HP)
 View.bonusPopups = {}
 
 function View.addFloorPickup(kind, x, y)
+  kind = View.Pickups.rollDollarVariant(kind)
   if currentRoom and currentRoom.boss and bossDefeated
-      and (kind == 'heart' or kind == 'coin' or kind == 'dollar') then
+      and (kind == 'heart' or kind == 'coin' or kind == 'dollar'
+        or kind == 'dollar_5' or kind == 'dollar_10') then
     local centerX = world.width / 2
     if math.abs(x - centerX) < 80 then
       x = centerX + 112
@@ -3097,16 +3161,20 @@ function View.collectBonusPickup(pickup)
     if stats.health >= stats.maxHealth then
       return false
     end
-    stats.health = math.min(stats.maxHealth, stats.health + View.BONUS_HEART_HEAL)
-    text = '+1 HEART'
+    local heal = pickup.heal or View.BONUS_HEART_HEAL
+    stats.health = math.min(stats.maxHealth, stats.health + heal)
+    text = heal <= 10 and '+1/2 HEART' or '+1 HEART'
   else
     View.Pickups.give(stats, kind)
-    text = '+1 ' .. View.Pickups.label(kind)
+    text = kind == 'dollar_5' and '+$5'
+      or kind == 'dollar_10' and '+$10'
+      or '+1 ' .. View.Pickups.label(kind)
   end
-  if kind ~= 'dollar' or not View.playDollarSound() then
+  local isDollar = kind == 'dollar' or kind == 'dollar_5' or kind == 'dollar_10'
+  if not isDollar or not View.playDollarSound() then
     View.playPickupSound()
   end
-  local statKey = kind == 'dollar' and 'dollars'
+  local statKey = isDollar and 'dollars'
     or kind == 'flame' and 'flames'
     or kind == 'screwdriver' and 'screwdrivers'
   if statKey and items and items.statNotifications then
@@ -3157,7 +3225,7 @@ function View.updateBonusPickups(dt)
         table.remove(list, index)
         View.collecting[#View.collecting + 1] = {
           kind = View.LEGACY_PICKUP_KINDS[pickup.kind] or pickup.kind,
-          x = pickup.x, y = pickup.y, age = 0, room = currentRoom,
+          x = pickup.x, y = pickup.y, age = 0, room = currentRoom, heal = pickup.heal,
         }
       end
     end
@@ -3165,6 +3233,31 @@ function View.updateBonusPickups(dt)
 end
 
 function View.drawBonusPickups(camera)
+  local function drawPickup(kind, centerX, bottomY, scaleX, scaleY, alpha, white, pickup)
+    if kind == 'dollar_5' or kind == 'dollar_10' then
+      local image = renderer.coinsIcon
+      local width, height = image:getDimensions()
+      local scale = 32 / math.max(width, height)
+      local tint = white and { 1, 1, 1 }
+        or kind == 'dollar_5' and { 1, 0.58, 0.78 }
+        or { 1, 0.84, 0.35 }
+      love.graphics.setColor(tint[1], tint[2], tint[3], alpha or 1)
+      love.graphics.draw(image, math.floor(centerX), math.floor(bottomY), 0,
+        scale * scaleX, scale * scaleY,
+        width / 2, height)
+      love.graphics.setColor(1, 1, 1, 1)
+    elseif kind == 'heart' and pickup and pickup.heal and pickup.heal <= 10 then
+      local image, quad = renderer.heartsImage, renderer.heartQuads.red.half
+      local _, _, width, height = quad:getViewport()
+      love.graphics.setColor(1, 1, 1, alpha or 1)
+      love.graphics.draw(image, quad, math.floor(centerX), math.floor(bottomY), 0,
+        2 * scaleX, 2 * scaleY,
+        width / 2, height)
+      love.graphics.setColor(1, 1, 1, 1)
+    else
+      renderer:drawPickupSquash(kind, centerX, bottomY, scaleX, scaleY, alpha, white)
+    end
+  end
   local list = currentRoom and currentRoom.bonusPickups
   if list then
     for _, pickup in ipairs(list) do
@@ -3175,15 +3268,16 @@ function View.drawBonusPickups(camera)
       local shadow = 1 - height / 110 -- smaller while airborne
       love.graphics.setColor(0, 0, 0, 0.25 * shadow)
       love.graphics.ellipse('fill', iconX, screenY + 16, 13 * shadow, 4 * shadow)
-      renderer:drawPickupSquash(View.LEGACY_PICKUP_KINDS[pickup.kind] or pickup.kind,
-        iconX, screenY + 16 - math.floor(height), scaleX, scaleY, 1)
+      local kind = View.LEGACY_PICKUP_KINDS[pickup.kind] or pickup.kind
+      drawPickup(kind, iconX, screenY + 16 - math.floor(height), scaleX, scaleY, 1,
+        false, pickup)
     end
   end
   for _, effect in ipairs(View.collecting) do
     if effect.room == currentRoom then
       local scaleX, scaleY, alpha = View.Pickups.collectPose(effect.age)
-      renderer:drawPickupSquash(effect.kind, effect.x - camera.x, effect.y - camera.y + 16,
-        scaleX, scaleY, alpha, true)
+      drawPickup(effect.kind, effect.x - camera.x, effect.y - camera.y + 16,
+        scaleX, scaleY, alpha, true, effect)
     end
   end
   if #View.bonusPopups > 0 and renderer.smallFont then
@@ -3265,7 +3359,7 @@ function View.fireRemoteShots(directionX, directionY)
     shot.homing = homing or nil
     shot.blood = View.cult.rage or nil
     shot.damageMultiplier = (shot.damageMultiplier or 1) * damageMultiplier
-    shot.maxRange = maxRange or player.stats.range
+    shot.maxRange = maxRange or player:getRange()
     shot.aimX, shot.aimY = dirX, dirY
     View.assignSweatTier(shot)
     sweatProjectiles[#sweatProjectiles + 1] = shot
@@ -3683,6 +3777,11 @@ function love.update(dt)
       foamTargets[#foamTargets + 1] = target
     end
   end
+  for _, bag in ipairs(currentRoom and currentRoom.layout.trashBags or {}) do
+    if bag.alive then
+      foamTargets[#foamTargets + 1] = bag
+    end
+  end
   if geometric then
     for _, target in ipairs(geometric:getTargets()) do
       foamTargets[#foamTargets + 1] = target
@@ -3957,6 +4056,9 @@ local function getLivingRoomTargets()
   for _, enemy in ipairs(enemies) do
     if enemy.alive then targets[#targets + 1] = enemy end
   end
+  for _, bag in ipairs(currentRoom and currentRoom.layout.trashBags or {}) do
+    if bag.alive then targets[#targets + 1] = bag end
+  end
   if clump and clump.alive then targets[#targets + 1] = clump end
   if lilSnake and lilSnake.alive then
     for _, target in ipairs(lilSnake:getTargets()) do
@@ -3987,12 +4089,12 @@ local function getLivingRoomTargets()
   return targets
 end
 
-local function damageTarget(target, amount)
+local function damageTarget(target, amount, source)
   if not target.alive then
     return
   end
   if target.takeDamage then
-    target:takeDamage(amount)
+    target:takeDamage(amount, source)
     return
   end
   target.health = math.max(0, target.health - amount)
@@ -4131,7 +4233,7 @@ function View.fxContext()
       local shot = SweatProjectile.new(player.x, player.y, dirX, dirY,
         player.velocityX, player.velocityY)
       if shot then
-        shot.maxRange = player.stats.range
+        shot.maxRange = player:getRange()
         View.assignSweatTier(shot)
         local length = math.max(1e-6, math.sqrt(dirX * dirX + dirY * dirY))
         shot.aimX, shot.aimY = dirX / length, dirY / length -- the aim, without momentum
@@ -4325,6 +4427,7 @@ function activateHeldItem()
 end
 
 function updateActiveEffects(dt)
+  View.updateTrashBags(dt)
   View.fx:update(dt, View.fxContext())
   if currentRoom and currentRoom.shop then
     for _, entry in ipairs(currentRoom.pickupStock or {}) do -- Credit Card: halve stock prices
@@ -4353,6 +4456,13 @@ function updateActiveEffects(dt)
   })
   View.secrets:update(dt, rooms, currentRoom, doorsLocked, world, function(secretId)
     seenRooms[secretId] = true
+    local secretRoom = rooms[secretId]
+    if secretRoom and not secretRoom.secretJinglePlayed then
+      secretRoom.secretJinglePlayed = true
+      if View.Sfx.play('enter_secret_room') then
+        View.updateMusicDuck(0)
+      end
+    end
   end)
 
   snowmanArmedTimer = math.max(0, snowmanArmedTimer - dt)
@@ -5530,6 +5640,7 @@ function drawWorld()
         love.graphics.setColor(0.18, 0.17, 0.17, 1)
       end
     end
+    View.drawTrashBags(currentRoom)
     love.graphics.setColor(1, 1, 1, 1)
   end
 
@@ -5788,12 +5899,14 @@ function startBossDeathSequence(boss)
   end
 
   -- Win sound first, before anything below can get in its way.
-  if bossDefeatSound then
-    bossDefeatSound:stop()
-    bossDefeatSound:setVolume(audioSfxVolume)
-    bossDefeatSound:play()
-  else
-    print('Boss defeat sound is missing, nothing to play.')
+  if not View.Sfx.play('boss_death') then
+    if bossDefeatSound then
+      bossDefeatSound:stop()
+      bossDefeatSound:setVolume(audioSfxVolume)
+      bossDefeatSound:play()
+    else
+      print('Boss defeat sound is missing, nothing to play.')
+    end
   end
 
   boss.isDying = true
@@ -6060,6 +6173,7 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
   View.Sfx.setLoop('fly_buzz', false) -- restarts next frame if the new room has flies
   roomIndex = index
   currentRoom = rooms[roomIndex]
+  View.bindTrashBags(currentRoom)
   currentRoom.explored = true
   if currentRoom.shop then -- Shop floors are bare, including rooms built before this rule
     local layout = currentRoom.layout
@@ -6120,6 +6234,18 @@ function enterRoom(index, entryDirection, skipBossIntro, suppressRoomReward)
       -- The run-unique pool: seen items don't repeat.
       items:spawn(items:getPoolItem('secret').id, x, y)
     end, View.addFloorPickup)
+  end
+  if currentRoom.itemRoom and not currentRoom.itemRoomEntered then
+    currentRoom.itemRoomEntered = true
+    if View.Sfx.play('enter_item_room') then
+      View.updateMusicDuck(0)
+    end
+  end
+  if currentRoom.secret and not currentRoom.secretJinglePlayed then
+    currentRoom.secretJinglePlayed = true
+    if View.Sfx.play('enter_secret_room') then
+      View.updateMusicDuck(0)
+    end
   end
   if currentRoom.itemRoom and not currentRoom.rewardSpawned and not suppressRoomReward then
     currentRoom.rewardSpawned = items:spawnItemRoom(world.width / 2, world.height / 2)
@@ -6896,6 +7022,7 @@ end
 -- value, so the fade code never compounds the duck.
 View.duck = {
   factor = 1, installed = false, active = false, volume = 0.275, -- 27.5% while ducked
+  jingleActive = false, jingleFadeElapsed = nil,
   base = setmetatable({}, { __mode = 'k' }),
   set = setmetatable({}, { __mode = 'k' }),
 }
@@ -7059,12 +7186,30 @@ function View.updateMusicDuck(dt)
   local quiet = gameState == 'paused' or gameState == 'item_selector'
     or gameState == 'debug_spawner'
     or isPickingUpItem or waitingForPickupSound
+  local jinglePlaying = View.Sfx.isPlaying('enter_item_room')
+    or View.Sfx.isPlaying('enter_secret_room')
   local target = quiet and duck.volume or 1
   local previous = duck.factor
-  if target < duck.factor then
-    duck.factor = math.max(target, duck.factor - dt * 6) -- drops quickly
+  if jinglePlaying then
+    duck.jingleActive = true
+    duck.jingleFadeElapsed = nil
+    duck.factor = 0
   else
-    duck.factor = math.min(target, duck.factor + dt * 1.5) -- eases back up
+    if duck.jingleActive then
+      duck.jingleActive = false
+      duck.jingleFadeElapsed = 0
+    end
+    if duck.jingleFadeElapsed ~= nil then
+      duck.jingleFadeElapsed = math.min(0.45, duck.jingleFadeElapsed + math.max(0, dt))
+      duck.factor = target * (duck.jingleFadeElapsed / 0.45)
+      if duck.jingleFadeElapsed >= 0.45 then
+        duck.jingleFadeElapsed = nil
+      end
+    elseif target < duck.factor then
+      duck.factor = math.max(target, duck.factor - dt * 6) -- drops quickly
+    else
+      duck.factor = math.min(target, duck.factor + dt * 1.5) -- eases back up
+    end
   end
   if duck.factor ~= previous then
     for source in pairs(duck.set) do
@@ -7451,7 +7596,6 @@ function chooseCultistPrice()
     timer = 0,
     duration = 0.55,
   }
-  View.Sfx.play('cultist_confirm')
   if sacrificedName then
     items.statNotifications[#items.statNotifications + 1] = {
       x = player.x,

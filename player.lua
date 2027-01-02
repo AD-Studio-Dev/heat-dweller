@@ -240,20 +240,6 @@ function Player:getDamage()
     end
   end
   damage = damage * damageMultiplier
-  if self.hasMomsMug then
-    damage = damage * 0.35
-  end
-  return damage
-end
-
--- Damage as it would be without Mom's Mug's 0.35x penalty (used to pick the sweat size
--- tier, so the Mug lowers the tier once, via main.lua, instead of twice). Goes through
--- self:getDamage(), so wrappers such as the character damage bonus still count.
-function Player:getDamageIgnoringMug()
-  local hadMug = self.hasMomsMug
-  self.hasMomsMug = false
-  local damage = self:getDamage()
-  self.hasMomsMug = hadMug
   return damage
 end
 
@@ -511,14 +497,15 @@ function Player:update(dt, input, world)
   self.sweatShotCooldown = math.max(0, self.sweatShotCooldown - dt)
 end
 
+function Player:getRange()
+  local range = self.stats.range or Player.BASE_RANGE
+  return range * (self.hasMomsMug and 0.8 or 1)
+end
+
 -- The stat-based fire rate is capped before any temporary burst effects are applied.
 function Player:getShotsPerSecond()
   local baseRate = (1 / self.sweatShotDelay) + (self.stats.fireRate or 0)
-  local rate = clamp(baseRate, 0.5, Player.MAX_SHOTS_PER_SECOND)
-  if self.hasMomsMug then
-    return clamp(rate * 2.5, 0.5, 10.5)
-  end
-  return rate
+  return clamp(baseRate, 0.5, Player.MAX_SHOTS_PER_SECOND)
 end
 
 function Player:getFireCooldown()

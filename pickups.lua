@@ -38,8 +38,15 @@ Pickups.SELF_DAMAGE = 20      -- one heart; 0 makes Flames harmless to Matthew
 local BLAST_SECONDS = 0.35
 local TILE = 64
 
-local STAT_KEYS = { dollar = 'dollars', flame = 'flames', screwdriver = 'screwdrivers' }
-local LABELS = { dollar = 'DOLLAR', flame = 'FLAME', screwdriver = 'SCREWDRIVER' }
+local STAT_KEYS = {
+  dollar = 'dollars', dollar_5 = 'dollars', dollar_10 = 'dollars',
+  flame = 'flames', screwdriver = 'screwdrivers',
+}
+local VALUES = { dollar = 1, dollar_5 = 5, dollar_10 = 10 }
+local LABELS = {
+  dollar = 'DOLLAR', dollar_5 = 'PINK BILL', dollar_10 = 'GOLD BILL',
+  flame = 'FLAME', screwdriver = 'SCREWDRIVER',
+}
 
 function Pickups.label(kind)
   return LABELS[kind] or kind
@@ -51,8 +58,22 @@ function Pickups.give(stats, kind)
   if not key then
     return false
   end
-  stats[key] = math.min(Pickups.MAX_COUNT, (stats[key] or 0) + 1)
+  stats[key] = math.min(Pickups.MAX_COUNT, (stats[key] or 0) + (VALUES[kind] or 1))
   return true
+end
+
+function Pickups.rollDollarVariant(kind, random)
+  if kind ~= 'dollar' then
+    return kind
+  end
+  random = random or math.random
+  if random() < 0.01 then
+    return 'dollar_10'
+  end
+  if random() < 0.05 then
+    return random() < 0.005 and 'dollar_10' or 'dollar_5'
+  end
+  return 'dollar'
 end
 
 -- Runs saved before Screwdrivers existed stored them as `keys`.
@@ -213,7 +234,7 @@ end
 Pickups.HOP_TIME, Pickups.BOUNCE_TIME, Pickups.SQUASH_TIME = 0.36, 0.18, 0.10
 Pickups.HOP_HEIGHT, Pickups.BOUNCE_HEIGHT, Pickups.DRIFT = 44, 10, 18
 Pickups.COLLECT_TIME = 0.16
-Pickups.ANIMATION_FPS = 14 -- the same choppy cadence as doors and bosses
+Pickups.ANIMATION_FPS = 15
 
 local function steppedAge(age)
   return math.floor(age * Pickups.ANIMATION_FPS) / Pickups.ANIMATION_FPS

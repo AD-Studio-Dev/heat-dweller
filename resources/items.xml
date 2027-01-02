@@ -477,17 +477,15 @@
 <item 
     id="36"
     name="Sushi"
-    description="HP + stats up"
+    description="HP up"
     type="Passive"
-    quality="3"
-    itempool="boss,shop"
+    quality="2"
+    itempool="boss"
     image="resources/gfx/items/collectibles/collectibles_036_sushi.png"
     shop_price="15"
     health="20"
     heal="20"
-    damage="0.3"
-    speed="0.10"
-    effect="Adds a full heart container, heals a heart, and gives +0.3 Damage and +0.10 Speed."
+    effect="Adds one heart container and heals one full heart."
 />
 
 <item 
@@ -548,13 +546,14 @@
 <item
     id="41"
     name="Mom&apos;s Mug"
-    description="Too hot! Rapid sweat"
+    description="Sweat Rate up, shorter range"
     type="Passive"
-    quality="3"
+    quality="1"
     itempool="itemroom,shop"
     image="resources/gfx/items/collectibles/collectibles_041_momsmug.png"
-    shop_price="15"
-    effect="Sweat rate way up (breaks the sweat rate cap), but sweat projectiles deal 0.35x damage and shrink slightly."
+    shop_price="10"
+    firerate="1.5"
+    effect="+1.50 Sweat Rate. Sweat projectiles travel 20% less far."
 />
 
 <item

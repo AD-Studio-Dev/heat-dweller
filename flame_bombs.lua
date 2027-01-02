@@ -63,7 +63,7 @@ function FlameBombs:explode(bomb, ctx)
       local reach = radius + (target.width or 0) * 0.25
       if distance <= reach then
         if ctx.damage then
-          ctx.damage(target, FlameBombs.BLAST_DAMAGE)
+          ctx.damage(target, FlameBombs.BLAST_DAMAGE, 'bomb')
         end
         local size = target.maxHealth or target.health or 0
         if target.alive ~= false and size < FlameBombs.BIG_TARGET_HEALTH then

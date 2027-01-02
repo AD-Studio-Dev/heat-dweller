@@ -352,15 +352,105 @@ end
 -- 3-11, rows 3-5 = x 224-736, y 224-352): inside the 960x576 room, away from the
 -- doorways the player arrives through, and not on any wall or obstacle.
 local function randomSpawn(random, layout)
+  local function touchesBag(x, y, clearance)
+    for _, bag in ipairs(layout.trashBags or {}) do
+      local left, top = bag.x - bag.width / 2, bag.y - bag.height / 2
+      local closestX = math.max(left, math.min(x, left + bag.width))
+      local closestY = math.max(top, math.min(y, top + bag.height))
+      local dx, dy = x - closestX, y - closestY
+      if dx * dx + dy * dy < clearance * clearance then
+        return true
+      end
+    end
+    return false
+  end
   local x, y
   for _ = 1, 40 do
     x = random(3, 11) * TILE + TILE / 2
     y = random(3, 5) * TILE + TILE / 2
-    if not touchesRect(x, y, 48, layout.walls) and not touchesRect(x, y, 48, layout.obstacles) then
+    if not touchesRect(x, y, 48, layout.walls)
+        and not touchesRect(x, y, 48, layout.obstacles)
+        and not touchesBag(x, y, 48) then
       break
     end
   end
   return x, y
+end
+
+local TRASH_BAG_SETTINGS = {
+  basement = { chance = 0.95, minimum = 3, maximum = 6 },
+  kitchen = { chance = 0.95, minimum = 3, maximum = 6 },
+  living_room = { chance = 0.8, minimum = 2, maximum = 4 },
+  bedroom = { chance = 0.5, minimum = 1, maximum = 3 },
+  attic = { chance = 0.3, minimum = 1, maximum = 2 },
+}
+
+local function makeTrashBags(random, floorType, layout)
+  local settings = TRASH_BAG_SETTINGS[floorType]
+  local bags = {}
+  if not settings or random() >= settings.chance then
+    return bags
+  end
+
+  local all, edges, corners = {}, {}, {}
+  for y = TILE * 1.5, Rooms.HEIGHT - TILE * 1.5, TILE do
+    for x = TILE * 1.5, Rooms.WIDTH - TILE * 1.5, TILE do
+      local blocksDoor = ((x < 160 or x > Rooms.WIDTH - 160)
+          and math.abs(y - Rooms.HEIGHT / 2) < 96)
+        or ((y < 160 or y > Rooms.HEIGHT - 160)
+          and math.abs(x - Rooms.WIDTH / 2) < 96)
+      local blocksCenter = math.abs(x - Rooms.WIDTH / 2) < 128
+        and math.abs(y - Rooms.HEIGHT / 2) < 96
+      if not blocksDoor and not blocksCenter
+          and not touchesRect(x, y, 22, layout.walls)
+          and not touchesRect(x, y, 22, layout.obstacles) then
+        local spot = { x = x, y = y }
+        all[#all + 1] = spot
+        local nearLeft = x <= TILE * 3
+        local nearRight = x >= Rooms.WIDTH - TILE * 3
+        local nearTop = y <= TILE * 2
+        local nearBottom = y >= Rooms.HEIGHT - TILE * 2
+        if nearLeft or nearRight or nearTop or nearBottom then
+          edges[#edges + 1] = spot
+        end
+        if (nearLeft or nearRight) and (nearTop or nearBottom) then
+          corners[#corners + 1] = spot
+        end
+      end
+    end
+  end
+
+  local count = random(settings.minimum, settings.maximum)
+  for _ = 1, math.min(count, #all) do
+    local pool = all
+    local roll = random()
+    if roll < 0.4 and #corners > 0 then
+      pool = corners
+    elseif roll < 0.85 and #edges > 0 then
+      pool = edges
+    end
+    local spot = table.remove(pool, random(1, #pool))
+    for _, candidates in ipairs({ all, edges, corners }) do
+      for index = #candidates, 1, -1 do
+        if candidates[index] == spot then
+          table.remove(candidates, index)
+        end
+      end
+    end
+    bags[#bags + 1] = {
+      kind = 'trash_bag',
+      x = spot.x,
+      y = spot.y,
+      width = 32,
+      height = 32,
+      health = 9,
+      maxHealth = 9,
+      frame = 1,
+      solid = true,
+      alive = true,
+    }
+  end
+  return bags
 end
 
 local function makeEnemies(random, floorType, layout)
@@ -410,6 +500,16 @@ function Rooms.solidRects(layout)
   for _, item in ipairs(layout.obstacles or {}) do
     if item.solid ~= false then
       solids[#solids + 1] = item
+    end
+  end
+  for _, bag in ipairs(layout.trashBags or {}) do
+    if bag.solid then
+      solids[#solids + 1] = {
+        x = bag.x - bag.width / 2,
+        y = bag.y - bag.height / 2,
+        width = bag.width,
+        height = bag.height,
+      }
     end
   end
   return solids
@@ -586,12 +686,21 @@ end
 
 -- Retries until the layout has the exact room count, enough dead ends and space
 -- beside the boss room for a Cultist Deal.
-local function generateTopology(random, target, minimumDeadEnds)
+local function generateTopology(random, target, minimumDeadEnds, requireAdjacentItem)
   for attempt = 1, 20000 do
     local cells, occupied = growCells(random, target)
     if #cells == target then
       local deadEnds, distance = sortedDeadEnds(cells, occupied)
-      if #deadEnds >= minimumDeadEnds then
+      local hasAdjacentItemDeadEnd = not requireAdjacentItem
+      if requireAdjacentItem then
+        for index = 3, #deadEnds do
+          if distance[deadEnds[index]] == 1 then
+            hasAdjacentItemDeadEnd = true
+            break
+          end
+        end
+      end
+      if #deadEnds >= minimumDeadEnds and hasAdjacentItemDeadEnd then
         local boss = cells[deadEnds[1]]
         if findDealSlot(occupied, boss.x, boss.y) then
           return cells, occupied, deadEnds, distance, attempt
@@ -847,10 +956,20 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
   local random = makeRandom(seed)
   for _ = 1, 4 do random() end -- warm up the LCG so nearby seeds don't give similar floors
 
-  local cells, occupied, deadEnds = generateTopology(
-    random, Rooms.roomCount(floorIndex, random), Rooms.minDeadEnds(floorIndex))
-  -- Farthest dead end first: boss, then shop, then treasure.
+  local cells, occupied, deadEnds, distances = generateTopology(
+    random, Rooms.roomCount(floorIndex, random), Rooms.minDeadEnds(floorIndex),
+    floorIndex == 1)
+  -- The boss and Shop keep the farthest dead ends; Floor 1 puts its Item Room
+  -- in an adjacent dead end instead of the usual third-farthest one.
   local bossId, shopId, itemId = deadEnds[1], deadEnds[2], deadEnds[3]
+  if floorIndex == 1 then
+    for index = 3, #deadEnds do
+      if distances[deadEnds[index]] == 1 then
+        itemId = deadEnds[index]
+        break
+      end
+    end
+  end
 
   local rooms = {}
   for id, cell in ipairs(cells) do
@@ -872,10 +991,14 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
       gridY = cell.y,
       connections = {},
       layout = layout,
-      enemies = fights and makeEnemies(random, floorType, layout) or {},
+      enemies = {},
       explored = false,
       cleared = isStart,
     }
+    if fights then
+      layout.trashBags = makeTrashBags(random, floorType, layout)
+      room.enemies = makeEnemies(random, floorType, layout)
+    end
     rooms[id] = room
   end
   -- Every pair of rooms that touch on the grid shares a door.
