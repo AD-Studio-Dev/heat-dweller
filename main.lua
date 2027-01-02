@@ -16,6 +16,7 @@ local Centipede = require('centipede')
 local StationaryAngel = require('stationary_angel')
 local Clump = require('clump')
 local Viper = require('viper')
+local Bacteria = require('bacteria')
 local TheGeometric = require('the_geometric')
 local TheStuffing = require('the_stuffing')
 local Peeler = require('peeler')
@@ -94,6 +95,7 @@ local doorsLocked
 local gameState
 local clump
 local lilSnake
+local bacteria
 local geometric
 local stuffing
 local peeler
@@ -144,7 +146,7 @@ local bossDebugSelection = 1
 local debugBosses = {
   { name = 'CLUMP', type = 'clump', floorIndex = 1 },
   { name = 'VIPER', type = 'lilsnake', floorIndex = 2 },
-  { name = 'The Geometric', type = 'geometric', floorIndex = 3 },
+  { name = 'BACTERIA', type = 'bacteria', floorIndex = 2 },
   { name = 'Peeler', type = 'peeler', floorIndex = 3 },
   { name = 'The Stuffing', type = 'stuffing', floorIndex = 4 },
   { name = 'Sogface', type = 'sogface', floorIndex = 1 },
@@ -1585,6 +1587,7 @@ local function resetPlayerRunState()
   enemies = {}
   clump = nil
   lilSnake = nil
+  bacteria = nil
   geometric = nil
   stuffing = nil
   peeler = nil
@@ -2284,6 +2287,7 @@ function love.load()
   doorsLocked = true
   clump = nil
   lilSnake = nil
+  bacteria = nil
   geometric = nil
   stuffing = nil
   peeler = nil
@@ -2528,6 +2532,9 @@ saveRun = function()
     enemies = savedEnemies,
     clump = saveEntity(clump, bossFields),
     lilSnake = saveEntity(lilSnake, snakeFields),
+    bacteria = saveEntity(bacteria, {
+      'x', 'y', 'health', 'maxHealth', 'alive', 'contactCooldown', 'pieces', 'splitEffects',
+    }),
     geometric = saveEntity(geometric, geometricFields),
     stuffing = saveEntity(stuffing, stuffingFields),
     peeler = saveEntity(peeler, peelerFields),
@@ -2723,6 +2730,10 @@ continueRun = function()
   enterRoom(roomIndex, nil, true, true)
   restoreEntity(clump, snapshot.clump or snapshot.crawler)
   restoreEntity(lilSnake, snapshot.lilSnake)
+  restoreEntity(bacteria, snapshot.bacteria)
+  if bacteria then
+    bacteria:restoreRuntimeState()
+  end
   if lilSnake and snapshot.lilSnake and snapshot.lilSnake.activeSegments == nil then
     lilSnake.activeSegments = math.max(0,
       math.ceil((lilSnake.health / lilSnake.maxHealth) * lilSnake.maxSegments))
@@ -2861,7 +2872,7 @@ continueRun = function()
     end
     startBasementMusic()
   end
-  renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or peeler
+  renderer:updateBossHealth(clump or lilSnake or bacteria or geometric or stuffing or peeler
     or View.sogface or View.big_boned or View.dummy, 0)
   mainMenu.hasSave = true
   mainMenu.message = nil
@@ -3667,6 +3678,11 @@ function love.update(dt)
       foamTargets[#foamTargets + 1] = target
     end
   end
+  if bacteria and bacteria.alive then
+    for _, target in ipairs(bacteria:getTargets()) do
+      foamTargets[#foamTargets + 1] = target
+    end
+  end
   if geometric then
     for _, target in ipairs(geometric:getTargets()) do
       foamTargets[#foamTargets + 1] = target
@@ -3732,6 +3748,9 @@ function love.update(dt)
   end
   if not frozen and lilSnake and (lilSnake.stunTimer or 0) <= 0 then
     lilSnake:update(dt * View.fx:timeScale(lilSnake), player, world)
+  end
+  if not frozen and bacteria and (bacteria.stunTimer or 0) <= 0 then
+    bacteria:update(dt * View.fx:timeScale(bacteria), player)
   end
   if not frozen and geometric and (geometric.stunTimer or 0) <= 0 then
     geometric:update(dt * View.fx:timeScale(geometric), player, world.solidObstacles)
@@ -3835,7 +3854,7 @@ function love.update(dt)
   View.applyRemoteSynergies()
   View.remote:update(dt, player, foamTargets, zappable, player:getDamage())
 
-  local activeBoss = clump or lilSnake or geometric or stuffing or peeler
+  local activeBoss = clump or lilSnake or bacteria or geometric or stuffing or peeler
     or View.sogface or View.big_boned or View.dummy
   if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
     renderer:updateBossHealth(activeBoss, dt)
@@ -3941,6 +3960,11 @@ local function getLivingRoomTargets()
   if clump and clump.alive then targets[#targets + 1] = clump end
   if lilSnake and lilSnake.alive then
     for _, target in ipairs(lilSnake:getTargets()) do
+      targets[#targets + 1] = target
+    end
+  end
+  if bacteria and bacteria.alive then
+    for _, target in ipairs(bacteria:getTargets()) do
       targets[#targets + 1] = target
     end
   end
@@ -4471,6 +4495,9 @@ local function captureGameplayPauseFrame()
     lilSnake:draw(world.camera)
     renderer:drawViperProjectiles(lilSnake, world.camera)
   end
+  if bacteria then
+    bacteria:draw(world.camera)
+  end
   if View.sogface then
     View.sogface:draw(world.camera)
   end
@@ -4502,7 +4529,7 @@ local function captureGameplayPauseFrame()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
-    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
+    renderer:drawBossHealthBar(clump or lilSnake or bacteria or geometric or stuffing or peeler
       or View.sogface or View.big_boned or View.dummy)
   end
   if pickupNotification then
@@ -4562,6 +4589,9 @@ function drawGameplayScene(shakeX, shakeY)
   if lilSnake then
     lilSnake:draw(world.camera)
     renderer:drawViperProjectiles(lilSnake, world.camera)
+  end
+  if bacteria then
+    bacteria:draw(world.camera)
   end
   if View.sogface then
     View.sogface:draw(world.camera)
@@ -4739,7 +4769,7 @@ View.drawFrame = function()
     View.owns(View.ITEM.BURNT_COMPASS), View.tabHeld())
   drawCultistChoiceOverlay()
   if currentRoom and (currentRoom.boss or currentRoom.debugBoss) then
-    renderer:drawBossHealthBar(clump or lilSnake or geometric or stuffing or peeler
+    renderer:drawBossHealthBar(clump or lilSnake or bacteria or geometric or stuffing or peeler
       or View.sogface or View.big_boned or View.dummy)
   end
   if pickupNotification then
@@ -4922,7 +4952,7 @@ function View.debugBoss(boss)
   if clump then
     clump:placeFromEntry(player.x, player.y, world)
   end
-  renderer:updateBossHealth(clump or lilSnake or geometric or stuffing or peeler
+  renderer:updateBossHealth(clump or lilSnake or bacteria or geometric or stuffing or peeler
     or View.sogface or View.big_boned or View.dummy, 0)
   hardStopMusicSources()
   restoreBossMusicVolumes()
@@ -5868,6 +5898,8 @@ function updateBossDeathSequence(dt, boss)
         clump = nil
       elseif lilSnake == boss then
         lilSnake = nil
+      elseif bacteria == boss then
+        bacteria = nil
       elseif geometric == boss then
         geometric = nil
       elseif stuffing == boss then
@@ -5905,7 +5937,7 @@ function areAllRoomEnemiesDefeated()
   end
 
   -- A boss variable stays set while it is alive and during its death sequence.
-  if clump or lilSnake or geometric or stuffing or peeler
+  if clump or lilSnake or bacteria or geometric or stuffing or peeler
       or View.sogface or View.big_boned or View.dummy then
     return false
   end
@@ -5914,7 +5946,7 @@ end
 
 -- True while a boss is alive or still playing its death sequence.
 function bossBattleOngoing()
-  return (clump or lilSnake or geometric or stuffing or peeler
+  return (clump or lilSnake or bacteria or geometric or stuffing or peeler
     or View.sogface or View.big_boned or View.dummy) ~= nil
 end
 
@@ -5928,6 +5960,7 @@ function spawnRoomEnemies(room)
   enemies = {}
   clump = nil
   lilSnake = nil
+  bacteria = nil
   geometric = nil
   stuffing = nil
   peeler = nil
@@ -5970,6 +6003,8 @@ function spawnRoomEnemies(room)
       lilSnake = Viper.new(world)
       room.layout.floorHoles = room.layout.floorHoles or {}
       lilSnake.holes = room.layout.floorHoles
+    elseif definition.type == 'bacteria' then
+      bacteria = Bacteria.new(world)
     elseif definition.type == 'geometric' then
       geometric = TheGeometric.new(world)
       attachGeometricFeedback(geometric)
@@ -7115,7 +7150,7 @@ function resumeGameAudio()
 
     local bossEncounterActive = currentRoom and currentRoom.boss and not currentRoom.cleared
     local bossBattleActive = bossEncounterActive or (currentRoom and currentRoom.boss
-      and (clump or lilSnake or geometric or stuffing or peeler
+      and (clump or lilSnake or bacteria or geometric or stuffing or peeler
         or View.sogface or View.big_boned or View.dummy))
     if bossBattleActive or gameState == 'boss_intro' then
       if skyMusic then
@@ -7146,7 +7181,7 @@ function View.resumePausedAudioLegacy() -- unused; kept for reference
     return
   end
 
-  local activeBoss = clump or lilSnake or geometric or stuffing or peeler
+  local activeBoss = clump or lilSnake or bacteria or geometric or stuffing or peeler
     or View.sogface or View.big_boned or View.dummy
   if currentRoom and currentRoom.boss and activeBoss and activeBoss.alive then
     restoreBossMusicVolumes()
@@ -7247,6 +7282,7 @@ loadFloor = function(floorIndex)
   enemies = {}
   clump = nil
   lilSnake = nil
+  bacteria = nil
   geometric = nil
   View.sogface = nil
   View.big_boned = nil
@@ -7455,7 +7491,7 @@ function drawSpecialRoomContents()
     end
   end
 
-  local activeBoss = clump or lilSnake or geometric or stuffing or peeler
+  local activeBoss = clump or lilSnake or bacteria or geometric or stuffing or peeler
     or View.sogface or View.big_boned or View.dummy
   if activeBoss and activeBoss.deathSequence then
     local progress = 1 - activeBoss.deathSequence.timer / activeBoss.deathSequence.duration

@@ -888,8 +888,10 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
 
   local bossRoom = rooms[bossId]
   local bossTypes
-  if floorType == 'basement' or floorType == 'living_room' then
-    bossTypes = { 'clump', 'lilsnake', 'sogface' }
+  if floorType == 'basement' then
+    bossTypes = { 'clump', 'sogface' }
+  elseif floorType == 'living_room' then
+    bossTypes = { 'lilsnake', 'bacteria' }
   elseif floorType == 'kitchen' then
     bossTypes = { 'peeler' }
   elseif floorType == 'bedroom' then
@@ -930,6 +932,7 @@ function Rooms.generate(_, floorType, seed, floorIndex, excludedBosses)
     clump = 'Clump Nest',
     crawler = 'Clump Nest',
     lilsnake = "Lil' Snake Den",
+    bacteria = 'Bacteria Colony',
     geometric = 'Geometric Core',
     peeler = 'Peeler',
     stuffing = 'The Stuffing',
